@@ -3,11 +3,10 @@ import { readFile } from "node:fs/promises";
 import type { ProviderRegistry, StreamChatRequest } from "../providers/provider.js";
 import type { ModelProfile } from "../context/model-profile.js";
 import type { ProviderProfilesService } from "../provider-profiles.js";
-import { collectProviderTurn } from "../providers/retry.js";
-import { recordToolCallId, type ToolCallIdRegistry } from "../providers/shared.js";
+import { streamProviderTurn } from "../providers/retry.js";
+import { ProviderTurnAccumulator } from "../providers/turn-accumulator.js";
 import { activePathMessages } from "../sessions/session-tree.js";
-import type { ChatMessage, MessageContent, WebSearchCallContent } from "../sessions/types.js";
-import { replaceThinkingBlockById } from "../providers/thinking-merge.js";
+import type { ChatMessage, MessageContent } from "../sessions/types.js";
 import type { SearchProvider, WebFetchProvider } from "../web-tools.js";
 import type { ChatAssistantStore } from "./chat-assistant-store.js";
 import type { ChatConfigService } from "./chat-config.js";
@@ -44,7 +43,7 @@ type PythonStatusCallback = (status: "preparing" | "ready" | "error", detail?: s
 
 /**
  * 聊天执行引擎：多轮 provider 调用 + 工具调度主循环。
- * 每轮经 collectProviderTurn 流式收集事件，文本增量经 onDelta 实时上抛；
+ * 每轮经 streamProviderTurn 边到达边折叠事件，文本增量经 onDelta 实时上抛；
  * 工具调用在本地执行后以 tool 角色消息落盘并回填上下文，直到无工具调用或达到 maxTurns。
  */
 export class ChatRunner {
@@ -192,123 +191,42 @@ export class ChatRunner {
         };
 
         currentTurnText = "";
-        const collected = await collectProviderTurn(provider, request, {
+        // 事件到达即折叠成消息块；tool_call 延后追加，保持 chat 历史「正文/思考在前、调用在后」的顺序。
+        const accumulator = new ProviderTurnAccumulator({
+          providerName: provider.name,
+          dedupeLabel: "chat-runner",
+          deferToolCalls: true,
+          onToolCall: (call) => onToolCall?.({ id: call.id, name: call.name }),
+        });
+        await streamProviderTurn(provider, request, {
           maxAttempts: 3,
+          // 重试 attempt 从头重推 delta：丢弃上一 attempt 的块与文本摘要。
+          onRetry: () => {
+            accumulator.reset();
+            currentTurnText = "";
+          },
           onEvent: (event) => {
+            accumulator.push(event);
             if (event.type === "text_delta") {
               currentTurnText += event.text;
               onDelta(event.text);
             } else if (event.type === "thinking_delta") {
-              // 思考增量实时上抛（前端流式展示）；落盘由汇总循环的 thinking 块累积负责
+              // 思考增量实时上抛（前端流式展示）；落盘由累加器的 thinking 块负责。
               onThinkingDelta?.(event.text);
             }
           },
         });
+        const toolCalls = accumulator.toolCalls;
+        const hasToolCall = toolCalls.length > 0;
+        const assistantMsgContent = accumulator.content;
+        if (accumulator.stopReason) stopReason = accumulator.stopReason;
 
-        // 汇总本轮事件：工具调用、thinking 块与停止原因（文本已由 onEvent 累积进 currentTurnText）。
-        // thinking 块带 provider 字段随 assistant 消息落盘：OpenAI 兼容接口的思维链回传
-        // 依赖历史中的同源 thinking 素材（DeepSeek 思维模式强制，缺素材会 400）。
-        let hasToolCall = false;
-        const toolCalls: { id: string; name: string; input: Record<string, unknown>; itemId?: string; signature?: string; providerId?: string }[] = [];
-        // 本响应 tool_call id 去重表（落盘与执行共用同一份 toolCalls，去重后两处天然一致）
-        const turnToolCallIds: ToolCallIdRegistry = new Set();
-        const assistantMsgContent: MessageContent[] = [];
-        let activeThinkingIndex: number | undefined;
-        let activeTextIndex: number | undefined;
-        let textPersisted = false;
-        for (const event of collected.events) {
-          if (event.type === "text_delta") {
-            // 与主循环一致：相邻分片合并进当前 text 块（流式正文已由 onEvent 实时上抛，
-            // 此处仅保证落盘块完整；text_end 收尾时替换并固化 textSignature）。
-            const activeText = activeTextIndex === undefined ? undefined : assistantMsgContent[activeTextIndex];
-            if (activeText?.type === "text") activeText.text = `${activeText.text ?? ""}${event.text}`;
-            else {
-              assistantMsgContent.push({ type: "text", text: event.text });
-              activeTextIndex = assistantMsgContent.length - 1;
-            }
-            textPersisted = true;
-          } else if (event.type === "text_end") {
-            // text_end 收尾：以权威文本替换 delta 累积块；Responses 固化 v1 textSignature
-            // （{v:1,id,phase?}），Gemini 固化原生 thoughtSignature。
-            const completedText: MessageContent = {
-              type: "text",
-              text: event.text,
-              ...(event.signature ? { textSignature: event.signature } : {}),
-            };
-            if (activeTextIndex === undefined) assistantMsgContent.push(completedText);
-            else assistantMsgContent[activeTextIndex] = completedText;
-            activeTextIndex = undefined;
-            textPersisted = true;
-          } else if (event.type === "thinking_delta") {
-            // 与主循环一致：相邻分片合并进当前 thinking 块，避免一条消息携带数千个碎片块
-            const activeThinking = activeThinkingIndex === undefined ? undefined : assistantMsgContent[activeThinkingIndex];
-            if (activeThinking?.type === "thinking") {
-              activeThinking.text = `${activeThinking.text ?? ""}${event.text}`;
-            } else {
-              assistantMsgContent.push({ type: "thinking", text: event.text, provider: provider.name });
-              activeThinkingIndex = assistantMsgContent.length - 1;
-            }
-          } else if (event.type === "thinking_end") {
-            const completedThinking: MessageContent = {
-              type: "thinking",
-              text: event.text,
-              ...(event.signature ? { signature: event.signature } : {}),
-              ...(event.redacted ? { redacted: event.redacted } : {}),
-              provider: provider.name,
-            };
-            if (activeThinkingIndex !== undefined) {
-              // 活动槽位（thinking_delta 累积中）：原位替换
-              assistantMsgContent[activeThinkingIndex] = completedThinking;
-            } else if (event.signature !== undefined && replaceThinkingBlockById(assistantMsgContent, event.signature, completedThinking)) {
-              // B3（Azure encrypted_content 回填）：同一 reasoning item 的第二次 thinking_end
-              // 以 enriched signature 原位替换早期块，避免追加出重复块。
-            } else {
-              assistantMsgContent.push(completedThinking);
-            }
-            activeThinkingIndex = undefined;
-          } else if (event.type === "tool_call") {
-            hasToolCall = true;
-            // 同一响应内重复 id 只保留首个：重复会让一条 tool_use 落两份结果，下轮请求被端点拒绝
-            if (recordToolCallId(turnToolCallIds, event.id, event.name, "chat-runner")) {
-              toolCalls.push({
-                id: event.id,
-                name: event.name,
-                input: event.input,
-                ...(event.itemId ? { itemId: event.itemId } : {}),
-                ...(event.signature ? { signature: event.signature } : {}),
-                ...(event.providerId ? { providerId: event.providerId } : {}),
-              });
-              onToolCall?.({ id: event.id, name: event.name });
-            }
-          } else if (event.type === "web_search_call") {
-            // 服务端联网搜索完整 item：按流式到达顺序落盘为消息块（回放时原样回传）
-            if (typeof event.item?.id === "string") {
-              const block: WebSearchCallContent = {
-                type: "web_search_call",
-                signature: JSON.stringify(event.item),
-                id: event.item.id,
-                ...(typeof event.item.status === "string" ? { status: event.item.status } : {}),
-              };
-              assistantMsgContent.push(block);
-            }
-          }
-          if (event.type === "done") stopReason = event.stopReason;
+        // assistant 消息落盘并追加进内存上下文（正文/thinking 已按到达顺序折叠；
+        // tool_call 在正文之后追加，与历史顺序一致）。
+        if (currentTurnText && !assistantMsgContent.some((block) => block.type === "text")) {
+          assistantMsgContent.push({ type: "text", text: currentTurnText });
         }
-
-        // assistant 消息落盘并追加进内存上下文（thinking 已在汇总循环按序累积；
-        // 文本块已由 text_delta/text_end 循环累积落盘时不再重复追加）
-        if (currentTurnText && !textPersisted) assistantMsgContent.push({ type: "text", text: currentTurnText });
-        for (const tc of toolCalls) {
-          assistantMsgContent.push({
-            type: "tool_call",
-            id: tc.id,
-            ...(tc.itemId ? { itemId: tc.itemId } : {}),
-            ...(tc.signature ? { signature: tc.signature } : {}),
-            ...(tc.providerId ? { providerId: tc.providerId } : {}),
-            name: tc.name,
-            input: tc.input,
-          });
-        }
+        assistantMsgContent.push(...toolCalls);
         if (assistantMsgContent.length > 0) {
           const assistantMsg = await this.sessions.appendMessage(sessionId, "assistant", assistantMsgContent, {
             ...(messages.at(-1)?.id ? { parentId: messages.at(-1)!.id } : {}),
@@ -340,6 +258,7 @@ export class ChatRunner {
               resultContent = await toolDef.handler(tc.input, toolCtx);
             } catch (error) {
               // 主动停止不能被吞成工具错误文本：上抛给外层 abort 分支统一收尾
+              // eslint-disable-next-line max-depth -- 工具执行主循环既有层级
               if (isAbortError(error)) throw error;
               resultContent = [{ type: "text", text: `Error executing ${tc.name}: ${error instanceof Error ? error.message : String(error)}` }];
               isError = true;

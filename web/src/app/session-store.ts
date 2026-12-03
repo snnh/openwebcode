@@ -128,6 +128,34 @@ export const sessionMeta = {
   clearAttention(sessionId: string): void {
     sessionStore.set((previous) => ({ attention: removeKey(previous.attention, sessionId) }));
   },
+  /** 会话列表刷新后删除已不存在的会话键（归档/远端删除等），避免按会话 Map 随历史增长。 */
+  retainSessions(ids: ReadonlySet<string>): void {
+    const filter = <T>(record: Record<string, T>): Record<string, T> => {
+      let changed = false;
+      const next: Record<string, T> = {};
+      for (const [sessionId, value] of Object.entries(record)) {
+        if (ids.has(sessionId)) next[sessionId] = value;
+        else changed = true;
+      }
+      return changed ? next : record;
+    };
+    sessionStore.set((previous) => {
+      const agentStates = filter(previous.agentStates);
+      const watermarks = filter(previous.watermarks);
+      const usages = filter(previous.usages);
+      const runFailures = filter(previous.runFailures);
+      const problemsBadges = filter(previous.problemsBadges);
+      const attention = filter(previous.attention);
+      if (agentStates === previous.agentStates
+        && watermarks === previous.watermarks
+        && usages === previous.usages
+        && runFailures === previous.runFailures
+        && problemsBadges === previous.problemsBadges
+        && attention === previous.attention) return {};
+      return { agentStates, watermarks, usages, runFailures, problemsBadges, attention };
+    });
+  },
+
   /** 会话删除：清理全部按会话键控的条目 */
   removeSession(sessionId: string): void {
     sessionStore.set((previous) => ({

@@ -17,6 +17,13 @@ export interface SubagentTab {
   swarmTotal?: number;
 }
 
+/** 每会话最多常驻的打开标签数；超出时丢弃最旧的（仍在运行的子代理可在「全部」下拉/面板中找回）。 */
+const MAX_SUBAGENT_TABS_PER_SESSION = 12;
+
+function capTabs(tabs: SubagentTab[]): SubagentTab[] {
+  return tabs.length <= MAX_SUBAGENT_TABS_PER_SESSION ? tabs : tabs.slice(tabs.length - MAX_SUBAGENT_TABS_PER_SESSION);
+}
+
 export interface UseSubagentTabsResult {
   tabsBySession: Record<string, SubagentTab[]>;
   /** 会话当前选中标签的 toolCallId；默认表示「对话」标签 */
@@ -67,7 +74,7 @@ export function useSubagentTabs(): UseSubagentTabsResult {
     setTabsBySession((previous) => {
       const tabs = previous[sessionId] ?? [];
       if (tabs.some((tab) => tab.toolCallId === payload.toolCallId)) return previous;
-      return { ...previous, [sessionId]: [...tabs, fromStartedPayload(payload, ensureSeq(sessionId, payload.toolCallId))] };
+      return { ...previous, [sessionId]: capTabs([...tabs, fromStartedPayload(payload, ensureSeq(sessionId, payload.toolCallId))]) };
     });
   }, [ensureSeq]);
 
@@ -78,7 +85,7 @@ export function useSubagentTabs(): UseSubagentTabsResult {
     setTabsBySession((previous) => {
       const tabs = previous[sessionId] ?? [];
       if (tabs.some((entry) => entry.toolCallId === tab.toolCallId)) return previous;
-      return { ...previous, [sessionId]: [...tabs, { ...tab, seq }] };
+      return { ...previous, [sessionId]: capTabs([...tabs, { ...tab, seq }]) };
     });
     setSelectedBySession((previous) => ({ ...previous, [sessionId]: tab.toolCallId }));
   }, [ensureSeq]);

@@ -16,7 +16,21 @@ export interface RuntimeProfile {
   gcIntervalMs: number;
   webPageMessages: number;
   webPageSessions: number;
+  /** 符号索引工作区空闲释放（分钟；0 = 不按空闲释放）。 */
+  indexIdleMinutes: number;
+  /** 同时常驻内存的索引工作区上限。 */
+  indexMaxWorkspaces: number;
+  /** 索引工作区估算堆字节总上限。 */
+  indexMaxBytes: number;
+  /** 单个后台任务输出环形缓冲字节上限。 */
+  backgroundOutputBytes: number;
+  /** 后台任务完成态驻留时长（毫秒）。 */
+  backgroundTtlMs: number;
+  /** 全部后台任务输出缓冲总字节上限。 */
+  backgroundTotalBytes: number;
 }
+
+const MB = 1024 * 1024;
 
 const RUNTIME_PROFILES: Record<RuntimeMode, RuntimeProfile> = {
   performance: {
@@ -25,6 +39,12 @@ const RUNTIME_PROFILES: Record<RuntimeMode, RuntimeProfile> = {
     gcIntervalMs: 5 * 60_000,
     webPageMessages: 4000,
     webPageSessions: 20,
+    indexIdleMinutes: 30,
+    indexMaxWorkspaces: 8,
+    indexMaxBytes: 1024 * MB,
+    backgroundOutputBytes: 256 * 1024,
+    backgroundTtlMs: 60 * 60_000,
+    backgroundTotalBytes: 8 * MB,
   },
   balanced: {
     execConcurrency: 2,
@@ -32,6 +52,12 @@ const RUNTIME_PROFILES: Record<RuntimeMode, RuntimeProfile> = {
     gcIntervalMs: 3 * 60_000,
     webPageMessages: 2000,
     webPageSessions: 10,
+    indexIdleMinutes: 10,
+    indexMaxWorkspaces: 4,
+    indexMaxBytes: 512 * MB,
+    backgroundOutputBytes: 128 * 1024,
+    backgroundTtlMs: 30 * 60_000,
+    backgroundTotalBytes: 4 * MB,
   },
   memory: {
     execConcurrency: 1,
@@ -39,6 +65,12 @@ const RUNTIME_PROFILES: Record<RuntimeMode, RuntimeProfile> = {
     gcIntervalMs: 60_000,
     webPageMessages: 1000,
     webPageSessions: 5,
+    indexIdleMinutes: 5,
+    indexMaxWorkspaces: 2,
+    indexMaxBytes: 256 * MB,
+    backgroundOutputBytes: 64 * 1024,
+    backgroundTtlMs: 10 * 60_000,
+    backgroundTotalBytes: 2 * MB,
   },
 };
 

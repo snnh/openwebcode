@@ -41,6 +41,8 @@ export interface EventSocket {
 }
 
 const SEEN_EVENT_IDS_LIMIT = 4_096;
+/** 会话级 seq 去重表上限：长时间只增不删会让 Map 随历史会话数增长。 */
+const SESSION_SEQ_LIMIT = 256;
 
 export function createEventSocket(options: EventSocketOptions, env: EventSocketEnv = {}): EventSocket {
   const bannerDelayMs = env.bannerDelayMs ?? 1_000;
@@ -54,8 +56,9 @@ export function createEventSocket(options: EventSocketOptions, env: EventSocketE
   let disposed = false;
   let reconnectingShown = false;
   let globalSeq = 0;
-  const sessionSeq: Record<string, number> = {};
+
   const seenEventIds = new Set<string>();
+  const sessionSeq = new Map<string, number>();
 
   const reportReconnecting = (value: boolean): void => {
     if (value === reconnectingShown) return;
@@ -101,8 +104,13 @@ export function createEventSocket(options: EventSocketOptions, env: EventSocketE
         globalSeq = event.seq;
       }
       if (event.sessionId && typeof event.sessionSeq === "number") {
-        if (event.sessionSeq <= (sessionSeq[event.sessionId] ?? 0)) return;
-        sessionSeq[event.sessionId] = event.sessionSeq;
+        const previous = sessionSeq.get(event.sessionId) ?? 0;
+        if (event.sessionSeq <= previous) return;
+        if (!sessionSeq.has(event.sessionId) && sessionSeq.size >= SESSION_SEQ_LIMIT) {
+          const oldest = sessionSeq.keys().next().value;
+          if (oldest !== undefined) sessionSeq.delete(oldest);
+        }
+        sessionSeq.set(event.sessionId, event.sessionSeq);
       }
       options.onEvent(event);
     };

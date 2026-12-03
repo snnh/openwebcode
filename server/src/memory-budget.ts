@@ -1,5 +1,5 @@
 /**
- * 进阶内存上限：服务端三进程 RSS（server + core + 扩展宿主）超过用户设置值时
+ * 进阶内存上限：服务端常驻进程 RSS（server + 全部 core 进程 + 扩展宿主）超过用户设置值时
  * 分级压缩可重建缓存。浏览器堆不纳入该阈值，由 Web 按运行模式单独控制。
  *
  * 分级：
@@ -26,7 +26,7 @@ export interface MemoryBudgetState {
 
 export interface MemoryBudgetDeps {
   config(): MemoryBudgetConfig;
-  /** server + core + 扩展宿主 RSS；任一来源不可用时按可得项返回，全部不可用返回 null。 */
+  /** server + 全部 core 进程 + 扩展宿主 RSS；任一来源不可用时按可得项返回，全部不可用返回 null。 */
   totalMB(): Promise<number | null>;
   sweep(): void;
   /** 二级压缩：释放全部可重建缓存（活跃 run 的 pinned 数据除外）。 */

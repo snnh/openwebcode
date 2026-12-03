@@ -6,6 +6,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import type { AgentRunner, ManagedWorkspaceRunLease } from "./agent/agent-runner.js";
 import type { BackgroundTaskRegistry } from "./agent/background-tasks.js";
+import type { CoreProcessRegistry } from "./core-process-registry.js";
 import type { HookRunner } from "./hooks.js";
 import { CoreRpcError, type CoreClientLike } from "./core-client.js";
 import type { IndexManager } from "./index/index-manager.js";
@@ -84,6 +85,8 @@ export interface ServerDependencies {
   getPreferences?: () => { currency: Currency; language: string };
   webDist?: string;
   backgroundTasks?: BackgroundTaskRegistry;
+  /** core 进程内存登记（共享/WSB/后台任务）；未注入时 metrics 只报共享 core。 */
+  coreProcesses?: CoreProcessRegistry;
   hooks?: HookRunner;
   extensions?: ExtensionManager;
   contentLens?: ContentLensService;

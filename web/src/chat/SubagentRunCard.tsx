@@ -135,6 +135,7 @@ export function SubagentTranscriptDetails({ sessionId, taskId, index }: {
     queryFn: () => api.subagentTranscript(sessionId, taskId),
     enabled: open,
     staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 60_000,
   });
   const label = index !== undefined
     ? t(`子代理转录 ${index}`, `Subagent transcript ${index}`)

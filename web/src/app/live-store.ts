@@ -53,6 +53,10 @@ const EMPTY_ACTIVITY: LiveActivityEntry = { outstanding: [] };
 
 /** 每会话已沉降压缩标记上限（运行中占位不计）：超出丢最旧 */
 const LIVE_COMPACTION_CAP = 10;
+/** 每会话隐藏子代理标识上限：长跑反复清批/清空时防止 Set 式 Map 无限增长。 */
+const HIDDEN_SUBAGENTS_CAP = 512;
+/** 每会话 swarm 合成轮状态上限（正常远小于此值，只防长跑无限累积）。 */
+const LIVE_SYNTHESIS_CAP = 100;
 /** 运行中占位 id：同一会话同时至多一次压缩（server 对运行中/并发 409），沉降时原位替换同 id 保持 React key 稳定 */
 const LIVE_COMPACTION_ID = "compaction:live";
 
@@ -62,6 +66,13 @@ function removeKey<T>(previous: Record<string, T>, id: string): Record<string, T
   if (!(id in previous)) return previous;
   const { [id]: _removed, ...remaining } = previous;
   return remaining;
+}
+
+/** 保留最近 cap 个键（插入序）；未超限返回原引用，避免无谓重渲。 */
+function capRecord<T>(record: Record<string, T>, cap: number): Record<string, T> {
+  const keys = Object.keys(record);
+  if (keys.length <= cap) return record;
+  return Object.fromEntries(keys.slice(keys.length - cap).map((key) => [key, record[key]!]));
 }
 
 export const live = {
@@ -92,9 +103,10 @@ export const live = {
             if (!Object.values(kept).some((run) => run.toolCallId === toolCallId)) hidden[toolCallId] = true;
           }
         }
+        const cappedHidden = capRecord(hidden, HIDDEN_SUBAGENTS_CAP);
         return {
           spawnedThisRun: { ...previous.spawnedThisRun, [sessionId]: true },
-          hiddenSubagents: { ...previous.hiddenSubagents, [sessionId]: hidden },
+          hiddenSubagents: { ...previous.hiddenSubagents, [sessionId]: cappedHidden },
           subagents: {
             ...previous.subagents,
             [sessionId]: capLiveSubagentRuns({
@@ -159,7 +171,7 @@ export const live = {
       liveStore.set((previous) => ({
         syntheses: {
           ...previous.syntheses,
-          [sessionId]: {
+          [sessionId]: capRecord({
             ...previous.syntheses[sessionId],
             [payload.toolCallId]: {
               toolCallId: payload.toolCallId,
@@ -167,7 +179,7 @@ export const live = {
               ...(payload.model ? { model: payload.model } : {}),
               ...(payload.error ? { error: payload.error } : {}),
             },
-          },
+          }, LIVE_SYNTHESIS_CAP),
         },
       }));
     }
@@ -186,8 +198,9 @@ export const live = {
         // 新一轮开始或进入终态时清空未结束工具（防御 tool.end 丢失）
         const resetTools = INACTIVE_STATES.has(state) || state === "accepted" || state === "starting";
         return {
-          // 新一轮 run 开始（accepted）：清掉「本轮已有 spawn」标记，首个 spawn 时清理上一批终态条目
-          ...(state === "accepted" ? { spawnedThisRun: removeKey(previous.spawnedThisRun, sessionId) } : {}),
+          // 新一轮 run 开始（accepted）：清掉「本轮已有 spawn」标记，首个 spawn 时清理上一批终态条目。
+          // 进入终态也清掉：下一轮 accepted 不再需要它，避免按会话常驻一个布尔键。
+          ...(state === "accepted" || INACTIVE_STATES.has(state) ? { spawnedThisRun: removeKey(previous.spawnedThisRun, sessionId) } : {}),
           activities: {
             ...previous.activities,
             [sessionId]: {
@@ -313,10 +326,41 @@ export const live = {
       for (const id of subagentRunIds(sessionRuns)) hidden[id] = true;
       return {
         subagents: { ...previous.subagents, [sessionId]: {} },
-        hiddenSubagents: { ...previous.hiddenSubagents, [sessionId]: hidden },
+        hiddenSubagents: { ...previous.hiddenSubagents, [sessionId]: capRecord(hidden, HIDDEN_SUBAGENTS_CAP) },
         // 已清空：下一个 spawn 重新算「本批首次」，无需再清（也不该误清新批次）
         spawnedThisRun: removeKey(previous.spawnedThisRun, sessionId),
       };
+    });
+  },
+
+  /**
+   * 会话列表刷新后按 id 收敛实时数据：删除已不在列表中的会话条目（归档/远端删除等）。
+   * 只做键过滤，不动仍在列表里的运行状态。
+   */
+  retainSessions(ids: ReadonlySet<string>): void {
+    const filter = <T>(record: Record<string, T>): Record<string, T> => {
+      let changed = false;
+      const next: Record<string, T> = {};
+      for (const [sessionId, value] of Object.entries(record)) {
+        if (ids.has(sessionId)) next[sessionId] = value;
+        else changed = true;
+      }
+      return changed ? next : record;
+    };
+    liveStore.set((previous) => {
+      const subagents = filter(previous.subagents);
+      const hiddenSubagents = filter(previous.hiddenSubagents);
+      const spawnedThisRun = filter(previous.spawnedThisRun);
+      const syntheses = filter(previous.syntheses);
+      const activities = filter(previous.activities);
+      const compactions = filter(previous.compactions);
+      if (subagents === previous.subagents
+        && hiddenSubagents === previous.hiddenSubagents
+        && spawnedThisRun === previous.spawnedThisRun
+        && syntheses === previous.syntheses
+        && activities === previous.activities
+        && compactions === previous.compactions) return {};
+      return { subagents, hiddenSubagents, spawnedThisRun, syntheses, activities, compactions };
     });
   },
 

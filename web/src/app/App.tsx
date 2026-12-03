@@ -35,7 +35,8 @@ import { ChatView } from "../chat/ChatView";
 import { CONVERSATION_SEARCH_EVENT } from "../chat/types";
 import { streamBuffer } from "../chat/stream-buffer";
 import { clearOlderMessages, trimPaginationCaches } from "../chat/pagination-store";
-import { readRuntimeMode, setWebRuntimeMode } from "../lib/runtime-mode";
+import { readRuntimeMode, setWebRuntimeMode, webRuntimeProfile } from "../lib/runtime-mode";
+import { pruneSessionQueries } from "./query-budget";
 import { clearComposerState, useComposerSendable } from "../composer/drafts";
 import { chatBridge } from "./chat-bridge";
 import { registerBuiltinCommands, useGlobalKeybindings, buildWhenContext, mergeKeybindings, DEFAULT_KEYBINDINGS, cycleZone, type CommandActions } from "./commands";
@@ -86,7 +87,20 @@ export function App(): ReactElement {
     if (!serverSettings.data) return;
     setWebRuntimeMode(readRuntimeMode(serverSettings.data));
     trimPaginationCaches();
-  }, [serverSettings.data]);
+    pruneSessionQueries(queryClient, sessionId, webRuntimeProfile().webQuerySessions);
+  }, [serverSettings.data, queryClient, sessionId]);
+  // 会话切换/页面首次到达：只保留最近使用的 N 个会话详情/上下文/转录，释放其余大 payload。
+  useEffect(() => {
+    if (!sessionId) return;
+    pruneSessionQueries(queryClient, sessionId, webRuntimeProfile().webQuerySessions);
+  }, [queryClient, sessionId]);
+  // 会话列表刷新后收敛按会话键控的实时状态（归档/远端删除的会话不再常驻 Map）。
+  useEffect(() => {
+    if (!sessions.data) return;
+    const ids = new Set(sessions.data.map((session) => session.id));
+    live.retainSessions(ids);
+    sessionMeta.retainSessions(ids);
+  }, [sessions.data]);
   const agentRun = useAgentRun(sessionId);
   const subagentTabs = useSubagentTabs();
   const terminalTabs = useTerminalTabs();

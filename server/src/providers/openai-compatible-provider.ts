@@ -112,7 +112,7 @@ export class OpenAICompatibleProvider implements Provider {
   }
 
   /**
-   * 序列化请求体（按 request 对象缓存）：collectProviderTurn 的重试逐 attempt 调 streamChat
+   * 序列化请求体（按 request 对象缓存）：streamProviderTurn 的重试逐 attempt 调 streamChat
    * 且复用同一 request 对象；大会话视图的转换（toOpenAIMessages 逐块 join/拷贝）+
    * JSON.stringify 单次即可达数十 MB，undici 还会再把整串编码成 Buffer——逐 attempt 重建
    * 会把这份瞬时分配放大数倍（默认 3 次）。WeakMap 以 request 为 key、随其释放自动回收；
@@ -143,7 +143,7 @@ export class OpenAICompatibleProvider implements Provider {
     const tools = new Map<number, ToolAccumulator>();
     let stopReason: string | null = null;
     // 是否收到显式流结束哨兵（[DONE]）与是否已有产出：用于区分「端点不发 finish_reason
-    // 但正常收尾」与「连接被截断/代理中断」——后者保持 error 以走 collectProviderTurn 重试
+    // 但正常收尾」与「连接被截断/代理中断」——后者保持 error 以走 provider 重试层
     // （与 openai-responses-provider 同口径）。
     let sawStreamEnd = false;
     let sawOutput = false;
@@ -389,7 +389,7 @@ function toOpenAIMessages(system: string, messages: ChatMessage[], providerName?
 
 /** finish_reason 缺失/未知时不能一概判失败：收到显式结束哨兵（[DONE]）且已有产出即为正常
  * 收尾（兼容只发哨兵、不发 finish_reason 的网关，与 openai-responses-provider 同判定）；
- * 无哨兵的 EOF 视作连接截断，保持 error 以走 collectProviderTurn 重试。 */
+ * 无哨兵的 EOF 视作连接截断，保持 error 以走 provider 重试层。 */
 function mapStopReason(
   reason: string | null,
   sawStreamEnd: boolean,

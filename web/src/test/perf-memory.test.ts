@@ -14,6 +14,26 @@ describe("性能面板内存拆分", () => {
     expect(memory.extensionRss).toBe(165);
     expect([memory.heapUsed, memory.heapTotal, memory.external]).toEqual([400, 500, 5]);
   });
+  it("全部登记 core 计入总数，索引/后台任务输出单独展示", () => {
+    const memory = memoryBreakdown({
+      node: { rss: 900, heapUsed: 400, heapTotal: 500, external: 5, arrayBuffers: 0 },
+      core: { rssBytes: 20 },
+      cores: [
+        { kind: "shared", rssBytes: 20 },
+        { kind: "background", sessionId: "s1", rssBytes: 30 },
+        { kind: "wsb", sessionId: "s2", rssBytes: 50 },
+      ],
+      extensionHost: { rss: 100 },
+      index: { workspaces: 2, files: 1000, symbols: 2000, estimatedBytes: 4096, maxWorkspaces: 4, maxBytes: 8192, overBudget: false },
+      background: { tasks: 2, running: 1, settled: 1, outputBytes: 2048, maxTotalOutputBytes: 4096, overBudget: false },
+    });
+    expect(memory.total).toBe(1100);
+    expect(memory.coreRss).toBe(100);
+    expect(memory.coreProcesses).toBe(3);
+    expect(memory.indexBytes).toBe(4096);
+    expect(memory.backgroundBytes).toBe(2048);
+  });
+
   it("来源不可用（null）按 0 计入总数，但保留 null 让面板显示「—」", () => {
     const onlyNode = memoryBreakdown({ node: { rss: 900, heapUsed: 400, heapTotal: 500, external: 0, arrayBuffers: 0 }, core: null, extensionHost: null });
     expect(onlyNode.total).toBe(900);

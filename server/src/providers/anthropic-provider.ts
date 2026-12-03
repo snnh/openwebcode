@@ -24,7 +24,7 @@ export class AnthropicProvider implements Provider {
     this.client = new Anthropic({
       ...(options.apiKey ? { apiKey: options.apiKey } : {}),
       ...(options.baseURL ? { baseURL: options.baseURL } : {}),
-      // SDK 内建重试（默认 2 次）关闭：重试统一收口 collectProviderTurn/retry.ts，
+      // SDK 内建重试（默认 2 次）关闭：重试统一收口 streamProviderTurn/retry.ts，
       // 避免与外层重试嵌套放大（2×3 次）
       maxRetries: 0,
       timeout: options.streamIdleTimeoutMs === 0 ? 0 : (options.streamIdleTimeoutMs ?? DEFAULT_ANTHROPIC_REQUEST_TIMEOUT_MS),

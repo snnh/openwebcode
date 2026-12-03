@@ -25,6 +25,8 @@ const ROLE_LABELS: Record<ChatMessage["role"], [string, string]> = {
 
 /** 单条工具结果最大展示字符数：完整结果仍保留在转录文件中，界面只防极端输出撑爆 DOM。 */
 const TOOL_RESULT_DISPLAY_LIMIT = 12_000;
+/** 运行中转录最多渲染的消息条数：完整内容仍在服务端文件/终态折叠视图中。 */
+const THREAD_MESSAGE_DISPLAY_LIMIT = 200;
 
 function ThreadToolCall({ block }: { block: MessageContent }): ReactElement {
   const { t } = useI18n();
@@ -147,9 +149,13 @@ export function SubagentThread({ sessionId, run }: { sessionId: string; run: Liv
     queryFn: () => api.subagentTranscript(sessionId, run.taskId),
     retry: false,
     staleTime: 0,
+    gcTime: 60_000,
     refetchInterval: run.status === "running" ? 1_200 : false,
   });
   const messages = transcript.data?.messages ?? [];
+  const shownMessages = messages.length > THREAD_MESSAGE_DISPLAY_LIMIT
+    ? messages.slice(messages.length - THREAD_MESSAGE_DISPLAY_LIMIT)
+    : messages;
   const conclusion = transcript.data?.conclusion ?? "";
   // 首轮转录落盘前先用实时 started 事件里的 prompt 占位，打开标签立刻能看到任务。
   const pendingPrompt: ChatMessage | undefined = messages.length === 0 && run.prompt
@@ -207,7 +213,12 @@ export function SubagentThread({ sessionId, run }: { sessionId: string; run: Liv
     <div className="subagent-thread-wrap">
       <div className="subagent-thread" ref={scrollRef} onScroll={onScroll} role="log" aria-label={t("子代理消息流", "Subagent message stream")}>
         {pendingPrompt && <ThreadMessage key={pendingPrompt.id} message={pendingPrompt} agent={run.agent} />}
-        {messages.map((message) => <ThreadMessage key={message.id} message={message} agent={run.agent} />)}
+        {shownMessages.length < messages.length && (
+          <p className="subagent-thread-hint">
+            {t(`仅显示最近 ${THREAD_MESSAGE_DISPLAY_LIMIT} 条，完整转录已保存在服务端。`, `Showing the last ${THREAD_MESSAGE_DISPLAY_LIMIT} messages; the full transcript is kept on the server.`)}
+          </p>
+        )}
+        {shownMessages.map((message) => <ThreadMessage key={message.id} message={message} agent={run.agent} />)}
         {transcript.isPending && messages.length === 0 && (
           <p className="subagent-thread-hint">{t("正在读取子代理消息…", "Loading subagent messages…")}</p>
         )}

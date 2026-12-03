@@ -26,6 +26,31 @@ interface TaskEntry {
   evictTimer?: NodeJS.Timeout;
 }
 
+/** 后台任务内存策略（按运行模式注入；缺省保持历史 256KB/1h/不限总量）。 */
+export interface BackgroundTaskMemoryPolicy {
+  /** 单任务输出环形缓冲字节上限。 */
+  maxOutputBytes: number;
+  /** 完成态驻留 TTL（毫秒）。 */
+  finishedTtlMs: number;
+  /** 全部任务输出缓冲总字节上限；超出时先驱逐最旧的已结束任务。 */
+  totalOutputBytes: number;
+}
+
+export interface BackgroundTaskMemoryStats {
+  tasks: number;
+  running: number;
+  settled: number;
+  outputBytes: number;
+  maxTotalOutputBytes: number;
+  overBudget: boolean;
+}
+
+/** core 客户端生命周期观察者：内存预算/指标据此登记与注销独立 core 进程。 */
+export interface BackgroundTaskClientObserver {
+  created(client: CoreClientLike, sessionId: string): void;
+  released(client: CoreClientLike): void;
+}
+
 /**
  * 每个后台任务独占一个 core 进程。registry 通过 coreFactory 为该任务启动独立 CoreClient，
  * 走与主循环相同的 configureSession + sandbox 策略，然后发起 run 但不 await。
@@ -44,6 +69,10 @@ const MAX_NOTICES_PER_SESSION = 20;
 export class BackgroundTaskRegistry {
   private readonly tasks = new Map<string, TaskEntry>();
   private readonly notices = new Map<string, string[]>();
+  /** 全部任务输出字节总数（与 entry.outputBytes 同步维护，避免每次 stats 全表求和）。 */
+  private totalOutputBytes = 0;
+  private memoryPolicy: (() => BackgroundTaskMemoryPolicy) | undefined;
+  private clientObserver: BackgroundTaskClientObserver | undefined;
 
   constructor(
     private readonly coreFactory: () => CoreClientLike,
@@ -54,6 +83,43 @@ export class BackgroundTaskRegistry {
     /** 任务成功发起（core 连接与沙盒配置完成、run 已下发）后回调；供 WS 即时通知，替代前端盲轮询 */
     private readonly onStarted?: (info: BackgroundTaskInfo) => void,
   ) {}
+
+  /** 注入按运行模式现读的内存策略；未注入时沿用构造参数/历史默认值。 */
+  setMemoryPolicy(policy: () => BackgroundTaskMemoryPolicy): void {
+    this.memoryPolicy = policy;
+  }
+
+  /** 注入 core 生命周期观察者（内存预算/指标登记）。 */
+  setClientObserver(observer: BackgroundTaskClientObserver | undefined): void {
+    this.clientObserver = observer;
+  }
+
+  /** 当前生效策略：模式策略优先，否则回退构造参数与历史默认值。 */
+  private policy(): BackgroundTaskMemoryPolicy {
+    return this.memoryPolicy?.() ?? {
+      maxOutputBytes: 256 * 1024,
+      finishedTtlMs: this.finishedTtlMs,
+      totalOutputBytes: Number.MAX_SAFE_INTEGER,
+    };
+  }
+
+  stats(): BackgroundTaskMemoryStats {
+    let running = 0;
+    let settled = 0;
+    for (const entry of this.tasks.values()) {
+      if (entry.settled) settled += 1;
+      else running += 1;
+    }
+    const maxTotalOutputBytes = this.policy().totalOutputBytes;
+    return {
+      tasks: this.tasks.size,
+      running,
+      settled,
+      outputBytes: this.totalOutputBytes,
+      maxTotalOutputBytes,
+      overBudget: this.totalOutputBytes > maxTotalOutputBytes,
+    };
+  }
 
   async start(opts: {
     sessionId: string;
@@ -103,7 +169,7 @@ export class BackgroundTaskRegistry {
       await client.start();
       await this.configureSession(client, sessionId, cwd);
     } catch (error) {
-      this.tasks.delete(taskId);
+      this.deleteEntry(taskId, entry);
       try {
         await client.stop();
       } catch {
@@ -112,13 +178,28 @@ export class BackgroundTaskRegistry {
       throw error;
     }
 
-    // 发起 run（不 await），完成后处理终态
-    void client.run({ sessionId, execId: taskId, cmd, cwd, ...(timeoutMs === undefined ? {} : { timeoutMs }), ...coreExecShell(shellBackend ?? "default") })
-      .then((result: ExecResult) => this.finish(entry, "done", result.exitCode))
-      .catch((error: Error) => {
-        if (entry.settled) return; // 已由 stop 标记为 stopped
-        this.finish(entry, "failed", undefined, error.message);
-      });
+    // 握手期间可能被 stop/stopForSession 标记终态：不再登记/起跑，直接收掉 core。
+    if (entry.settled) {
+      try {
+        await client.stop();
+      } catch {
+        // 已停止的 core 再停一次失败不影响返回
+      }
+      return info;
+    }
+    // 握手/配置完成后再登记：避免内存采样在 core 尚未握手时调 stats 触发额外 spawn。
+    this.clientObserver?.created(client, sessionId);
+    // 发起 run（不 await），完成后处理终态；run 同步抛错也回填失败终态。
+    try {
+      void client.run({ sessionId, execId: taskId, cmd, cwd, ...(timeoutMs === undefined ? {} : { timeoutMs }), ...coreExecShell(shellBackend ?? "default") })
+        .then((result: ExecResult) => this.finish(entry, "done", result.exitCode))
+        .catch((error: Error) => {
+          if (entry.settled) return; // 已由 stop 标记为 stopped
+          this.finish(entry, "failed", undefined, error.message);
+        });
+    } catch (error) {
+      this.finish(entry, "failed", undefined, error instanceof Error ? error.message : String(error));
+    }
 
     this.onStarted?.(info);
     return info;
@@ -161,10 +242,22 @@ export class BackgroundTaskRegistry {
     } catch {
       // 停止进程时的异常不影响状态标记
     }
+    this.clientObserver?.released(entry.client);
     this.pushNotice(entry.info.sessionId, `后台任务 ${taskId} 已停止`);
     this.onFinished?.(entry.info);
     this.scheduleEviction(taskId, entry);
     return true;
+  }
+
+  /** 二级内存压缩：释放全部已结束任务的输出缓冲（运行中任务不动）；返回释放条数。 */
+  clearSettled(): number {
+    let released = 0;
+    for (const [taskId, entry] of [...this.tasks]) {
+      if (!entry.settled) continue;
+      this.deleteEntry(taskId, entry);
+      released += 1;
+    }
+    return released;
   }
 
   async stopForSession(sessionId: string): Promise<void> {
@@ -178,8 +271,7 @@ export class BackgroundTaskRegistry {
     // 会话删除后该会话的任务 entry（含至多 256KB 输出缓冲）一并 purge，不再驻留内存
     for (const [taskId, entry] of this.tasks) {
       if (entry.info.sessionId !== sessionId) continue;
-      if (entry.evictTimer) clearTimeout(entry.evictTimer);
-      this.tasks.delete(taskId);
+      this.deleteEntry(taskId, entry);
     }
     this.notices.delete(sessionId);
   }
@@ -210,9 +302,11 @@ export class BackgroundTaskRegistry {
     await Promise.all(promises);
     for (const [, entry] of this.tasks) {
       if (entry.evictTimer) clearTimeout(entry.evictTimer);
+      this.clientObserver?.released(entry.client);
     }
     this.tasks.clear();
     this.notices.clear();
+    this.totalOutputBytes = 0;
   }
 
   private finish(entry: TaskEntry, status: "done" | "failed", exitCode?: number, errorMessage?: string): void {
@@ -228,20 +322,50 @@ export class BackgroundTaskRegistry {
       : `后台任务 ${entry.info.taskId} 已结束（exit ${exitCode}）：${cmdPreview}`;
     this.pushNotice(entry.info.sessionId, notice);
 
-    // 释放 core 进程
-    void entry.client.stop().catch(() => undefined);
+    // 释放 core 进程（进程退出后从内存预算登记中注销；entry 仅保留输出到 TTL）。
+    // 等 stop 完成再注销，避免把仍在退出的 RSS 提前从预算口径里抹掉。
+    void entry.client.stop()
+      .catch(() => undefined)
+      .finally(() => this.clientObserver?.released(entry.client));
 
     this.onFinished?.(entry.info);
     this.scheduleEviction(entry.info.taskId, entry);
+    this.enforceTotalOutputBudget();
   }
 
   /** 完成态 entry 的 TTL 驱逐：输出缓冲不能无限期留在 Map 里；unref 防定时器拖住进程退出。 */
   private scheduleEviction(taskId: string, entry: TaskEntry): void {
+    if (entry.evictTimer) clearTimeout(entry.evictTimer);
     entry.evictTimer = setTimeout(() => {
       // 仅驱逐仍处于终态的同一个 entry（防御 entry 被替换时误删）
-      if (this.tasks.get(taskId) === entry && entry.settled) this.tasks.delete(taskId);
-    }, this.finishedTtlMs);
+      if (this.tasks.get(taskId) === entry && entry.settled) this.deleteEntry(taskId, entry);
+    }, this.policy().finishedTtlMs);
     entry.evictTimer.unref();
+  }
+
+  /** 删除 entry 并同步输出总字节记账；调用方负责先清定时器或由这里统一清。 */
+  private deleteEntry(taskId: string, entry: TaskEntry): void {
+    if (entry.evictTimer) {
+      clearTimeout(entry.evictTimer);
+      delete entry.evictTimer;
+    }
+    if (this.tasks.get(taskId) === entry) this.tasks.delete(taskId);
+    this.totalOutputBytes = Math.max(0, this.totalOutputBytes - entry.outputBytes);
+    entry.outputBytes = 0;
+    entry.output = [];
+  }
+
+  /** 输出总量超预算时只驱逐已结束任务（运行中任务的尾部输出保留）；从最旧完成态开始。 */
+  private enforceTotalOutputBudget(): void {
+    const limit = this.policy().totalOutputBytes;
+    if (!Number.isFinite(limit) || this.totalOutputBytes <= limit) return;
+    const settled = [...this.tasks.entries()]
+      .filter(([, entry]) => entry.settled)
+      .sort((a, b) => (a[1].info.finishedAt ?? a[1].info.startedAt).localeCompare(b[1].info.finishedAt ?? b[1].info.startedAt));
+    for (const [taskId, entry] of settled) {
+      if (this.totalOutputBytes <= limit) break;
+      this.deleteEntry(taskId, entry);
+    }
   }
 
   private pushNotice(sessionId: string, notice: string): void {
@@ -254,24 +378,29 @@ export class BackgroundTaskRegistry {
   }
 
   private appendOutput(entry: TaskEntry, chunk: EncodedProcessOutput): void {
-    const MAX_OUTPUT_BYTES = 256 * 1024;
+    // entry 已被 TTL/会话删除 purge 后，迟到的 core 输出不得再计入总账。
+    if (this.tasks.get(entry.info.taskId) !== entry) return;
+    const maxOutputBytes = this.policy().maxOutputBytes;
     const raw = Buffer.from(chunk.data, "base64");
-    if (raw.length >= MAX_OUTPUT_BYTES) {
+    const previousBytes = entry.outputBytes;
+    if (raw.length >= maxOutputBytes) {
       // Core normally emits 4KB frames, but preserve the tail if an injected or
       // future transport frame is larger than the entire ring buffer.
-      const tail = raw.subarray(raw.length - MAX_OUTPUT_BYTES);
+      const tail = raw.subarray(raw.length - maxOutputBytes);
       entry.output = [{ ...chunk, data: tail.toString("base64") }];
       entry.outputBytes = tail.length;
       entry.truncated = true;
-      return;
+    } else {
+      const byteLength = raw.length;
+      entry.output.push(chunk);
+      entry.outputBytes += byteLength;
+      while (entry.outputBytes > maxOutputBytes && entry.output.length > 0) {
+        const oldest = entry.output.shift()!;
+        entry.outputBytes -= Buffer.from(oldest.data, "base64").length;
+        entry.truncated = true;
+      }
     }
-    const byteLength = raw.length;
-    entry.output.push(chunk);
-    entry.outputBytes += byteLength;
-    while (entry.outputBytes > MAX_OUTPUT_BYTES && entry.output.length > 0) {
-      const oldest = entry.output.shift()!;
-      entry.outputBytes -= Buffer.from(oldest.data, "base64").length;
-      entry.truncated = true;
-    }
+    this.totalOutputBytes = Math.max(0, this.totalOutputBytes + entry.outputBytes - previousBytes);
+    this.enforceTotalOutputBudget();
   }
 }

@@ -163,6 +163,8 @@ interface IndexManagerOptions {
   autoRefresh?: boolean;
   /** 测试注入的时钟。 */
   now?: () => number;
+  /** 运行模式现读的空闲/容量/字节上限；未注入时使用历史默认值。 */
+  limits?: () => IndexWorkspaceLimits;
 }
 
 /**
@@ -174,6 +176,32 @@ interface IndexManagerOptions {
  */
 export const INDEX_WORKSPACE_IDLE_MS = 30 * 60_000;
 export const INDEX_WORKSPACE_MAX = 8;
+/** 索引工作区估算堆字节的默认上限；运行模式可缩放，byte 上限只兜住多项目累积。 */
+const INDEX_WORKSPACE_MAX_BYTES = 512 * 1024 * 1024;
+
+export interface IndexWorkspaceLimits {
+  idleMs: number;
+  maxWorkspaces: number;
+  maxBytes: number;
+}
+
+export interface IndexMemoryStats {
+  workspaces: number;
+  files: number;
+  symbols: number;
+  estimatedBytes: number;
+  maxWorkspaces: number;
+  maxBytes: number;
+  overBudget: boolean;
+}
+
+/** 估算单个已加载工作区的堆占用：JSONL 原文约 3× 常驻，加每条记录的结构开销。 */
+function estimateWorkspaceBytes(loaded: LoadedIndex | undefined): number {
+  if (!loaded) return 0;
+  return Math.max(0, loaded.fileLines + loaded.symbolLines) * 3
+    + loaded.files.size * 192
+    + loaded.symbolCount * 192;
+}
 
 export class IndexManager {
   private readonly workspaces = new Map<string, WorkspaceState>();
@@ -184,6 +212,7 @@ export class IndexManager {
   private readonly mtimeSampleSize: number;
   private readonly autoRefresh: boolean;
   private readonly now: () => number;
+  private readonly limits: () => IndexWorkspaceLimits;
 
   constructor(
     private readonly core: CoreClientLike,
@@ -199,6 +228,11 @@ export class IndexManager {
     this.mtimeSampleSize = options.mtimeSampleSize ?? 32;
     this.autoRefresh = options.autoRefresh ?? true;
     this.now = options.now ?? Date.now;
+    this.limits = options.limits ?? (() => ({
+      idleMs: INDEX_WORKSPACE_IDLE_MS,
+      maxWorkspaces: INDEX_WORKSPACE_MAX,
+      maxBytes: INDEX_WORKSPACE_MAX_BYTES,
+    }));
   }
 
   /**
@@ -217,6 +251,7 @@ export class IndexManager {
 
   /** 空闲淘汰：超过 idleMs 未被访问的工作区整体释放；返回释放数量。 */
   async releaseIdle(idleMs: number): Promise<number> {
+    if (idleMs <= 0) return 0;
     const cutoff = this.now() - idleMs;
     let released = 0;
     for (const [key, ws] of [...this.workspaces]) {
@@ -243,13 +278,69 @@ export class IndexManager {
   }
 
   /**
-   * 按默认策略做一次清扫：先释放空闲超时的工作区，再按容量上限淘汰最旧的。
+   * 字节淘汰：估算堆总量超上限时按最近访问释放最旧工作区。
+   * 至少保留最新一个，避免单项目索引被反复释放→重建抖动。
+   */
+  async enforceByteLimit(maxBytes: number): Promise<number> {
+    if (!Number.isFinite(maxBytes) || maxBytes <= 0) return 0;
+    let total = [...this.workspaces.values()].reduce((sum, ws) => sum + estimateWorkspaceBytes(ws.loaded), 0);
+    if (total <= maxBytes) return 0;
+    const victims = [...this.workspaces.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed);
+    let released = 0;
+    for (const [key, ws] of victims) {
+      if (total <= maxBytes || this.workspaces.size <= 1) break;
+      total -= estimateWorkspaceBytes(ws.loaded);
+      this.dropWorkspace(ws);
+      this.workspaces.delete(key);
+      released += 1;
+    }
+    return released;
+  }
+
+  /**
+   * 按当前模式策略做一次清扫：空闲 → 容量 → 字节上限。
    * 由宿主周期性调用（见 index.ts 的定时器）；释放失败的单个工作区不影响其余。
    */
-  async sweep(idleMs: number = INDEX_WORKSPACE_IDLE_MS, max: number = INDEX_WORKSPACE_MAX): Promise<number> {
+  async sweep(idleMs: number = this.limits().idleMs, max: number = this.limits().maxWorkspaces): Promise<number> {
     const idle = await this.releaseIdle(idleMs);
     const over = await this.enforceLimit(max);
-    return idle + over;
+    const bytes = await this.enforceByteLimit(this.limits().maxBytes);
+    return idle + over + bytes;
+  }
+
+  /** 释放全部工作区内存（二级内存压缩）；磁盘索引保留，下次访问按需重建。 */
+  releaseAll(): number {
+    let released = 0;
+    for (const [key, ws] of [...this.workspaces]) {
+      this.dropWorkspace(ws);
+      this.workspaces.delete(key);
+      released += 1;
+    }
+    return released;
+  }
+
+  /** 内存归因：工作区数、文件/符号总数与估算堆字节（只读统计）。 */
+  stats(): IndexMemoryStats {
+    let files = 0;
+    let symbols = 0;
+    let estimatedBytes = 0;
+    for (const ws of this.workspaces.values()) {
+      const loaded = ws.loaded;
+      if (!loaded) continue;
+      files += loaded.files.size;
+      symbols += loaded.symbolCount;
+      estimatedBytes += estimateWorkspaceBytes(loaded);
+    }
+    const limits = this.limits();
+    return {
+      workspaces: this.workspaces.size,
+      files,
+      symbols,
+      estimatedBytes,
+      maxWorkspaces: limits.maxWorkspaces,
+      maxBytes: limits.maxBytes,
+      overBudget: this.workspaces.size > limits.maxWorkspaces || estimatedBytes > limits.maxBytes,
+    };
   }
 
   /** 释放一个工作区的定时器、监听与进行中的构建（纯内存操作，不动磁盘） */

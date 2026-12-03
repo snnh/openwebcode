@@ -23,6 +23,32 @@ export const PAGINATION_MAX_MESSAGES = 2000; // 平衡档默认值；实际上�
 /** 同时保留分页缓存的会话数上限（LRU） */
 export const PAGINATION_MAX_SESSIONS = 10; // 平衡档默认值；实际上限按运行模式读取
 
+/**
+ * 单条消息的驻留字节估算（UTF-16 字符按 2 字节；媒体 base64 按原串长度）。
+ * 只用于分页缓存的字节预算，不追求精确；在翻页/裁剪时计算，不在渲染热路径上。
+ */
+export function estimateMessageBytes(message: ChatMessage): number {
+  let bytes = 96;
+  for (const block of message.content) {
+    bytes += 48;
+    if (block.type === "text" || block.type === "thinking") bytes += (block.text?.length ?? 0) * 2;
+    if (block.type === "tool_result") {
+      bytes += (block.content?.length ?? 0) * 2;
+      for (const media of block.media ?? []) bytes += media.data?.length ?? 0;
+    }
+    if (block.type === "image" || block.type === "video") bytes += block.data?.length ?? 0;
+    if (block.type === "tool_call" && block.input) bytes += 128;
+  }
+  return bytes;
+}
+
+/** 一组消息的累计估算字节。 */
+function estimateMessagesBytes(messages: readonly ChatMessage[]): number {
+  let total = 0;
+  for (const message of messages) total += estimateMessageBytes(message);
+  return total;
+}
+
 interface OlderMessagesState {
   older: ChatMessage[];
   hasMore: boolean;
@@ -43,9 +69,21 @@ const store = createStore<PaginationState>({ bySession: {} });
  * 截断某会话的已加载历史：保留最近 limit 条（游标与 hasMore 原样保留——
  * 前者保证还能继续向前翻，后者只由服务端响应决定，避免翻页不收敛）。
  */
-export function trimOlderMessages(state: OlderMessagesState, limit: number = webRuntimeProfile().webPageMessages): OlderMessagesState {
-  if (state.older.length <= limit) return state;
-  return { ...state, older: state.older.slice(state.older.length - limit) };
+export function trimOlderMessages(
+  state: OlderMessagesState,
+  limit: number = webRuntimeProfile().webPageMessages,
+  byteLimit: number = webRuntimeProfile().webPageBytes,
+): OlderMessagesState {
+  if (state.older.length === 0) return state;
+  let start = 0;
+  let bytes = estimateMessagesBytes(state.older);
+  const lengthLimit = Math.max(0, limit);
+  while (start < state.older.length && (state.older.length - start > lengthLimit || bytes > byteLimit)) {
+    bytes -= estimateMessageBytes(state.older[start]!);
+    start += 1;
+  }
+  if (start === 0) return state;
+  return { ...state, older: state.older.slice(start) };
 }
 
 /** 全局 LRU：只保留最近使用的 limit 个会话的分页缓存（recency 顺序为最旧→最新） */

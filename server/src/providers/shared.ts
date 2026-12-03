@@ -63,7 +63,7 @@ export function recordToolCallId(seen: ToolCallIdRegistry, id: string, name: str
 }
 
 /** 工具调用参数 JSON 解析：失败多为流被 max_tokens 截断，属确定性错误（不可重试，
- * 否则 collectProviderTurn 会按 stream_interrupted 白重试）。 */
+ * 否则 provider 重试层会按 stream_interrupted 白重试）。 */
 export function parseArguments(value: string): Record<string, unknown> {
   let parsed: unknown;
   try {

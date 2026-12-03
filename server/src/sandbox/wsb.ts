@@ -303,6 +303,11 @@ export class WsbManager {
     return this.resolved.get(sessionId);
   }
 
+  /** 当前所有已建立连接的 WSB 客户端（内存预算/指标采样用；不触发懒启动）。 */
+  listResolved(): Array<{ sessionId: string; client: CoreClient }> {
+    return [...this.resolved.entries()].map(([sessionId, client]) => ({ sessionId, client }));
+  }
+
   async release(sessionId: string): Promise<void> {
     this.pending.delete(sessionId);
     this.resolved.delete(sessionId);

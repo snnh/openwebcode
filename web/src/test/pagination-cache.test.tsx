@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import {
   clearOlderMessages, loadOlderMessages, PAGINATION_MAX_MESSAGES, PAGINATION_MAX_SESSIONS,
-  pruneSessionCaches, trimOlderMessages, trimPaginationCaches, useOlderMessages,
+  pruneSessionCaches, trimOlderMessages, trimPaginationCaches, useOlderMessages, estimateMessageBytes,
 } from "../chat/pagination-store";
 import { setWebRuntimeMode } from "../lib/runtime-mode";
 import { api } from "../lib/api";
@@ -20,6 +20,16 @@ describe("分页缓存上限", () => {
     // hasMore 只由服务端响应决定（截断复位为真会让「加载更早」永远翻不到头）；游标独立保留
     expect(trimmed.hasMore).toBe(false); expect(trimmed.cursor).toBe("m0");
   });
+  it("单会话字节预算：条数未超但字节超限时保留尾部消息", () => {
+    const large = (id: string): ChatMessage => ({ id, role: "assistant", content: [{ type: "text", text: "x".repeat(400) }], createdAt: "2026-01-01T00:00:00.000Z" });
+    const messages = Array.from({ length: 10 }, (_, index) => large(`m${index}`));
+    expect(estimateMessageBytes(messages[0]!)).toBeGreaterThan(400);
+    const trimmed = trimOlderMessages({ older: messages, hasMore: false, loading: false }, 100, 1_000);
+    expect(trimmed.older.length).toBeGreaterThan(0);
+    expect(trimmed.older.length).toBeLessThan(messages.length);
+    expect(trimmed.older.at(-1)!.id).toBe("m9");
+  });
+
   it("全局 LRU：只保留最近使用的 N 个会话；未超限返回同一引用", () => {
     const bySession = Object.fromEntries(
       Array.from({ length: PAGINATION_MAX_SESSIONS + 2 }, (_, index) => [`s${index}`, { older: [message(`s${index}`)], hasMore: false, loading: false }]),

@@ -238,10 +238,52 @@ export interface CacheClearResponse {
   compile: CacheClearResult;
 }
 
+export interface CoreProcessMemoryView {
+  kind: "shared" | "wsb" | "background";
+  sessionId?: string;
+  rssBytes: number | null;
+}
+
+export interface IndexMemoryView {
+  workspaces: number;
+  files: number;
+  symbols: number;
+  estimatedBytes: number;
+  maxWorkspaces: number;
+  maxBytes: number;
+  overBudget: boolean;
+}
+
+export interface BackgroundTaskMemoryView {
+  tasks: number;
+  running: number;
+  settled: number;
+  outputBytes: number;
+  maxTotalOutputBytes: number;
+  overBudget: boolean;
+}
+
+export interface CacheMemoryView {
+  entries: number;
+  bytes: number;
+}
+
 export interface MemoryStats {
   node: { rss: number; heapUsed: number; heapTotal: number; external: number; arrayBuffers: number };
   core: { rssBytes: number } | null;
   extensionHost: { rss: number } | null;
+  /** 全部登记 core 进程（共享/WSB/后台任务）；旧服务端可缺省。 */
+  cores?: CoreProcessMemoryView[];
+  /** 符号索引常驻内存估算。 */
+  index?: IndexMemoryView;
+  /** 后台任务输出缓冲。 */
+  background?: BackgroundTaskMemoryView;
+  /** 可重建的会话/上下文缓存（旧服务端可缺省）。 */
+  caches?: {
+    session: CacheMemoryView & { pinned: number };
+    chat: CacheMemoryView;
+    context: { viewEntries: number; viewBytes: number; ledgerEntries: number; ledgerBytes: number };
+  };
 }
 
 export interface ExecStatsView {

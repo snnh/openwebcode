@@ -67,7 +67,7 @@ export class LLMApiProvider implements Provider {
           : baseURL ? { baseUrl: baseURL } : {}),
         ...(this.options.apiKey ? { apiKey: this.options.apiKey } : {}),
         // 生产并发上限由 ProviderRegistry 的 ConcurrencyLimitedProvider 统一包装，
-        // 这里不再叠加第二队列。重试同理收口在 collectProviderTurn。
+        // 这里不再叠加第二队列。重试同理收口在 retry.ts。
         caching: anthropic ? (this.promptCaching ? "explicit" : "none") : "auto",
         includeUsage: this.options.includeUsage !== false,
         retry: { maxAttempts: 0 },

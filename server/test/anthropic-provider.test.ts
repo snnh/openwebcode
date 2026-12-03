@@ -10,7 +10,7 @@ import { ConcurrencyLimitedProvider, DEFAULT_MAX_CONCURRENT } from "../src/provi
 import { OpenAICompatibleProvider } from "../src/providers/openai-compatible-provider.js";
 import { ProviderError } from "../src/providers/provider-error.js";
 import { ProviderRegistry, type Provider, type ProviderEvent, type StreamChatRequest } from "../src/providers/provider.js";
-import { collectProviderTurn } from "../src/providers/retry.js";
+import { streamProviderTurn, type ProviderRetryOptions } from "../src/providers/retry.js";
 import type { ChatMessage } from "../src/sessions/types.js";
 import { injectMockStream } from "./helpers/anthropic-mock.js";
 import { makeStubProvider } from "./helpers/stub-provider.js";
@@ -304,7 +304,28 @@ describe("ConcurrencyLimitedProvider", () => {
   });
 });
 
-describe("collectProviderTurn", () => {
+/** 测试助手：用生产流式路径收集事件，验证重试/截断语义（生产代码不保留 events 数组）。 */
+async function collectTurn(
+  provider: Provider,
+  request: StreamChatRequest,
+  options: ProviderRetryOptions = {},
+): Promise<{ attemptId: string; events: ProviderEvent[] }> {
+  const events: ProviderEvent[] = [];
+  const turn = await streamProviderTurn(provider, request, {
+    ...options,
+    onEvent: (event) => {
+      events.push(event);
+      options.onEvent?.(event);
+    },
+    onRetry: (info) => {
+      events.length = 0;
+      options.onRetry?.(info);
+    },
+  });
+  return { ...turn, events };
+}
+
+describe("streamProviderTurn", () => {
   const retryRequest = (signal: AbortSignal): StreamChatRequest => ({ model: "test", system: "", messages: [], tools: [], signal });
 
   it("可重试错误按 maxAttempts 重试后成功；不可重试错误立即抛出", async () => {
@@ -315,10 +336,10 @@ describe("collectProviderTurn", () => {
       yield doneEvent;
     } };
     const signal = new AbortController().signal;
-    const turn = await collectProviderTurn(flaky, retryRequest(signal), { baseDelayMs: 1 }); expect(attempts).toBe(2); expect(turn.events.at(-1)).toEqual(doneEvent);
+    const turn = await collectTurn(flaky, retryRequest(signal), { baseDelayMs: 1 }); expect(attempts).toBe(2); expect(turn.events.at(-1)).toEqual(doneEvent);
     let immediate = 0;
     const nonRetryable: Provider = { name: "deterministic", async *streamChat(): AsyncIterable<ProviderEvent> { immediate++; throw new ProviderError("invalid_request", "bad args", false); } };
-    await expect(collectProviderTurn(nonRetryable, retryRequest(signal), { baseDelayMs: 1 })).rejects.toMatchObject({ kind: "invalid_request", retryable: false }); expect(immediate).toBe(1);
+    await expect(collectTurn(nonRetryable, retryRequest(signal), { baseDelayMs: 1 })).rejects.toMatchObject({ kind: "invalid_request", retryable: false }); expect(immediate).toBe(1);
   });
 
   it("done.stopReason=error（静默截断）按可重试失败处理；退避等待前检查 signal", async () => {
@@ -330,7 +351,7 @@ describe("collectProviderTurn", () => {
       yield { type: "done", stopReason: "error" };
     } };
     const onRetry = ({ attempt }: { attempt: number }) => retried.push(attempt);
-    const failure = await collectProviderTurn(truncated, retryRequest(new AbortController().signal), { maxAttempts: 3, baseDelayMs: 1, onRetry }).then(() => undefined, (error: unknown) => error);
+    const failure = await collectTurn(truncated, retryRequest(new AbortController().signal), { maxAttempts: 3, baseDelayMs: 1, onRetry }).then(() => undefined, (error: unknown) => error);
     expect(failure).toMatchObject({ kind: "stream_interrupted", retryable: true }); expect(String((failure as Error).message)).toMatch(/stopReason=error/); expect([attempts, retried]).toEqual([3, [1, 2]]);
     // 重试后拿到正常终态：返回该轮事件（截断轮的事件被丢弃）
     let recovered = 0;
@@ -339,13 +360,13 @@ describe("collectProviderTurn", () => {
       yield { type: "text_delta", text: "ok" };
       yield recovered === 1 ? { type: "done", stopReason: "error" } : doneEvent;
     } };
-    const turn = await collectProviderTurn(flaky, retryRequest(new AbortController().signal), { maxAttempts: 2, baseDelayMs: 1 }); expect([recovered, turn.events.at(-1)]).toEqual([2, doneEvent]);
+    const turn = await collectTurn(flaky, retryRequest(new AbortController().signal), { maxAttempts: 2, baseDelayMs: 1 }); expect([recovered, turn.events.at(-1)]).toEqual([2, doneEvent]);
     // 首次失败进入退避前中止：abortableDelay 开头 throwIfAborted，不再等满 30s
     const controller = new AbortController();
     const startedAt = Date.now();
     const alwaysFailing: Provider = { name: "always-failing", async *streamChat(): AsyncIterable<ProviderEvent> { throw new ProviderError("overloaded", "boom", true); } };
     const abortOnRetry = () => controller.abort(new DOMException("cancelled", "AbortError"));
-    await expect(collectProviderTurn(alwaysFailing, retryRequest(controller.signal), { maxAttempts: 3, baseDelayMs: 30_000, onRetry: abortOnRetry })).rejects.toMatchObject({ name: "AbortError" }); expect(Date.now() - startedAt).toBeLessThan(5_000);
+    await expect(collectTurn(alwaysFailing, retryRequest(controller.signal), { maxAttempts: 3, baseDelayMs: 30_000, onRetry: abortOnRetry })).rejects.toMatchObject({ name: "AbortError" }); expect(Date.now() - startedAt).toBeLessThan(5_000);
   });
 });
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";

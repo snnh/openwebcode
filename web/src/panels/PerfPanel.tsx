@@ -247,6 +247,36 @@ export function PerfPanel({ sessionId }: { sessionId?: string | undefined }): Re
               <span className="perf-value">{formatBytes(memory.serverRss)}</span>
               <span className="perf-label">C core</span>
               <span className="perf-value">{memory.coreRss === null ? "—" : formatBytes(memory.coreRss)}</span>
+              {memory.coreProcesses !== null ? (
+                <>
+                  <span className="perf-label">{t("core 进程数", "Core processes")}</span>
+                  <span className="perf-value">{memory.coreProcesses}</span>
+                </>
+              ) : null}
+              {memory.indexBytes !== null ? (
+                <>
+                  <span className="perf-label">{t("索引（估算）", "Index (est.)")}</span>
+                  <span className="perf-value">{formatBytes(memory.indexBytes)} · {memory.indexWorkspaces ?? 0} ws</span>
+                </>
+              ) : null}
+              {memory.backgroundBytes !== null ? (
+                <>
+                  <span className="perf-label">{t("后台任务输出", "Task output")}</span>
+                  <span className="perf-value">{formatBytes(memory.backgroundBytes)} · {memory.backgroundTasks ?? 0}</span>
+                </>
+              ) : null}
+              {memory.sessionCacheBytes !== null ? (
+                <>
+                  <span className="perf-label">{t("会话缓存", "Session cache")}</span>
+                  <span className="perf-value">{formatBytes(memory.sessionCacheBytes)}</span>
+                </>
+              ) : null}
+              {memory.contextCacheBytes !== null ? (
+                <>
+                  <span className="perf-label">{t("上下文缓存", "Context cache")}</span>
+                  <span className="perf-value">{formatBytes(memory.contextCacheBytes)}</span>
+                </>
+              ) : null}
               <span className="perf-label">{t("扩展宿主", "Extension host")}</span>
               <span className="perf-value">{memory.extensionRss === null ? "—" : formatBytes(memory.extensionRss)}</span>
               <span className="perf-label">{t("浏览器堆", "Browser heap")}</span>
@@ -256,8 +286,8 @@ export function PerfPanel({ sessionId }: { sessionId?: string | undefined }): Re
             </div>
             <span className="perf-record-meta">
               {t(
-                `主线程 heap ${formatBytes(memory.heapUsed)} / ${formatBytes(memory.heapTotal)} · external ${formatBytes(memory.external)} · 总占用 = server + core + 扩展宿主`,
-                `Main heap ${formatBytes(memory.heapUsed)} / ${formatBytes(memory.heapTotal)} · external ${formatBytes(memory.external)} · total = server + core + extension host`,
+                `主线程 heap ${formatBytes(memory.heapUsed)} / ${formatBytes(memory.heapTotal)} · external ${formatBytes(memory.external)} · 总占用 = server + 全部 core + 扩展宿主`,
+                `Main heap ${formatBytes(memory.heapUsed)} / ${formatBytes(memory.heapTotal)} · external ${formatBytes(memory.external)} · total = server + all cores + extension host`,
               )}
             </span>
             {budget?.enabled ? (

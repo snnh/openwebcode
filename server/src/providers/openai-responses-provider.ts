@@ -171,7 +171,7 @@ export class OpenAIResponsesProvider implements Provider {
   }
 
   /**
-   * 序列化请求体（按 request 对象缓存）：collectProviderTurn 的重试逐 attempt 调 streamChat
+   * 序列化请求体（按 request 对象缓存）：streamProviderTurn 的重试逐 attempt 调 streamChat
    * 且复用同一 request 对象；大会话视图的转换（toResponsesInput 逐块 sanitizeSurrogates 拷贝）
    * + JSON.stringify 单次即可达数十 MB，undici 还会再把整串编码成 Buffer——逐 attempt 重建
    * 会把这份瞬时分配放大数倍（默认 3 次）。WeakMap 以 request 为 key、随其释放自动回收；
@@ -217,7 +217,7 @@ export class OpenAIResponsesProvider implements Provider {
     let sawRefusal = false;
     let sawText = false;
     // 是否收到显式流结束哨兵（[DONE]）：用于区分「端点不发终态但正常收尾」与
-    // 「连接被截断/代理中断」——后者必须保持 error 以走 collectProviderTurn 重试。
+    // 「连接被截断/代理中断」——后者必须保持 error 以走 provider 重试层。
     let sawStreamEnd = false;
     let finalStatus: string | null = null;
     let incompleteReason: string | null = null;

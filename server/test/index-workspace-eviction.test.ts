@@ -72,6 +72,23 @@ describe("索引工作区空闲/容量淘汰", () => {
     expect(await manager.enforceLimit(INDEX_WORKSPACE_MAX)).toBe(0);
   });
 
+  it("stats 报告估算字节；字节上限至少保留最新一个；releaseAll 清空全部工作区", async () => {
+    const { manager, ws, touch, advance } = await fixture();
+    await touch("s1", ws("ws-a"));
+    advance(1_000);
+    await touch("s1", ws("ws-b"));
+    const stats = manager.stats();
+    expect(stats.workspaces).toBe(2);
+    expect(stats.files).toBeGreaterThan(0);
+    expect(stats.estimatedBytes).toBeGreaterThan(0);
+
+    // 字节上限极小：只淘汰最旧，至少保留最新一个
+    expect(await manager.enforceByteLimit(1)).toBe(1);
+    expect(manager.stats().workspaces).toBe(1);
+    expect(manager.releaseAll()).toBe(1);
+    expect(manager.stats()).toMatchObject({ workspaces: 0, files: 0, estimatedBytes: 0 });
+  });
+
   it("sweep 先空闲后容量（叠加时每个工作区只释放一次）；显式释放后再次访问按磁盘重建", async () => {
     const { core, manager, ws, touch, advance } = await fixture();
     const cwd = ws("ws-0");

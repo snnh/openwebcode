@@ -6,11 +6,10 @@ import { ensureDirWithMode } from "../fs-utils.js";
 import { ContextManager } from "../context/context-manager.js";
 import { boundToolResult } from "../context/tool-result-budget.js";
 import type { Provider, ProviderEvent, ProviderTool } from "../providers/provider.js";
-import { collectProviderTurn } from "../providers/retry.js";
-import { recordToolCallId, type ToolCallIdRegistry } from "../providers/shared.js";
+import { streamProviderTurn } from "../providers/retry.js";
+import { ProviderTurnAccumulator } from "../providers/turn-accumulator.js";
 import type { ThinkingStyle } from "../context/model-profile.js";
-import type { ChatMessage, MessageContent, MessageRole, WebSearchCallContent } from "../sessions/types.js";
-import { replaceThinkingBlockById } from "../providers/thinking-merge.js";
+import type { ChatMessage, MessageContent, MessageRole } from "../sessions/types.js";
 import {
   bashTool,
   CODE_SEARCH_TOOL,
@@ -247,7 +246,13 @@ export async function runSubAgent(options: SubAgentOptions): Promise<SubAgentRes
     let lastText = "";
     for (let turn = 0; turn < maxTurns; turn++) {
       options.signal.throwIfAborted();
-      const result = await collectProviderTurn(options.provider, {
+      // 事件到达即折叠进累加器，不再保留整轮 ProviderEvent[]；重试 attempt 丢弃上一轮增量。
+      const accumulator = new ProviderTurnAccumulator({
+        providerName: options.provider.name,
+        dedupeLabel: "sub-agent",
+        webSearchProvider: true,
+      });
+      await streamProviderTurn(options.provider, {
         model: options.modelOverride ?? options.model,
         system,
         messages,
@@ -257,101 +262,17 @@ export async function runSubAgent(options: SubAgentOptions): Promise<SubAgentRes
         ...(options.thinkingStyle ? { thinkingStyle: options.thinkingStyle } : {}),
         ...(options.responsesEncryptedReplay !== undefined ? { responsesEncryptedReplay: options.responsesEncryptedReplay } : {}),
         ...(options.serverWebSearch !== undefined ? { serverWebSearch: options.serverWebSearch } : {}),
+      }, {
+        onRetry: () => accumulator.reset(),
+        onEvent: (event) => accumulator.push(event),
       });
       turns += 1;
-      const assistantContent: MessageContent[] = [];
-      // 本响应 tool_call id 去重表（同 id 两次调用会落两份结果 → 下轮请求 400）
-      const turnToolCallIds: ToolCallIdRegistry = new Set();
-      let text = "";
-      // 当前流式 thinking/text 块索引（thinking_delta/text_delta 分片合并；thinking_end/text_end 收尾成块）：
-      // 与主循环一致，thinking 块带 provider 字段落盘，供 OpenAI 兼容接口的思维链回传
-      // （DeepSeek 思维模式强制每个 function_call 前带 reasoning item，缺素材会 400）；
-      // text 块按 Responses 惯例以 text_end 的权威文本收尾并固化 v1 textSignature。
-      let activeThinkingIndex: number | undefined;
-      let activeTextIndex: number | undefined;
-      for (const event of result.events) {
-        if (event.type === "text_delta") {
-          text += event.text;
-          // 与主循环一致：相邻 text_delta 属于同一段正文，合并进当前 text 块，
-          // 避免转录落盘时一条 assistant 消息携带数千个碎片 block。
-          const activeText = activeTextIndex === undefined ? undefined : assistantContent[activeTextIndex];
-          if (activeText?.type === "text") activeText.text = `${activeText.text ?? ""}${event.text}`;
-          else {
-            assistantContent.push({ type: "text", text: event.text });
-            activeTextIndex = assistantContent.length - 1;
-          }
-        } else if (event.type === "text_end") {
-          // text_end 收尾：以权威文本替换 delta 累积块；Responses 固化 v1 textSignature
-          // （{v:1,id,phase?}），Gemini 固化原生 thoughtSignature。
-          const completedText: MessageContent = {
-            type: "text",
-            text: event.text,
-            ...(event.signature ? { textSignature: event.signature } : {}),
-          };
-          if (activeTextIndex === undefined) assistantContent.push(completedText);
-          else assistantContent[activeTextIndex] = completedText;
-          activeTextIndex = undefined;
-          // 局部 text 摘要同步权威文本：仅 text_end（无 delta）的轮次 text 仍为空，
-          // 需以此兜底，保证 lastText/结论不丢（delta 累积时语义等价）。
-          if (text === "") text = event.text;
-        } else if (event.type === "thinking_delta") {
-          const activeThinking = activeThinkingIndex === undefined ? undefined : assistantContent[activeThinkingIndex];
-          if (activeThinking?.type === "thinking") {
-            activeThinking.text = `${activeThinking.text ?? ""}${event.text}`;
-          } else {
-            assistantContent.push({ type: "thinking", text: event.text, provider: options.provider.name });
-            activeThinkingIndex = assistantContent.length - 1;
-          }
-        } else if (event.type === "thinking_end") {
-          const completedThinking: MessageContent = {
-            type: "thinking",
-            text: event.text,
-            ...(event.signature ? { signature: event.signature } : {}),
-            ...(event.redacted ? { redacted: event.redacted } : {}),
-            provider: options.provider.name,
-          };
-          if (activeThinkingIndex !== undefined) {
-            // 活动槽位（thinking_delta 累积中）：原位替换
-            assistantContent[activeThinkingIndex] = completedThinking;
-          } else if (event.signature !== undefined && replaceThinkingBlockById(assistantContent, event.signature, completedThinking)) {
-            // B3（Azure encrypted_content 回填）：同一 reasoning item 的第二次 thinking_end
-            // 以 enriched signature 原位替换早期块，避免追加出重复块。
-          } else {
-            assistantContent.push(completedThinking);
-          }
-          activeThinkingIndex = undefined;
-        } else if (event.type === "tool_call") {
-          if (recordToolCallId(turnToolCallIds, event.id, event.name, "sub-agent")) {
-            assistantContent.push({
-              type: "tool_call",
-              id: event.id,
-              ...(event.itemId ? { itemId: event.itemId } : {}),
-              ...(event.signature ? { signature: event.signature } : {}),
-              ...(event.providerId ? { providerId: event.providerId } : {}),
-              name: event.name,
-              input: event.input,
-            });
-          }
-        } else if (event.type === "web_search_call") {
-          // 服务端联网搜索完整 item：按流式到达顺序落盘为消息块（回放时原样回传）
-          if (typeof event.item?.id === "string") {
-            const block: WebSearchCallContent = {
-              type: "web_search_call",
-              signature: JSON.stringify(event.item),
-              id: event.item.id,
-              ...(typeof event.item.status === "string" ? { status: event.item.status } : {}),
-              provider: options.provider.name,
-            };
-            assistantContent.push(block);
-          }
-        } else if (event.type === "usage") {
-          await options.onUsage?.(event);
-        }
-        // done 的 stopReason 不参与收尾判定：兼容 provider 会在给出 tool_call 的同时报
-        // end_turn（见下方 toolCalls 判定），是否继续循环只看本轮有没有工具调用。
-      }
+      // done 的 stopReason 不参与收尾判定：兼容 provider 会在给出 tool_call 的同时报
+      // end_turn（见下方 toolCalls 判定），是否继续循环只看本轮有没有工具调用。
+      const assistantContent = accumulator.content;
+      for (const usage of accumulator.usages) await options.onUsage?.(usage);
       if (assistantContent.length > 0) messages.push(subMessage("assistant", assistantContent));
-      lastText = text || lastText;
+      lastText = accumulator.text || lastText;
       await persistTranscript("running");
       options.onProgress?.({ turns, toolsUsed: [...toolsUsed] });
       const toolCalls = assistantContent.filter((block) => block.type === "tool_call");

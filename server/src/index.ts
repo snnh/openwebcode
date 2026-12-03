@@ -11,6 +11,7 @@ import { isLoopbackHost, loadConfig } from "./config.js";
 import { ModelRegistry } from "./context/model-registry.js";
 import { getModelProfile } from "./context/model-profile.js";
 import { CoreClient } from "./core-client.js";
+import { CoreProcessRegistry } from "./core-process-registry.js";
 import { CoreLogArchive } from "./core-log.js";
 import { ExchangeRateService, HttpExchangeRateProvider } from "./cost/exchange-rate.js";
 import { PricingCatalog } from "./cost/pricing-catalog.js";
@@ -117,6 +118,10 @@ process.stderr.write(`[proxy] ${proxyDescription.summary}\n`);
 await ensureDirWithMode(dataDir, 0o700);
 // 共享宿主机 core；sandboxMode=="wsb" 的会话由 CoreRouter 路由到 WSB 沙盒内的 core
 const sharedCore = new CoreClient(config.corePath, config.coreRequestTimeoutMs);
+// 全部 core 进程的内存登记：共享 core、WSB 懒启动 core、后台任务独立 core。
+// 预算与 /api/metrics 共用一份口径，避免后台/WSB RSS 漏算。
+const coreProcesses = new CoreProcessRegistry();
+coreProcesses.register(sharedCore, "shared");
 const sessions = new SessionStore(path.join(dataDir, "sessions"));
 const wsbManager = new WsbManager({
   corePath: resolveFromServer(config.corePath),
@@ -124,6 +129,9 @@ const wsbManager = new WsbManager({
   requestTimeoutMs: () => settings.effective().coreRequestTimeoutMs,
 });
 // filtered 网络档 sidecar 编排：代理设置与拦截清单现读 settings（热生效）
+coreProcesses.setDynamicProvider(() =>
+  wsbManager.listResolved().map(({ sessionId, client }) => ({ kind: "wsb" as const, sessionId, client })),
+);
 const filteredProxy = new FilteredProxyManager({
   dataDir,
   getProxyConfig: () => settings.effective().proxy,
@@ -213,6 +221,19 @@ const backgroundTasks = new BackgroundTaskRegistry(
   undefined,
   (info) => events.publish({ source: "agent", type: "task.started", sessionId: info.sessionId, payload: info }),
 );
+// 后台任务输出/完成态驻留按运行模式现读；独立 core 进程登记进内存预算。
+backgroundTasks.setMemoryPolicy(() => {
+  const profile = runtimeProfile(settings.effective().runtimeMode);
+  return {
+    maxOutputBytes: profile.backgroundOutputBytes,
+    finishedTtlMs: profile.backgroundTtlMs,
+    totalOutputBytes: profile.backgroundTotalBytes,
+  };
+});
+backgroundTasks.setClientObserver({
+  created: (client, sessionId) => { coreProcesses.register(client, "background", sessionId); },
+  released: (client) => { coreProcesses.unregister(client); },
+});
 // Hooks 已在上方（compactor 之前）创建，此处直接注入 agent
 const agent = new AgentRunner(sessions, providers, core, events, pricing, exchangeRates, config.defaultLanguage, 50, (model, provider) => models.get(model, provider), usageLog, skills, mcp, compactor, dataDir, agents, commands, search, undefined, backgroundTasks, hooks, extensions, webFetch);
 agent.setPythonEnvDefault(() => settings.effective().pythonEnv);
@@ -246,11 +267,20 @@ agent.setFastModel(fastModel);
 agent.setVaultService(vaultService);
 agent.setModelRoleResolver(modelRoles);
 // 符号索引（0.4.0 Phase 2）：数据目录 index/ 下，按 workspace-hash 分桶；不进会话历史、不导出
-const indexManager = new IndexManager(core, path.join(dataDir, "index"), events);
+const indexManager = new IndexManager(core, path.join(dataDir, "index"), events, {
+  limits: () => {
+    const profile = runtimeProfile(settings.effective().runtimeMode);
+    return {
+      idleMs: profile.indexIdleMinutes * 60_000,
+      maxWorkspaces: profile.indexMaxWorkspaces,
+      maxBytes: profile.indexMaxBytes,
+    };
+  },
+});
 agent.setIndexManager(indexManager);
-// 索引常驻内存的空闲/容量清扫：多项目使用下不让「打开过的每个项目」都把索引与文件监听留在内存里
-// （磁盘索引保留，下次访问按磁盘重建）；unref 的定时器不影响进程退出。
-const indexSweepTimer = setInterval(() => { void indexManager.sweep().catch(() => undefined); }, 5 * 60_000);
+// 索引常驻内存的空闲/容量/字节清扫：多项目使用下不让「打开过的每个项目」都把索引与文件监听
+// 留在内存里（磁盘索引保留，下次访问按磁盘重建）；unref 的定时器不影响进程退出。
+const indexSweepTimer = setInterval(() => { void indexManager.sweep().catch(() => undefined); }, 60_000);
 indexSweepTimer.unref();
 // 诊断闭环（0.4.0 Phase 3a）：test_runner 工具、REST tests/diagnostics、diagnostics.updated 事件共用
 const diagnostics = new DiagnosticsService(core, sessions, events, () => settings.effective().execTimeoutMs);
@@ -294,7 +324,7 @@ const updateApplier = new UpdateApplier({
   getCurrentVersion: getServerVersion,
 });
 const memoryBudgetRef: { current?: MemoryBudget } = {};
-settings.bind({ providers, core, agent, events, gc, fastModel, profiles: providerProfiles, models, updateChecker, sandboxProxy: filteredProxy, usageLog, sweepCaches: () => { sessions.sweepIdleCachesAndIndexes(); chatSessions.sweepIdleCachesAndIndexes(); ContextManager.sweepIdleCaches(); }, trimCaches: () => { sessions.trimCaches(); chatSessions.trimCaches(); ContextManager.trimCaches(); trimMessageIndexes(); }, memoryBudget: { evaluate: () => { void memoryBudgetRef.current?.evaluate(); } } });
+settings.bind({ providers, core, agent, events, gc, fastModel, profiles: providerProfiles, models, updateChecker, sandboxProxy: filteredProxy, usageLog, sweepCaches: () => { sessions.sweepIdleCachesAndIndexes(); chatSessions.sweepIdleCachesAndIndexes(); ContextManager.sweepIdleCaches(); void indexManager.sweep().catch(() => undefined); }, trimCaches: () => { sessions.trimCaches(); chatSessions.trimCaches(); ContextManager.trimCaches(); trimMessageIndexes(); }, memoryBudget: { evaluate: () => { void memoryBudgetRef.current?.evaluate(); } } });
 providerProfilesRuntime.start();
 
 // core stderr/diagnostic 双写：终端 + <dataDir>/logs/core.log（超 5MB 启动时轮转为 core.log.1，仅一代）
@@ -367,6 +397,10 @@ const [coreInfo] = await Promise.all([core.start(), totp.load()]);
 if (coreInfo.features?.asyncExec !== true) {
   throw new Error("Core does not support async exec.run; use the core bundled with this release (features.asyncExec)");
 }
+// core 进程 RSS 低频采样：即使进阶内存预算关闭，性能面板/诊断也能看到后台/WSB core。
+void coreProcesses.sample().catch(() => undefined);
+const coreRssSampleTimer = setInterval(() => { void coreProcesses.sample().catch(() => undefined); }, 60_000);
+coreRssSampleTimer.unref();
 // cron 恢复需在 sessions/core 就绪之后：load 会 coalesce 补发停机期间错过的触发（经 follow-up 队列起 run）
 await cron.load();
 // 存储 GC：启动时一次（含托管挂载孤儿清理）+ 每小时周期清理（失败仅记日志）
@@ -411,17 +445,34 @@ memoryBudgetRef.current = new MemoryBudget({
   },
   totalMB: async () => {
     const nodeMB = process.memoryUsage().rss;
-    const [coreStats, extensionHost] = await Promise.all([
-      core.stats?.().catch(() => undefined) ?? Promise.resolve(undefined),
+    // registry 覆盖共享 core + WSB + 后台任务；扩展宿主单独取。
+    // 采样低频（预算 60s 评估一次），不在每次 metric 请求上做；两者并发取样。
+    const [, extensionHost] = await Promise.all([
+      coreProcesses.sample().catch(() => undefined),
       extensions.hostMemory().catch(() => null),
     ]);
-    const coreMB = coreStats?.rssBytes ?? 0;
+    const coreMB = coreProcesses.totalRssBytes();
     const extensionMB = extensionHost?.rss ?? 0;
-    if (!coreStats && !extensionHost) return Math.round(nodeMB / (1024 * 1024));
     return Math.round((nodeMB + coreMB + extensionMB) / (1024 * 1024));
   },
-  sweep: () => { sessions.sweepIdleCachesAndIndexes(); chatSessions.sweepIdleCachesAndIndexes(); ContextManager.sweepIdleCaches(); sessions.trimCaches(); chatSessions.trimCaches(); ContextManager.trimCaches(); trimMessageIndexes(); },
-  compress: () => { sessions.clearMessageCaches(); chatSessions.clearMessageCaches(); ContextManager.clearCaches(); clearMessageIndexes(); },
+  sweep: () => {
+    sessions.sweepIdleCachesAndIndexes();
+    chatSessions.sweepIdleCachesAndIndexes();
+    ContextManager.sweepIdleCaches();
+    sessions.trimCaches();
+    chatSessions.trimCaches();
+    ContextManager.trimCaches();
+    trimMessageIndexes();
+    void indexManager.sweep().catch(() => undefined);
+  },
+  compress: () => {
+    sessions.clearMessageCaches();
+    chatSessions.clearMessageCaches();
+    ContextManager.clearCaches();
+    clearMessageIndexes();
+    indexManager.releaseAll();
+    backgroundTasks.clearSettled();
+  },
   gc: () => { maybeGc(60_000); },
   setExecConcurrency: (value) => { core.setExecConcurrency(value); },
   restoreConcurrency: () => settings.effective().execConcurrency,
@@ -519,6 +570,7 @@ const app = await buildServer({
   compactor,
   vaultService,
   backgroundTasks,
+  coreProcesses,
   extensions,
   memoryBudget: { state: () => memoryBudgetRef.current?.state() ?? { enabled: false, budgetMB: null, totalMB: null, level: 0, compressed: false, updatedAt: null } },
   contentLens,

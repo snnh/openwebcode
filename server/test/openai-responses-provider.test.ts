@@ -428,7 +428,7 @@ describe("readSseData 边界与终态分类", () => {
     expect(await stopReasonOf(eventBody({ choices: [{ delta: { content: "hi" } }] }) + "data: [DONE]\n\n")).toEqual({ type: "done", stopReason: "end_turn" });
     // 仅工具调用分片 + 哨兵：按 tool_use 收尾（agent 循环据 done 判定后续调度）
     expect(await stopReasonOf(eventBody({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call_1", function: { name: "bash", arguments: "{}" } }] } }] }) + "data: [DONE]\n\n")).toEqual({ type: "done", stopReason: "tool_use" });
-    // 无 finish_reason 也无哨兵的 EOF：静默截断保持 error（collectProviderTurn 据此当失败重试）
+    // 无 finish_reason 也无哨兵的 EOF：静默截断保持 error（streamProviderTurn 据此当失败重试）
     expect(await stopReasonOf(eventBody({ choices: [{ delta: { content: "半截" } }] }))).toEqual({ type: "done", stopReason: "error" });
   });
 });

@@ -26,8 +26,8 @@ import type { ExchangeRateService } from "../cost/exchange-rate.js";
 import type { PricingCatalog } from "../cost/pricing-catalog.js";
 import type { Provider, ProviderRegistry, ProviderTool, ProviderEvent } from "../providers/provider.js";
 import { ProviderError } from "../providers/provider-error.js";
-import { collectProviderTurn } from "../providers/retry.js";
-import { recordToolCallId, type ToolCallIdRegistry } from "../providers/shared.js";
+import { streamProviderTurn } from "../providers/retry.js";
+import { ProviderTurnAccumulator } from "../providers/turn-accumulator.js";
 import { PermissionCoordinator, type PermissionDecision } from "./permission-coordinator.js";
 import { executionClassForTool, permissionRule, matchesRule, isLocalPathGatedTool, mergePermissionRules } from "./tool-policy.js";
 import type { BashSandboxContext } from "./bash-risk.js";
@@ -71,8 +71,7 @@ import { acquireSnapshotSessionLock, isTerminalOpening } from "../snapshots/sess
 import { ToolAliasResolver, normalizeBuiltinToolInput } from "./tool-alias.js";
 
 import { digestSwarmBoard, SWARM_BOARD_EXCERPT_LIMIT, swarmBoardPath, writeSwarmRoster, type SwarmRosterMember } from "./swarm-board.js";
-import type { ChatMessage, MessageContent, NodeEnv, PythonEnv, SessionMeta, WebSearchCallContent } from "../sessions/types.js";
-import { replaceThinkingBlockById } from "../providers/thinking-merge.js";
+import type { ChatMessage, MessageContent, NodeEnv, PythonEnv, SessionMeta } from "../sessions/types.js";
 import { effectivePythonEnv, UvPythonEnvironments, uvVenvDir, wrapCommandWithNote, wrapCommandWithVenv } from "../python-env.js";
 import { effectiveNodeEnv, NodeEnvManagers, wrapCommandWithNodeEnv } from "../node-env.js";
 import { activePathMessages, INJECTION_MESSAGE_ID_PREFIX, isInjectionMessageId, resolveActiveLeafId } from "../sessions/session-tree.js";
@@ -1421,7 +1420,7 @@ export class AgentRunner {
       // 水位是预防（阈值 100 可关），溢出恢复是兜底（恒开）；各每 run 至多一次。
       // 水位压缩已发生仍溢出时恢复仍可触发一次；恢复后再次溢出则按原错误失败。
       let overflowRecovered = false;
-      // 会话级模型 fallback（仅主循环）：主模型在 collectProviderTurn 重试耗尽后仍抛
+      // 会话级模型 fallback（仅主循环）：主模型在 streamProviderTurn 重试耗尽后仍抛
       // 可恢复 ProviderError 时，切到 fallbackModels 链下一个未尝试的候选重建本轮。
       // 每个候选每 run 只尝试一次；链穷尽按原 agent.error 路径结束。切换只影响
       // 本 run 的后续 turn，不写回会话主模型字段。
@@ -1819,9 +1818,15 @@ export class AgentRunner {
           ...(session.thinking ? { thinking: session.thinking } : {}),
           ...(session.effort ? { effort: session.effort } : {}),
         };
-        let turn: { attemptId: string; events: ProviderEvent[] };
+        // 事件到达即折叠进消息块，不保留整轮 ProviderEvent[]；重试/fallback 由 reset 丢弃上一 attempt。
+        const turnAccumulator = new ProviderTurnAccumulator({
+          providerName: provider.name,
+          dedupeLabel: "agent-runner",
+          webSearchProvider: true,
+        });
+        let turn: { attemptId: string };
         try {
-          turn = await collectProviderTurn(
+          turn = await streamProviderTurn(
             provider,
             {
               model: effectiveModel,
@@ -1850,7 +1855,8 @@ export class AgentRunner {
             },
             {
               onRetry: ({ attemptId, attempt, delayMs, error }) => {
-                // 重试会从头重推 delta：先让前端丢弃上一 attempt 的增量，避免重复文本
+                // 重试会从头重推 delta：先让本地累加器与前端丢弃上一 attempt 的增量，避免重复文本
+                turnAccumulator.reset();
                 this.events.publish({ source: "agent", type: "message.stream_reset", sessionId, payload: {} });
                 this.events.publish({
                   source: "agent",
@@ -1859,8 +1865,9 @@ export class AgentRunner {
                   payload: { attemptId, attempt, delayMs, kind: error.kind, message: error.message },
                 });
               },
-              // 流式显示：事件到达即发布，不再等整轮收集完毕后补发
+              // 流式显示：事件到达即发布；同时折叠进累加器供落盘，不再等整轮收集。
               onEvent: (event) => {
+                turnAccumulator.push(event);
                 if (event.type === "text_delta") {
                   this.events.publish({ source: "agent", type: "message.delta", sessionId, payload: { text: event.text } });
                 } else if (event.type === "thinking_delta") {
@@ -1934,104 +1941,26 @@ export class AgentRunner {
         }
         this.events.publish({ source: "agent", type: "message.attempt", sessionId, payload: { attemptId: turn.attemptId } });
         perfProviderCallMs += performance.now() - providerCallStart;
-        const assistantContent: MessageContent[] = [];
-        // 本轮响应的 tool_call id 去重表（上游复读同 id 会让一条 tool_use 落两份结果 → 下次请求 400）
-        const turnToolCallIds: ToolCallIdRegistry = new Set();
-        let activeThinkingIndex: number | undefined;
-        let activeTextIndex: number | undefined;
-        let stopReason: string | undefined;
-        let lastUsage: Extract<ProviderEvent, { type: "usage" }> | undefined;
-        for (const event of turn.events) {
-          if (event.type === "text_delta") {
-            // Provider 文本以 token/chunk 形式流入。相邻分片属于同一段正文，
-            // 落盘前合并，避免前端把每个分片当成独立块而逐词换行。
-            // （前端的流式显示由 collectProviderTurn 的 onEvent 实时发布，此处只落盘。）
-            const activeText = activeTextIndex === undefined ? undefined : assistantContent[activeTextIndex];
-            if (activeText?.type === "text") activeText.text = `${activeText.text ?? ""}${event.text}`;
-            else {
-              assistantContent.push({ type: "text", text: event.text });
-              activeTextIndex = assistantContent.length - 1;
-            }
-          } else if (event.type === "text_end") {
-            // text_end 收尾：以权威文本替换 delta 累积块；Responses 固化 v1 textSignature
-            // （{v:1,id,phase?}），Gemini 固化原生 thoughtSignature。
-            const completedText: MessageContent = {
-              type: "text",
-              text: event.text,
-              ...(event.signature ? { textSignature: event.signature } : {}),
-            };
-            if (activeTextIndex === undefined) assistantContent.push(completedText);
-            else assistantContent[activeTextIndex] = completedText;
-            activeTextIndex = undefined;
-          } else if (event.type === "thinking_delta") {
-            const activeThinking = activeThinkingIndex === undefined ? undefined : assistantContent[activeThinkingIndex];
-            if (activeThinking?.type === "thinking") {
-              activeThinking.text = `${activeThinking.text ?? ""}${event.text}`;
-            } else {
-              assistantContent.push({ type: "thinking", text: event.text, provider: provider.name });
-              activeThinkingIndex = assistantContent.length - 1;
-            }
-          } else if (event.type === "thinking_end") {
-            const completedThinking: MessageContent = {
-              type: "thinking",
-              text: event.text,
-              ...(event.signature ? { signature: event.signature } : {}),
-              ...(event.redacted ? { redacted: event.redacted } : {}),
-              provider: provider.name,
-            };
-            if (activeThinkingIndex !== undefined) {
-              // 活动槽位（thinking_delta 累积中）：原位替换
-              assistantContent[activeThinkingIndex] = completedThinking;
-            } else if (event.signature !== undefined && replaceThinkingBlockById(assistantContent, event.signature, completedThinking)) {
-              // B3（Azure encrypted_content 回填）：同一 reasoning item 的第二次 thinking_end
-              // 以 enriched signature 原位替换早期块，避免追加出重复块。
-            } else {
-              assistantContent.push(completedThinking);
-            }
-            activeThinkingIndex = undefined;
-          } else if (event.type === "tool_call_delta") {
-            // 流式分片仅用于实时显示，无落盘内容（完整 tool_call 事件随后到达）
-          } else if (event.type === "server_tool") {
-            // 服务端工具活动：仅经 onEvent 实时展示，不落盘、不影响 stopReason
-          } else if (event.type === "tool_call") {
-            if (recordToolCallId(turnToolCallIds, event.id, event.name, "agent-runner")) {
-              assistantContent.push({
-                type: "tool_call",
-                id: event.id,
-                ...(event.itemId ? { itemId: event.itemId } : {}),
-                ...(event.signature ? { signature: event.signature } : {}),
-                ...(event.providerId ? { providerId: event.providerId } : {}),
-                name: event.name,
-                input: event.input,
-              });
-            }
-          } else if (event.type === "web_search_call") {
-            // 服务端联网搜索完整 item：按流式到达顺序落盘为消息块（与 thinking 同构，
-            // 回放时按文档原样回传，服务端自动恢复搜索结果）
-            if (typeof event.item?.id === "string") {
-              const block: WebSearchCallContent = {
-                type: "web_search_call",
-                signature: JSON.stringify(event.item),
-                id: event.item.id,
-                ...(typeof event.item.status === "string" ? { status: event.item.status } : {}),
-                provider: provider.name,
-              };
-              assistantContent.push(block);
-            }
-          } else if (event.type === "usage") {
-            // usage 可能逐 chunk 多次到达（stream_options.include_usage）：每条都实时转发 WS
-            // （UI 实时成本不变），但 ledger/usageLog 只记本轮最后一条，避免逐 chunk 重复累加
-            if (lastUsage) await this.recordUsageEvent(sessionId, context, effectiveProvider, effectiveModel, lastUsage, { persist: false });
-            lastUsage = event;
-          } else {
-            stopReason = event.stopReason;
-          }
+        const assistantContent = turnAccumulator.content;
+        const stopReason = turnAccumulator.stopReason;
+        // usage 可能逐 chunk 多次到达（stream_options.include_usage）：除最后一条外只实时转发、
+        // 不重复记账；最后一条进本轮 ledger。事件本身只有小对象，长 delta 不再驻留。
+        for (let index = 0; index < turnAccumulator.usages.length; index += 1) {
+          const usage = turnAccumulator.usages[index]!;
+          const last = index === turnAccumulator.usages.length - 1;
+          await this.recordUsageEvent(
+            sessionId,
+            context,
+            effectiveProvider,
+            effectiveModel,
+            usage,
+            last ? { turn: turnLedger } : { persist: false },
+          );
         }
-        if (lastUsage) await this.recordUsageEvent(sessionId, context, effectiveProvider, effectiveModel, lastUsage, { turn: turnLedger });
         if (assistantContent.length > 0) {
           await this.sessions.appendMessage(sessionId, "assistant", assistantContent, this.messageLineage(sessionId));
         }
-        const toolCalls = assistantContent.filter((block) => block.type === "tool_call");
+        const toolCalls = turnAccumulator.toolCalls;
         // Some compatible providers have emitted tool_call blocks with a non-tool stop reason.
         // A persisted tool_call must always receive one matching tool_result; otherwise the next
         // request has an invalid conversation shape and can fail before a user-visible reply.
@@ -2110,6 +2039,7 @@ export class AgentRunner {
                   result = { type: "tool_result", toolCallId: call.id, content, isError: true };
                 } else {
                   const permission = await this.authorizeTool(sessionId, call.name, effectiveInput, controller.signal);
+                  // eslint-disable-next-line max-depth -- 权限/钩子/执行三段串联，拆方法反而扩大改动面
                   if (!permission.allowed) {
                     result = { type: "tool_result", toolCallId: call.id, content: permission.reason ?? "Tool permission denied", isError: true };
                   } else {
@@ -4585,7 +4515,12 @@ export class AgentRunner {
       let report = "";
       const maxTurns = spec.maxTurns ?? 1;
       for (let turn = 0; turn < maxTurns; turn++) {
-        const result = await collectProviderTurn(provider, {
+        const accumulator = new ProviderTurnAccumulator({
+          providerName,
+          dedupeLabel: "swarm-synthesis",
+          webSearchProvider: true,
+        });
+        await streamProviderTurn(provider, {
           model,
           system,
           messages,
@@ -4594,17 +4529,16 @@ export class AgentRunner {
           reasoningContent: capabilities.reasoningContent !== false,
           ...(capabilities.responsesEncryptedReplay ? { responsesEncryptedReplay: true } : {}),
           ...(capabilities.thinkingStyle ? { thinkingStyle: capabilities.thinkingStyle } : {}),
+        }, {
+          onRetry: () => accumulator.reset(),
+          onEvent: (event) => accumulator.push(event),
         });
-        let text = "";
-        let stopReason: string | undefined;
-        for (const event of result.events) {
-          if (event.type === "text_delta") text += event.text;
-          else if (event.type === "text_end") { if (text === "") text = event.text; }
-          else if (event.type === "usage") await this.recordUsageEvent(sessionId, usageContext, providerName, model, event);
-          else if (event.type === "done") stopReason = event.stopReason;
+        for (const usage of accumulator.usages) {
+          await this.recordUsageEvent(sessionId, usageContext, providerName, model, usage);
         }
+        const text = accumulator.text;
         report += text;
-        if (stopReason !== "max_tokens") break;
+        if (accumulator.stopReason !== "max_tokens") break;
         messages.push({ id: randomUUID(), role: "assistant", content: [{ type: "text", text }], createdAt: new Date().toISOString() });
         messages.push({ id: randomUUID(), role: "user", content: [{ type: "text", text: "Your previous reply was truncated at the output limit. Continue exactly where you stopped." }], createdAt: new Date().toISOString() });
       }

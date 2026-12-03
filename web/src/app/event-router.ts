@@ -152,6 +152,8 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
           deps.clearRunningCompaction(event.sessionId);
           // 会话已停止：不可能还挂着待答（run 中止会作废未答交互），清掉待办角标
           sessionMeta.clearAttention(event.sessionId);
+          // 非当前会话的临时流不再需要保留（当前会话在 idle 收尾里 flush 后再清）
+          if (event.sessionId !== currentId) deps.stream.clear(event.sessionId);
         }
         if (state === "thinking" || state === "starting" || state === "preparing_context") {
           sessionMeta.clearRunFailure(event.sessionId);
@@ -167,6 +169,7 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
       // run 期间工作树可能被 bash/命令改动（这类改动不发 scm.updated）：终态补一次标脏，
       // 覆盖 SCM 面板与文件树（未挂载的查询只是标脏，不产生额外请求）。
       scheduleCoalescedRefetch(queryClient, event.sessionId, ["scm-status", "scm-worktrees", "scm-diff", "files", "file-content"]);
+      if (event.sessionId !== currentId) deps.stream.clear(event.sessionId);
     }
 
     // 桌面通知：页面失焦时，权限待批/交互待答/run 终态弹系统通知（跨会话）

@@ -6,13 +6,22 @@ import { getServerVersion, GITHUB_REPO } from "../version.js";
 import { UpdateApplyError } from "../update-applier.js";
 import { errorMessage } from "../error-utils.js";
 import { clearCompileCache } from "../compile-cache.js";
+import { ContextManager } from "../context/context-manager.js";
 import { maskAccessToken } from "./route-context.js";
 import type { RouteContext } from "./route-context.js";
 import type { ExecStatsView, MemoryBudgetView, MemoryStats } from "./metrics-types.js";
 
-/** 内存占用统计：node 主进程 / core 进程 / 扩展宿主进程。任一来源失败降级为 null，不阻断 metrics。
+/** 内存占用统计：node 主进程 / 全部 core 进程 / 扩展宿主进程。任一来源失败降级为 null，不阻断 metrics。
  * 仅在请求时惰性计算（前端监控开关关闭时不请求 /api/metrics，零开销）。 */
-async function buildMemoryStats(core: CoreClientLike, extensions: ExtensionManager | undefined): Promise<MemoryStats> {
+async function buildMemoryStats(
+  core: CoreClientLike,
+  extensions: ExtensionManager | undefined,
+  coreProcesses: import("../core-process-registry.js").CoreProcessRegistry | undefined,
+  indexManager: import("../index/index-manager.js").IndexManager | undefined,
+  backgroundTasks: import("../agent/background-tasks.js").BackgroundTaskRegistry | undefined,
+  sessions: import("../sessions/session-store.js").SessionStore,
+  chatSessions: import("../chat/chat-session-store.js").ChatSessionStore | undefined,
+): Promise<MemoryStats> {
   const usage = process.memoryUsage();
   const [coreStats, extensionHost] = await Promise.all([
     (async (): Promise<{ rssBytes: number } | null> => {
@@ -26,10 +35,29 @@ async function buildMemoryStats(core: CoreClientLike, extensions: ExtensionManag
     })(),
     extensions ? extensions.hostMemory() : Promise.resolve(null),
   ]);
+  const registry = coreProcesses?.snapshot();
+  const cores = registry?.entries;
+  // 共享 core 以本次 core.stats 为准（registry 采样是 60s 低频；面板可能刚打开）；
+  // 其它进程用 registry 最近一次采样值。未注入 registry 时保持旧形状。
+  const sharedFromRegistry = cores?.find((entry) => entry.kind === "shared")?.rssBytes ?? null;
+  const mergedCore = coreStats ?? (sharedFromRegistry !== null && sharedFromRegistry !== undefined
+    ? { rssBytes: sharedFromRegistry }
+    : null);
+  const mergedCores = cores?.map((entry) => (
+    entry.kind === "shared" && coreStats ? { ...entry, rssBytes: coreStats.rssBytes } : entry
+  ));
   return {
     node: { rss: usage.rss, heapUsed: usage.heapUsed, heapTotal: usage.heapTotal, external: usage.external, arrayBuffers: usage.arrayBuffers },
-    core: coreStats,
+    core: mergedCore,
     extensionHost,
+    ...(mergedCores ? { cores: mergedCores } : {}),
+    ...(indexManager ? { index: indexManager.stats() } : {}),
+    ...(backgroundTasks ? { background: backgroundTasks.stats() } : {}),
+    caches: {
+      session: sessions.messagesCacheStats(),
+      chat: chatSessions?.messagesCacheStats() ?? { entries: 0, bytes: 0 },
+      context: ContextManager.cacheStats(),
+    },
   };
 }
 
@@ -69,7 +97,15 @@ export function registerSystemRoutes(app: FastifyInstance, ctx: RouteContext): v
   app.get("/api/metrics", async () => ({
     events: events.stats(),
     websocket: { clients: clients.size, slowClientDisconnects: wsStats.slowClientDisconnects, failedClientSends: wsStats.failedClientSends },
-    memory: await buildMemoryStats(core, dependencies.extensions),
+    memory: await buildMemoryStats(
+      core,
+      dependencies.extensions,
+      dependencies.coreProcesses,
+      dependencies.indexManager,
+      dependencies.backgroundTasks,
+      dependencies.sessions,
+      dependencies.chatSessions,
+    ),
     exec: core.execStats?.() ?? ({ running: 0, queued: 0, maxConcurrent: 0, oldestWaitMs: 0, items: [] } satisfies ExecStatsView),
     memoryBudget: dependencies.memoryBudget?.state() ?? ({ enabled: false, budgetMB: null, totalMB: null, level: 0, compressed: false, updatedAt: null } satisfies MemoryBudgetView),
   }));
