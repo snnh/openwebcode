@@ -18,6 +18,7 @@ export function ContextSection({ onDirtyChange }: {
       <ServerSettingsFields
         showGroup={(groupId) => groupId === "context"}
         onDirtyChange={onDirtyChange}
+        hideGroupHeading
       />
     </>
   );

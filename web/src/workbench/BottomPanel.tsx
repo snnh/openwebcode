@@ -66,7 +66,9 @@ function PanelStatus({ sessionId, agentState, mobile }: { sessionId: string; age
       </span>
       {session && (
         <>
-          <span className="status-optional">{session.agentMode ?? "code"}</span>
+          <span className="status-optional">
+            {session.agentMode === "plan" ? t("计划", "Plan") : session.agentMode === "goal" ? t("目标", "Goal") : t("代码", "Code")}
+          </span>
           <span className="panel-status-model" title={`${session.provider}/${session.model}`}>{session.model}</span>
         </>
       )}
@@ -175,6 +177,7 @@ export function BottomPanel({ sessionId, agentState, mobile = false }: BottomPan
         />
       )}
       <div className="panel-tabs">
+        <div className="panel-tabs-scroll">
         {primaryTabs.map((item) => (
           <button
             key={item}
@@ -199,6 +202,7 @@ export function BottomPanel({ sessionId, agentState, mobile = false }: BottomPan
             <Icon name="more" size={13} />
           </button>
         )}
+        </div>
         {showSecondary && narrowTabs && (
           <div className="panel-tabs-secondary-inline" role="group" aria-label={t("更多面板标签", "More panel tabs")}>
             {secondaryTabButtons}

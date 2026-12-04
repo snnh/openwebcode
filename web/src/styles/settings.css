@@ -270,6 +270,8 @@
 .settings-note { margin: 0 0 8px; font-size: var(--text-xs); color: var(--text-3); }
 .settings-row { display: flex; flex-wrap: wrap; gap: 14px; }
 .theme-option { display: flex; flex-direction: row; align-items: center; gap: 6px; font-size: var(--text-s); font-weight: var(--fw-400); cursor: pointer; }
+.settings-boolean-control { display: flex; align-items: center; gap: 8px; min-height: var(--setting-control-h); }
+.settings-boolean-state { color: var(--text-3); font-size: var(--text-xs); }
 .session-dialog label.theme-option { flex-direction: row; }
 .dialog-hint { margin: 0; }
 .settings-error { margin: 8px 0 0; color: var(--danger); font-size: var(--text-xs); }
@@ -380,6 +382,52 @@
 .settings-panel { padding: 16px 14px 14px; overflow-x: hidden; }
 .settings-panel .catalog-table-wrap { overflow-x: auto; }
 .settings-panel .catalog-table-wrap .pricing-table { min-width: 620px; }
+/* 模型服务商表：窄屏改为卡片，操作不再藏在横向滚动之外。 */
+.settings-panel .catalog-provider-table-wrap { overflow: visible; }
+.settings-panel .catalog-table-wrap .catalog-provider-table { display: block; min-width: 0; width: 100%; border-collapse: separate; }
+.catalog-provider-table thead { display: none; }
+.catalog-provider-table tbody { display: block; }
+.catalog-provider-table tr {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 10px;
+  margin: 0 0 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-card);
+}
+.catalog-provider-table td {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.catalog-provider-table td::before {
+  content: attr(data-label);
+  flex: 0 0 auto;
+  color: var(--text-3);
+  font-size: var(--text-2xs);
+  font-weight: var(--fw-400);
+}
+.catalog-provider-table td:nth-child(1) { grid-column: 1; font-weight: var(--fw-600); }
+.catalog-provider-table td:nth-child(2) { grid-column: 2; justify-content: flex-end; text-align: right; }
+.catalog-provider-table td:nth-child(3) { grid-column: 1; }
+.catalog-provider-table td:nth-child(4) { grid-column: 2; justify-content: flex-end; text-align: right; }
+.catalog-provider-table td:nth-child(5) {
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.catalog-provider-table td:nth-child(5)::before { display: none; }
+.catalog-provider-table .catalog-row-actions { display: flex; }
 .settings-panel input, .settings-panel select, .settings-panel textarea { max-width: 100%; }
 /* iOS 聚焦防自动放大（<16px 会触发） */
 .settings-panel input, .settings-panel select, .settings-panel textarea { font-size: var(--text-l); }
@@ -644,6 +692,8 @@
   background: var(--border-strong);
   transition: background-color var(--dur-2) var(--ease-standard), opacity var(--dur-2) var(--ease-standard);
 }
+/* 触控/鼠标都可点：视觉轨道保持 38×22，命中区扩到约 54×44。 */
+.switch::before { content: ""; position: absolute; inset: -11px -8px; }
 .switch span {
   position: absolute;
   top: 3px;
@@ -710,3 +760,8 @@
 .font-notice button { color: var(--accent); font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .accent-hex-input.invalid { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 12%, transparent); }
 .hex-error { font-size: var(--text-2xs); color: var(--danger); }
+
+/* 触屏：设置关闭钮放大到 40px */
+@media (hover: none) {
+  .settings-close { width: 40px; height: 40px; }
+}

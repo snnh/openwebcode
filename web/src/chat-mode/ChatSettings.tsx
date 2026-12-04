@@ -3,6 +3,7 @@
 // 能力模型是全局配置，经 PUT /api/chat/config 整体替换保存（先 GET 合并再 PUT）。
 import { useEffect, useState, type ReactElement } from "react";
 import { useI18n } from "../i18n";
+import { Icon } from "../components/Icon";
 import { ui } from "../app/ui-store";
 import { api, ApiError } from "../lib/api";
 import type { ChatAssistant, ChatConfig, ChatModelEntry, ChatSessionMeta } from "./types";
@@ -98,7 +99,7 @@ export function ChatSettings({ sessionId, onClose, onSaved }: {
         if (error.status === 401) {
           ui.notify(t("需要访问令牌才能保存设置", "Access token required to save settings"), "error");
         } else {
-          ui.notify(t("保存失败，请检查输入", "Save failed; please check your input"), "error");
+          ui.notify(t(`保存失败：${error.message}`, `Save failed: ${error.message}`), "error");
         }
         await loadData();
       } else {
@@ -123,7 +124,7 @@ export function ChatSettings({ sessionId, onClose, onSaved }: {
         if (error.status === 401) {
           ui.notify(t("需要访问令牌才能保存设置", "Access token required to save settings"), "error");
         } else {
-          ui.notify(t("保存失败，请检查输入", "Save failed; please check your input"), "error");
+          ui.notify(t(`保存失败：${error.message}`, `Save failed: ${error.message}`), "error");
         }
       } else {
         ui.notify(t("保存失败", "Save failed"), "error");
@@ -152,7 +153,23 @@ export function ChatSettings({ sessionId, onClose, onSaved }: {
   }
 
   if (!meta) {
-    return <div className="chat-settings-panel"><p>{t("加载中…", "Loading…")}</p></div>;
+    return (
+      <div className="chat-settings">
+        <header className="chat-settings-header">
+          <h3>{t("对话设置", "Chat settings")}</h3>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={t("关闭对话设置", "Close chat settings")}
+            title={t("关闭对话设置", "Close chat settings")}
+            onClick={onClose}
+          >
+            <Icon name="x" size={16} />
+          </button>
+        </header>
+        <div className="chat-settings-panel"><p>{t("加载中…", "Loading…")}</p></div>
+      </div>
+    );
   }
 
   const toolCategories: ToolCategory[] = [
@@ -163,6 +180,17 @@ export function ChatSettings({ sessionId, onClose, onSaved }: {
   ];
 
   const enabledTools = meta.enabledTools ?? [];
+  const toolLabel = (tool: string): string => {
+    const labels: Record<string, [string, string]> = {
+      time: ["时间", "Time"], calculate: ["计算", "Calculate"],
+      web_search: ["搜索网页", "Web search"], web_fetch: ["抓取网页", "Fetch web"],
+      image_gen: ["生成图片", "Generate image"], vision: ["图像理解", "Vision"],
+      python: ["Python", "Python"], read_file: ["读取文件", "Read file"], write_file: ["写入文件", "Write file"],
+      show: ["展示文件", "Show file"],
+    };
+    const label = labels[tool];
+    return label ? t(label[0], label[1]) : tool;
+  };
 
   // 能力模型候选：按 /api/chat/models 的能力声明过滤（modalities 含 "image" = vision 候选；imageOutput = image_gen 候选）
   const visionCandidates = models.flatMap((entry) =>
@@ -193,7 +221,21 @@ export function ChatSettings({ sessionId, onClose, onSaved }: {
   }
 
   return (
-    <div className="chat-settings-panel">
+    <div className="chat-settings">
+      <header className="chat-settings-header">
+        <h3>{t("对话设置", "Chat settings")}</h3>
+        {saving && <span className="muted">{t("保存中…", "Saving…")}</span>}
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={t("关闭对话设置", "Close chat settings")}
+          title={t("关闭对话设置", "Close chat settings")}
+          onClick={onClose}
+        >
+          <Icon name="x" size={16} />
+        </button>
+      </header>
+      <div className="chat-settings-panel">
       <div className="chat-settings-section">
         <h4>{t("助手", "Assistant")}</h4>
         <select
@@ -210,7 +252,7 @@ export function ChatSettings({ sessionId, onClose, onSaved }: {
 
       <div className="chat-settings-section">
         <h4>{t("模型", "Model")}</h4>
-        <div className="chat-settings-row">
+        <div className="chat-settings-row chat-settings-control-row">
           <label>{t("服务商", "Provider")}</label>
           <select
             className="input"
@@ -232,7 +274,7 @@ export function ChatSettings({ sessionId, onClose, onSaved }: {
             ))}
           </select>
         </div>
-        <div className="chat-settings-row">
+        <div className="chat-settings-row chat-settings-control-row">
           <label>{t("模型", "Model")}</label>
           <select
             className="input"
@@ -252,7 +294,7 @@ export function ChatSettings({ sessionId, onClose, onSaved }: {
 
       <div className="chat-settings-section">
         <h4>{t("能力模型", "Capability Models")}</h4>
-        <div className="chat-settings-row">
+        <div className="chat-settings-row chat-settings-control-row">
           <label>{t("vision 模型（图像理解）", "Vision model (image understanding)")}</label>
           <select
             className="input"
@@ -268,7 +310,7 @@ export function ChatSettings({ sessionId, onClose, onSaved }: {
             ))}
           </select>
         </div>
-        <div className="chat-settings-row">
+        <div className="chat-settings-row chat-settings-control-row">
           <label>{t("image_gen 模型（生图）", "image_gen model (image generation)")}</label>
           <select
             className="input"
@@ -307,14 +349,14 @@ export function ChatSettings({ sessionId, onClose, onSaved }: {
                 && ((tool === "vision" && !chatConfig.visionModel) || (tool === "image_gen" && !chatConfig.imageGenModel));
               return (
                 <div key={tool} className="chat-settings-row" style={{ opacity: disabled ? 0.5 : 1 }}>
-                  <label>{tool}</label>
+                  <label>{toolLabel(tool)}</label>
                   {capabilityMissing && (
                     <span className="pill amber">{t("未配置能力模型", "Capability model not configured")}</span>
                   )}
                   <Toggle
                     checked={enabled}
                     disabled={disabled}
-                    label={tool}
+                    label={toolLabel(tool)}
                     onChange={(checked) => {
                       void save({
                         enabledTools: checked
@@ -332,7 +374,7 @@ export function ChatSettings({ sessionId, onClose, onSaved }: {
 
       <div className="chat-settings-section">
         <h4>{t("生成参数", "Generation")}</h4>
-        <div className="chat-settings-row">
+        <div className="chat-settings-row chat-settings-control-row">
           <label>Temperature</label>
           <input
             className="input"
@@ -348,9 +390,6 @@ export function ChatSettings({ sessionId, onClose, onSaved }: {
         </div>
       </div>
 
-      <div className="chat-settings-row">
-        {saving && <span className="muted">{t("保存中…", "Saving…")}</span>}
-        <button className="btn small" onClick={onClose}>{t("关闭", "Close")}</button>
       </div>
     </div>
   );

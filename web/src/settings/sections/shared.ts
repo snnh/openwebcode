@@ -24,6 +24,83 @@ export const SETTING_OPTION_LABELS: Record<string, Record<string, { zh: string; 
     balanced: { zh: "平衡", en: "Balanced" },
     memory: { zh: "内存优先", en: "Memory" },
   },
+  defaultLanguage: {
+    "zh-CN": { zh: "中文（简体）", en: "Chinese (Simplified)" },
+    "en-US": { zh: "英语（美国）", en: "English (US)" },
+    "zh-TW": { zh: "中文（繁体）", en: "Chinese (Traditional)" },
+    "ja-JP": { zh: "日语", en: "Japanese" },
+    "ko-KR": { zh: "韩语", en: "Korean" },
+    "fr-FR": { zh: "法语", en: "French" },
+    "de-DE": { zh: "德语", en: "German" },
+    "es-ES": { zh: "西班牙语", en: "Spanish" },
+    "ru-RU": { zh: "俄语", en: "Russian" },
+  },
+  defaultCurrency: {
+    USD: { zh: "美元（USD）", en: "US dollar (USD)" },
+    CNY: { zh: "人民币（CNY）", en: "Chinese yuan (CNY)" },
+  },
+  defaultEffort: {
+    none: { zh: "跟随模型默认", en: "Model default" },
+    low: { zh: "低", en: "Low" },
+    medium: { zh: "中", en: "Medium" },
+    high: { zh: "高", en: "High" },
+    xhigh: { zh: "很高", en: "Very high" },
+    max: { zh: "最大", en: "Max" },
+    ultra: { zh: "极高", en: "Ultra" },
+  },
+  fastModelEffort: {
+    none: { zh: "跟随模型默认", en: "Model default" },
+    low: { zh: "低", en: "Low" },
+    medium: { zh: "中", en: "Medium" },
+    high: { zh: "高", en: "High" },
+    xhigh: { zh: "很高", en: "Very high" },
+    max: { zh: "最大", en: "Max" },
+    ultra: { zh: "极高", en: "Ultra" },
+  },
+  fastModelThinking: {
+    disabled: { zh: "关闭", en: "Disabled" },
+    adaptive: { zh: "自适应", en: "Adaptive" },
+    enabled: { zh: "开启", en: "Enabled" },
+  },
+  defaultSnapshotMode: {
+    auto: { zh: "自动（每轮用户消息前）", en: "Automatic (before each user message)" },
+    manual: { zh: "仅手动", en: "Manual only" },
+  },
+  snapshotBackend: {
+    auto: { zh: "自动探测", en: "Auto-detect" },
+    "git-shadow": { zh: "Git 影子", en: "Git shadow" },
+    btrfs: { zh: "Btrfs", en: "Btrfs" },
+    zfs: { zh: "ZFS", en: "ZFS" },
+    overlayfs: { zh: "OverlayFS", en: "OverlayFS" },
+    refs: { zh: "Refs", en: "Refs" },
+  },
+  usageLogCleanupMode: {
+    off: { zh: "不清理", en: "Keep all" },
+    "deleted-after-days": { zh: "删除会话按天数", en: "Deleted sessions after days" },
+    "all-after-days": { zh: "全部按天数", en: "All events after days" },
+    "deleted-immediate-live-timeout": { zh: "删除立即；活跃按天数", en: "Deleted immediately; live after days" },
+    "deleted-immediate-only": { zh: "仅删除立即", en: "Deleted immediately only" },
+  },
+  proxyMode: {
+    off: { zh: "直连", en: "Direct" },
+    env: { zh: "跟随环境变量", en: "Use environment" },
+    custom: { zh: "自定义代理", en: "Custom proxy" },
+  },
+  webSearchMode: {
+    local: { zh: "本地工具", en: "Local tool" },
+    "model-api": { zh: "模型服务端", en: "Model API" },
+  },
+  pythonEnv: {
+    global: { zh: "本机已有环境", en: "System environment" },
+    "uv-workspace": { zh: "工作区 uv 虚拟环境", en: "Workspace uv venv" },
+    "uv-config": { zh: "数据目录 uv 虚拟环境", en: "Data-directory uv venv" },
+  },
+  nodeEnv: {
+    global: { zh: "本机已有环境", en: "System environment" },
+    project: { zh: "项目 node_modules", en: "Project node_modules" },
+    fnm: { zh: "fnm", en: "fnm" },
+    nvm: { zh: "nvm", en: "nvm" },
+  },
 };
 
 export const SETTINGS_GROUP_EN: Record<string, string> = {

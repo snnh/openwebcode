@@ -212,14 +212,14 @@ export function FilesView({ sessionId }: { sessionId?: string | undefined }): Re
               </span>
             )}
             <button
-              className="btn small"
-              onClick={() => auxViews.openEditor(selectedFile)}
+              className="icon-btn"
+              onClick={() => { auxViews.openEditor(selectedFile); setSelectedFile(undefined); }}
               onMouseEnter={prefetchEditor}
               onFocus={prefetchEditor}
+              title={t("在编辑器中打开", "Open in editor")}
               aria-label={t(`在编辑器中打开 ${selectedFile}`, `Open ${selectedFile} in editor`)}
             >
-              <Icon name="edit" size={12} />
-              {t("在编辑器中打开", "Open in editor")}
+              <Icon name="edit" size={14} />
             </button>
             <button className="icon-btn" onClick={() => setSelectedFile(undefined)} aria-label={t("关闭预览", "Close preview")}><Icon name="x" size={14} /></button>
           </header>

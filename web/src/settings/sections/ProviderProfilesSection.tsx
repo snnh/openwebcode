@@ -209,15 +209,16 @@ export function ModelProvidersSection(): ReactElement {
       <h4>{t("模型服务商", "Model providers")}</h4>
       <p className="settings-note">{t("可保存多个服务商配置。启用后自动注册并拉取该服务商模型；模型选择器统一显示为 模型ID【服务商】。", "Save multiple provider profiles. Enabled profiles are registered and their models are fetched; the model picker shows Model ID (Provider).")}</p>
       {profiles.data.modelProviders.length > 0 && (
-        <div className="catalog-table-wrap">
-        <table className="pricing-table catalog-table">
+        <div className="catalog-table-wrap catalog-provider-table-wrap">
+        <table className="pricing-table catalog-table catalog-provider-table">
           <thead><tr><th>{t("名称", "Name")}</th><th>{t("接口类型", "Interface")}</th><th>{t("状态", "Status")}</th><th>API Key</th><th></th></tr></thead>
           <tbody>{profiles.data.modelProviders.map((profile) => (
             <tr key={profile.id}>
-              <td className="mono">{profile.id}</td><td>{modelLabel(profile)}</td>
-              <td>{profile.enabled ? t("启用", "Enabled") : t("停用", "Disabled")}</td>
-              <td>{profile.maskedApiKey ?? "—"}</td>
-              <td><button className="btn small" disabled={busy} onClick={() => editModel(profile)}>{t("编辑", "Edit")}</button>{" "}<button className="btn small" disabled={busy} onClick={() => confirm.ask({ title: t("删除模型服务商", "Delete model provider"), body: t(`删除模型服务商「${profile.id}」？`, `Delete model provider “${profile.id}”?`), confirmLabel: t("删除", "Delete"), onConfirm: () => run(api.deleteModelProvider(profile.id)) })}>{t("删除", "Delete")}</button></td>
+              <td className="mono" data-label={t("名称", "Name")}>{profile.id}</td>
+              <td data-label={t("接口类型", "Interface")}>{modelLabel(profile)}</td>
+              <td data-label={t("状态", "Status")}>{profile.enabled ? t("启用", "Enabled") : t("停用", "Disabled")}</td>
+              <td data-label="API Key">{profile.maskedApiKey ?? "—"}</td>
+              <td className="catalog-row-actions"><button className="btn small" disabled={busy} onClick={() => editModel(profile)}>{t("编辑", "Edit")}</button>{" "}<button className="btn small" disabled={busy} onClick={() => confirm.ask({ title: t("删除模型服务商", "Delete model provider"), body: t(`删除模型服务商「${profile.id}」？`, `Delete model provider “${profile.id}”?`), confirmLabel: t("删除", "Delete"), onConfirm: () => run(api.deleteModelProvider(profile.id)) })}>{t("删除", "Delete")}</button></td>
             </tr>
           ))}</tbody>
         </table>

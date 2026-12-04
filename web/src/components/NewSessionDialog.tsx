@@ -52,6 +52,7 @@ export function NewSessionDialog({ open, providers, models, defaults, busy = fal
 }): ReactElement | null {
   const { t } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const cwdRef = useRef<HTMLInputElement>(null);
   const [cwd, setCwd] = useState("");
   const [browserOpen, setBrowserOpen] = useState(false);
   const [title, setTitle] = useState("");
@@ -96,6 +97,13 @@ export function NewSessionDialog({ open, providers, models, defaults, busy = fal
     if (open && !dialog.open) dialog.showModal();
     if (!open && dialog.open) dialog.close();
     if (!open) setBrowserOpen(false);
+    // showModal() 默认把焦点交给第一个可聚焦控件（工作区模式）；等它完成后
+    // 再把焦点放回主要输入，避免用户每次都要多点一次路径框。
+    if (open) {
+      const frame = requestAnimationFrame(() => cwdRef.current?.focus());
+      return () => cancelAnimationFrame(frame);
+    }
+    return undefined;
   }, [open]);
 
   // 沙盒能力走 React Query（与 JobHeader 共用 ["sandbox-capabilities"] 缓存）；失败按不可用处理
@@ -153,14 +161,17 @@ export function NewSessionDialog({ open, providers, models, defaults, busy = fal
   const noProviders = providers.length === 0;
   const noModels = !noProviders && dialogModels.length === 0;
   const managedAvailable = managedCaps?.backends.some((item) => item.available) ?? false;
+  const managedDetail = managedCaps?.backends.map((item) => item.detail).filter(Boolean).join(t("；", "; ")) ?? "";
+  // 后端 detail 常自带“不可用：”前缀，外层提示不要再重复一次。
+  const managedDetailClean = managedDetail.replace(/^(不可用|unavailable)[：:]\s*/i, "");
   const managedUnavailableReason = managedCaps === undefined
     ? t("能力检测中…", "Detecting capabilities…")
-    : managedCaps.backends.map((item) => item.detail).filter(Boolean).join(t("；", "; ")) || t("当前平台不支持托管工作区", "Managed workspaces are not supported on this platform");
+    : managedDetailClean || t("当前平台不支持托管工作区", "Managed workspaces are not supported on this platform");
 
   return (
     <dialog
       ref={dialogRef}
-      className="session-dialog"
+      className="session-dialog new-session-dialog"
       onClose={onClose}
       onClick={(event) => {
         // 点击背板关闭
@@ -193,6 +204,7 @@ export function NewSessionDialog({ open, providers, models, defaults, busy = fal
         }}
       >
         <h2>{t("新建会话", "New session")}</h2>
+        <div className="session-dialog-body">
         <label className="settings-field">
           <span>{t("工作区模式", "Workspace mode")}</span>
           <select className="input" value={workspaceMode} onChange={(event) => setWorkspaceMode(event.target.value as "direct" | "managed")}>
@@ -212,6 +224,7 @@ export function NewSessionDialog({ open, providers, models, defaults, busy = fal
           <span>{workspaceMode === "managed" ? t("源目录（将复制进托管工作区）", "Source directory (copied into managed workspace)") : t("工作目录", "Working directory")}</span>
           <div className="cwd-input-row">
             <input
+              ref={cwdRef}
               className="input"
               value={cwd}
               onChange={(event) => setCwd(event.target.value)}
@@ -259,6 +272,12 @@ export function NewSessionDialog({ open, providers, models, defaults, busy = fal
             })}
           </select>
         </label>
+        {selectedModel && (
+          <p className="selected-model-hint">
+            <span>{t("服务商：", "Provider: ")}{selectedModel.provider}</span>
+            <span className="selected-model-id" title={selectedModel.id}>{selectedModel.id}</span>
+          </p>
+        )}
         {selectedModel && (
           <div className="model-capability-summary" aria-label={t("所选模型能力", "Selected model capabilities")}>
             <span className="model-capability-summary-label">{t("能力", "Capabilities")}</span>
@@ -445,6 +464,7 @@ export function NewSessionDialog({ open, providers, models, defaults, busy = fal
             placeholder={t("逗号分隔内置工具名，如 bash,write_file；在白名单结果上再剔除", "Comma-separated built-in tool names, e.g. bash,write_file; removed on top of the allowlist")}
           />
         </label>
+        </div>
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={onClose}>{t("取消", "Cancel")}</button>
           <button type="submit" className="btn primary" disabled={busy || noProviders || noModels || !cwd.trim() || !model}>{busy ? t("创建中…", "Creating…") : t("创建", "Create")}</button>

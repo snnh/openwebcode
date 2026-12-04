@@ -672,6 +672,28 @@
 }
 
 /* ── Settings panel ── */
+.chat-settings {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.chat-settings-header {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-8);
+  flex: none;
+  padding: 10px var(--sp-16);
+  border-bottom: 1px solid var(--border);
+}
+.chat-settings-header h3 {
+  margin: 0;
+  font-size: var(--text-m);
+  font-weight: var(--fw-600);
+}
+.chat-settings-header .muted { margin-left: auto; font-size: var(--text-xs); }
+.chat-settings-header .icon-btn { margin-left: auto; flex: none; }
+.chat-settings-header .muted + .icon-btn { margin-left: 0; }
 .chat-settings-panel {
   padding: var(--sp-16);
   display: flex;
@@ -708,6 +730,10 @@
   font-size: var(--text-m);
   color: var(--text-2);
 }
+/* 下拉/数值行：桌面端固定标签列，控件等宽，避免按内容撑出参差宽度。 */
+.chat-settings-control-row { align-items: center; }
+.chat-settings-control-row > label { flex: 0 0 42%; min-width: 0; }
+.chat-settings-control-row > .input { flex: 1 1 0; min-width: 0; width: auto; }
 
 /* Toggle switch */
 .toggle {
@@ -834,6 +860,11 @@
 }
 
 .chat-muted-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   text-align: center;
   color: var(--text-3);
   font-size: var(--text-s);
@@ -1024,9 +1055,16 @@
   @keyframes chat-sidebar-in { from { transform: translateX(-100%); } }
   /* 顶栏紧凑：标题 + 状态徽标 + 设置钮单行 */
   .chat-main-header { min-height: 48px; padding: 6px 12px; gap: 4px; }
-  .chat-main-heading { gap: 6px; }
-  .chat-model-select { max-width: 52vw; font-size: var(--text-m); }
-  .chat-main-subtitle { display: none; }
+  /* 顶栏两行：会话标题在上、模型入口在下；模型仍是主操作但不吞掉会话身份。 */
+  .chat-main-heading { flex-direction: column; align-items: flex-start; gap: 0; }
+  .chat-main-subtitle {
+    display: block;
+    order: -1;
+    max-width: 100%;
+    font-size: var(--text-2xs);
+    line-height: var(--lh-tight);
+  }
+  .chat-model-select { width: 100%; max-width: 100%; min-height: 24px; padding-top: 0; padding-bottom: 0; font-size: var(--text-s); }
   /* 工作台入口在侧栏底部已有，窄屏顶栏不再重复占位 */
   .chat-header-workbench { display: none; }
   /* 消息流收边 */
@@ -1042,6 +1080,15 @@
   .chat-composer-toolbar .icon-btn { width: 40px; height: 40px; }
   .chat-round-btn { width: 40px; height: 40px; }
   .chat-session-item { min-height: 44px; }
+  /* 对话设置：标签在上、控件占满一行，避免 label 被压成一字一行。 */
+  .chat-settings-header { padding: 6px 12px; }
+  .chat-settings-header .icon-btn { width: 40px; height: 40px; }
+  .chat-settings-panel { padding: 12px; gap: 14px; }
+  .chat-settings-control-row { flex-wrap: wrap; align-items: stretch; gap: 6px; }
+  .chat-settings-control-row > label { flex: 1 0 100%; }
+  .chat-settings-control-row > .input { flex: 1 1 100%; width: 100%; }
+  .chat-settings-row { flex-wrap: wrap; }
+  .chat-settings-row > .input { min-width: 0; }
   /* 对话弹层（重命名/分享/菜单）：窄屏不设最小宽度，防横向溢出 */
   .chat-dialog { min-width: 0; }
   .chat-dialog-actions { flex-wrap: wrap; }

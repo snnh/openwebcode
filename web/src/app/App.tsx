@@ -26,7 +26,7 @@ import { useSubagentTabs } from "../hooks/use-subagent-tabs";
 import { useTerminalTabs } from "../hooks/use-terminal-tabs";
 // iOS 软键盘适配：键盘弹出时把真实可视高度写入 --vvh，移动端外壳随键盘压缩
 import { installVisualViewportHeight } from "./visual-viewport";
-import { MOBILE_BREAKPOINT, useMediaQuery } from "../hooks/use-media-query";
+import { COMPACT_SIDEBAR_BREAKPOINT, MOBILE_BREAKPOINT, useMediaQuery } from "../hooks/use-media-query";
 import { live, liveStore } from "./live-store";
 import { layout, layoutStore, type SidebarView } from "../workbench/layout";
 import { auxViews, auxViewsStore, diffActions, editorActions, useAuxViews } from "../workbench/aux-views";
@@ -116,6 +116,7 @@ export function App(): ReactElement {
   // 只需「可发送」布尔（草稿或附件任一非空）：逐键订阅完整草稿会让 App 整树随每次击键重渲染
   const composerSendable = useComposerSendable(sessionId);
   const isMobile = useMediaQuery(MOBILE_BREAKPOINT);
+  const isCompact = useMediaQuery(COMPACT_SIDEBAR_BREAKPOINT);
   const importInput = useRef<HTMLInputElement>(null);
 
   const whenContext = useMemo(() => buildWhenContext({
@@ -134,6 +135,15 @@ export function App(): ReactElement {
 
   const showWorkbenchView = useCallback((view: SidebarView): void => {
     const state = layoutStore.get();
+    if (isCompact) {
+      if (state.compactSidebarOpen && state.sidebarView === view) {
+        layout.setCompactSidebarOpen(false);
+        return;
+      }
+      layout.selectView(view);
+      layout.setCompactSidebarOpen(true);
+      return;
+    }
     if (!isMobile) {
       layout.showView(view);
       return;
@@ -144,7 +154,7 @@ export function App(): ReactElement {
     }
     layout.selectView(view);
     layout.setMobileSidebarOpen(true);
-  }, [isMobile]);
+  }, [isMobile, isCompact]);
 
   const importSessionFile = useCallback((file: File): void => {
     file.text()
@@ -164,6 +174,7 @@ export function App(): ReactElement {
     quickOpen: () => ui.setQuickOpen(true),
     toggleSidebar: () => {
       if (isMobile) layout.setMobileSidebarOpen(!layoutStore.get().mobileSidebarOpen);
+      else if (isCompact) layout.toggleCompactSidebar();
       else layout.toggleSidebar();
     },
     toggleBottomPanel: () => layout.toggleBottomPanel(),

@@ -41,9 +41,23 @@
   gap: var(--sp-2);
   padding: 0 10px;
   min-height: 34px;
-  overflow-x: auto;
-  scrollbar-width: thin;
+  overflow: visible;
 }
+/* 只有标签滚动；右侧状态与折叠保持可见，不再被 sticky 折叠按钮盖住。 */
+.panel-tabs-scroll {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+.panel-tabs-scroll::-webkit-scrollbar { height: 4px; }
+.panel-tabs-scroll::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 2px; }
+.panel-tabs-scroll::-webkit-scrollbar-track { background: transparent; }
 .bottom-panel.open .panel-tabs { border-bottom: 1px solid var(--border); }
 .panel-tabs button {
   display: inline-flex;
@@ -63,7 +77,7 @@
 .panel-tabs button.active { color: var(--text); border-bottom-color: var(--accent); font-weight: var(--fw-500); }
 .panel-tab-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel-tabs-more.open { color: var(--text); }
-.panel-fold { display: inline-flex; align-items: center; margin-left: 0; color: var(--text-3); font-size: var(--text-s); padding: 4px 8px; position: sticky; right: 0; flex: none; background: var(--surface-card); }
+.panel-fold { display: inline-flex; align-items: center; margin-left: 2px; color: var(--text-3); font-size: var(--text-s); padding: 4px 8px; position: static; flex: none; background: var(--surface-card); }
 .panel-fold:hover { color: var(--text); }
 .panel-content { overflow: hidden; }
 .panel-content .inspector-body { height: 100%; overflow-y: auto; }
@@ -143,7 +157,10 @@
 .timeline-summary > div.active { color: var(--accent); font-weight: var(--fw-600); }
 .timeline-summary code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .timeline-summary .timeline-tree { flex-direction: column; gap: 2px; max-height: 260px; overflow-y: auto; margin-top: 6px; padding: 0; }
-.timeline-node { display: flex; align-items: center; gap: 8px; padding: 2px 4px; border-radius: var(--radius-s); }
+.timeline-node { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; padding: 3px 4px; border-radius: var(--radius-s); }
+.timeline-node > span:first-child { flex: none; }
+.timeline-node code { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.timeline-node-time { flex: none; color: var(--text-3); font-size: var(--text-2xs); }
 .timeline-node.active { color: var(--accent); font-weight: var(--fw-600); }
 .timeline-node.off-path { opacity: 0.45; }
 .timeline-node-actions { margin-left: auto; display: inline-flex; gap: 4px; }
@@ -496,18 +513,27 @@
 
 /* 底部状态合并（桌面端）：会话状态项并入面板标签条右侧 */
 .panel-status {
-  margin-left: auto;
-  flex: none;
+  margin-left: 0;
+  flex: 0 1 auto;
   display: flex;
   align-items: center;
   gap: var(--sp-12);
   padding-left: var(--sp-12);
+  min-width: 0;
   color: var(--text-3);
   font-family: var(--font-mono); font-size: var(--text-2xs); line-height: normal;
   overflow: hidden;
   white-space: nowrap;
 }
 .panel-status > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; }
+.panel-status-model { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1200px) {
+  /* 窄桌面先让状态项让位给标签和模型名，避免成本/窗口占用把状态条撑出视口。 */
+  .panel-status .status-optional { display: none; }
+}
+@media (max-width: 900px) {
+  .panel-status-model { max-width: 120px; }
+}
 .panel-loading { padding: 18px; text-align: center; color: var(--text-3); font-size: var(--text-s); }
 
 @media (max-width: 768px) {
@@ -561,13 +587,16 @@
   .panel-content .dsh-sync-session-cwd input { flex-basis: 100%; }
   /* 子代理：swarm 组头长文允许换行 */
   .panel-content .subagents-group-header { flex-wrap: wrap; }
-  /* 底部标签条：不横滚——常驻标签可收缩省略，状态项钉在最右（margin-left:auto 沿用桌面规则） */
+  /* 底部标签条：不横滚——常驻标签可收缩省略，状态项钉在最右（由下方 margin-left:auto 对齐） */
   .panel-tabs { padding: 0 4px env(safe-area-inset-bottom); gap: 0; overflow-x: hidden; }
+  /* 窄屏把滚动容器展开成普通 flex 项，让标签条两行换行与既有 order 规则继续生效。 */
+  .panel-tabs-scroll { display: contents; }
   .panel-tabs button { padding: 8px 7px 7px; font-size: var(--text-xs); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .panel-tabs .panel-tabs-more, .panel-tabs .panel-fold { flex: none; }
   .panel-tabs-secondary { border-top: 1px solid var(--border); }
   .bottom-panel.open .panel-tabs-secondary { border-bottom: 1px solid var(--border); }
-  .panel-status { gap: 6px; padding-left: 6px; min-width: 0; }
+  /* display: contents 下滚动容器不再占位，状态项需自己靠右。 */
+  .panel-status { gap: 6px; margin-left: auto; padding-left: 6px; min-width: 0; }
   /* 窄屏隐藏模式/成本/窗口，保留状态文案与完整模型名；标签文字自身按可用宽度省略 */
   .panel-status .status-optional { display: none; }
   .panel-status .panel-status-model { max-width: 46vw; }
@@ -578,7 +607,7 @@
 /* 窄屏底栏两行：第一行标签完整文字，第二行状态 + 完整模型名 */
 @media (max-width: 560px) {
   .panel-tabs { flex-wrap: wrap; row-gap: 0; padding-bottom: 0; }
-  .panel-tabs > button { padding-left: 7px; padding-right: 7px; }
+  .panel-tabs-scroll > button { padding-left: 7px; padding-right: 7px; }
   .panel-tabs .panel-fold { order: 1; }
   /* 第二行标签必须排在状态行之前：否则展开「更多」后状态行会夹在两行标签中间 */
   .panel-tabs-secondary-inline {
@@ -620,3 +649,8 @@ html[data-motion="reduced"] .bottom-panel.open .panel-content { animation: none;
 /* 沙盒面板：有效策略来源列表（右对齐、等宽，仅展示自动挂载/全局项） */
 .sandbox-policy-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
 .sandbox-policy-list li { white-space: normal; overflow-wrap: anywhere; }
+
+/* 触屏：面板折叠钮给足可点高度，避免只点到 28px 的 chevron */
+@media (hover: none) {
+  .panel-fold { min-width: 40px; min-height: 40px; }
+}

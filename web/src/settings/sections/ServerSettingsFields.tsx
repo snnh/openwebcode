@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api";
 import type { SettingsField, SettingValue } from "../../lib/contracts";
 import { useI18n } from "../../i18n";
+import { Switch } from "../controls";
 import {
   formatSettingValue,
   sameValue,
@@ -15,11 +16,13 @@ import {
 } from "./shared";
 
 /** 服务设置字段表单：按分组过滤渲染，draft/校验/保存逻辑在各页签间共享。 */
-export function ServerSettingsFields({ showGroup, note, onDirtyChange }: {
+export function ServerSettingsFields({ showGroup, note, onDirtyChange, hideGroupHeading = false }: {
   showGroup(groupId: string): boolean;
   /** 分组列表前的说明文案 [zh, en]；不传则不渲染 */
   note?: [string, string];
   onDirtyChange?(dirty: boolean): void;
+  /** 单分组页签由内容区页头承担标题时隐藏组标题，避免「页头 + 组标题」重复 */
+  hideGroupHeading?: boolean;
 }): ReactElement {
   const { t, language } = useI18n();
   const queryClient = useQueryClient();
@@ -118,16 +121,12 @@ export function ServerSettingsFields({ showGroup, note, onDirtyChange }: {
     const disabled = !field.editable || resetting;
     if (field.type === "boolean") {
       const checked = typeof pending === "boolean" ? pending : field.value === true;
+      const label = fieldLabel(field);
       return (
-        <label className="theme-option">
-          <input
-            type="checkbox"
-            checked={checked}
-            disabled={disabled}
-            onChange={(event) => setField(field.key, event.target.checked)}
-          />
-          {checked ? t("开启", "On") : t("关闭", "Off")}
-        </label>
+        <div className="settings-boolean-control">
+          <Switch checked={checked} disabled={disabled} label={label} onChange={(value) => setField(field.key, value)} />
+          <span className="settings-boolean-state" aria-hidden>{checked ? t("已开启", "On") : t("已关闭", "Off")}</span>
+        </div>
       );
     }
     if (field.type === "select") {
@@ -234,7 +233,7 @@ export function ServerSettingsFields({ showGroup, note, onDirtyChange }: {
       {note && <p className="settings-note">{t(note[0], note[1])}</p>}
       {settings.data.groups.filter((group) => showGroup(group.id)).map((group) => (
         <div className="server-settings-group" key={group.id}>
-          <h4>{language === "en" ? (SETTINGS_GROUP_EN[group.id] ?? group.label) : group.label}</h4>
+          {!hideGroupHeading && <h4>{language === "en" ? (SETTINGS_GROUP_EN[group.id] ?? group.label) : group.label}</h4>}
           {group.fields.map(renderField)}
         </div>
       ))}

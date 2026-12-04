@@ -6,10 +6,17 @@
 import { useEffect, useState } from "react";
 
 /**
- * 手机断点：与 styles/layout.css 保持一致。仅 ≤768px 走移动布局（抽屉/两行顶栏）；
- * 平板竖屏（768-1024px，3:2/16:10）直接用桌面布局，桌面三栏在该宽度下可正常排布。
+ * 手机断点：与 styles/layout.css 保持一致。≤768px 走移动布局（抽屉/两行顶栏）。
+ * 769–1100px 保留活动栏但侧栏改为覆盖式抽屉（COMPACT_SIDEBAR_BREAKPOINT）；
+ * 更宽的桌面才使用常驻侧栏。
  */
 export const MOBILE_BREAKPOINT = "(max-width: 768px)";
+
+/**
+ * 窄桌面：769–1100px 保留活动栏，但把 280px 的常驻侧栏改为覆盖式抽屉。
+ * 避免 769px 时主区只剩 441px、顶栏折成三行、底部面板标签大面积被截。
+ */
+export const COMPACT_SIDEBAR_BREAKPOINT = "(min-width: 769px) and (max-width: 1100px)";
 
 export function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState<boolean>(() =>

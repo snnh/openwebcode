@@ -32,22 +32,22 @@ describe("ChatSettings 能力模型", () => {
     const view = render(<ChatSettings sessionId="s1" onClose={() => {}} />);
     expect(optionTexts(await view.findByLabelText("vision 模型（图像理解）"))).toEqual(["未配置", "p1/m-vision", "p2/other-vision"]);
     expect(optionTexts(await view.findByLabelText("image_gen 模型（生图）"))).toEqual(["未配置", "p1/m-gen"]);
-    await view.findByLabelText("image_gen");
+    await view.findByLabelText("生成图片");
     expect(view.getAllByText("未配置能力模型")).toHaveLength(2);
     cleanup();
     mockFetch({}, { visionModel: { provider: "p1", model: "m-vision" } });
     const configured = render(<ChatSettings sessionId="s1" onClose={() => {}} />);
-    await configured.findByLabelText("vision");
+    await configured.findByLabelText("图像理解");
     expect(configured.getAllByText("未配置能力模型")).toHaveLength(1);
   });
   it("主模型已具备某能力时隐藏对应开关", async () => {
     mockFetch({ model: "m-vision" });
     let view = render(<ChatSettings sessionId="s1" onClose={() => {}} />);
-    await view.findByLabelText("image_gen"); expect(view.queryByLabelText("vision")).toBeNull();
+    await view.findByLabelText("生成图片"); expect(view.queryByLabelText("图像理解")).toBeNull();
     cleanup();
     mockFetch({ model: "m-gen" });
     view = render(<ChatSettings sessionId="s1" onClose={() => {}} />);
-    await view.findByLabelText("vision"); expect(view.queryByLabelText("image_gen")).toBeNull();
+    await view.findByLabelText("图像理解"); expect(view.queryByLabelText("生成图片")).toBeNull();
   });
   it("选择后 PUT /api/chat/config（合并已有配置、带凭据）；选回未配置时从提交体删除该字段", async () => {
     const fetchMock = mockFetch({}, { defaultProvider: "p1", imageGenModel: { provider: "p1", model: "m-gen" } });

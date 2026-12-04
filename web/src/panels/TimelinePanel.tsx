@@ -44,13 +44,22 @@ export function TimelinePanel({ sessionId, running }: {
   const canDelete = capability.data !== undefined && capability.data.supportsDelete !== false;
   const activeLeafId = timeline.data?.activeLeafId;
   const treeEntryCount = timeline.data?.entries.length ?? 0;
-  // 会话树加载/检出后，滚动让当前叶节点可见（jsdom 无 scrollIntoView 时跳过）
+  // 会话树加载/检出后，只滚动树容器让当前叶节点可见；
+  // 不能用 scrollIntoView——它会把外层 .panel-content 一起滚走，连面板标题都看不见。
   useEffect(() => {
-    const active = treeRef.current?.querySelector(".timeline-node.active");
-    if (active && typeof active.scrollIntoView === "function") active.scrollIntoView({ block: "nearest" });
+    const tree = treeRef.current;
+    const active = tree?.querySelector<HTMLElement>(".timeline-node.active");
+    if (!tree || !active) return;
+    const treeRect = tree.getBoundingClientRect();
+    const activeRect = active.getBoundingClientRect();
+    if (activeRect.top < treeRect.top) tree.scrollTop += activeRect.top - treeRect.top - 4;
+    else if (activeRect.bottom > treeRect.bottom) tree.scrollTop += activeRect.bottom - treeRect.bottom + 4;
   }, [activeLeafId, treeEntryCount]);
 
   if (!sessionId) return <div className="inspector-body"><p className="muted-empty panel-empty">{t("选择会话以查看检查点。", "Select a session to view checkpoints.")}</p></div>;
+
+  const roleLabel = (role: "user" | "assistant" | "tool"): string =>
+    role === "user" ? t("你", "You") : role === "assistant" ? t("助手", "Assistant") : t("工具", "Tool");
 
   const refresh = (): void => {
     void queryClient.invalidateQueries({ queryKey: qk.checkpoints(sessionId) });
@@ -105,8 +114,9 @@ export function TimelinePanel({ sessionId, running }: {
                 key={entry.id}
                 className={`timeline-node${entry.id === activeLeafId ? " active" : ""}${entry.onActivePath === false ? " off-path" : ""}`}
               >
-                <span>{entry.role}</span>
+                <span>{roleLabel(entry.role)}</span>
                 {entry.runId && <code>{entry.turnId ?? entry.runId}</code>}
+                <small className="timeline-node-time">{formatDateTime(entry.createdAt, locale)}</small>
                 {entry.id === activeLeafId && <b>{t("当前", "Current")}</b>}
                 <span className="timeline-node-actions">
                   <button

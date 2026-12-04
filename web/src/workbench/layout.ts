@@ -60,6 +60,8 @@ interface LayoutState {
   mobileNavOpen: boolean;
   /** 移动端侧栏抽屉（不持久化） */
   mobileSidebarOpen: boolean;
+  /** 769–1100px 覆盖式侧栏（不持久化；不污染桌面展开偏好） */
+  compactSidebarOpen: boolean;
 }
 
 function loadSidebarView(): SidebarView {
@@ -81,6 +83,7 @@ const INITIAL_STATE: LayoutState = {
   bottomHeight: clampPanelHeight(Number(readStored(PANEL_HEIGHT_KEY)) || 260),
   mobileNavOpen: false,
   mobileSidebarOpen: false,
+  compactSidebarOpen: false,
 };
 
 export const layoutStore = createStore<LayoutState>(INITIAL_STATE);
@@ -98,6 +101,14 @@ export const layout = {
     layoutStore.set({ sidebarView: view, sidebarVisible: true });
     writeStored(VIEW_KEY, view);
     writeStored(COLLAPSED_KEY, "0");
+  },
+  /** 窄桌面抽屉开合：只影响当前视口，不写 localStorage */
+  setCompactSidebarOpen(open: boolean): void {
+    if (layoutStore.get().compactSidebarOpen === open) return;
+    layoutStore.set({ compactSidebarOpen: open });
+  },
+  toggleCompactSidebar(): void {
+    layoutStore.set((previous) => ({ compactSidebarOpen: !previous.compactSidebarOpen }));
   },
   /** 仅选择活动视图，不改变侧栏可见性（窄窗口临时抽屉使用） */
   selectView(view: SidebarView): void {

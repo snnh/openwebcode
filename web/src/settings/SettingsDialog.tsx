@@ -315,30 +315,27 @@ export function SettingsDialog(): ReactElement | null {
           )}
           {activeTab === "defaults" && (
             <section>
-              <h3>{t("会话默认", "Session defaults")}</h3>
               <p className="settings-note">{t("新建会话时预填的取值，可在对话框中再改。", "These values prefill the new-session dialog and can still be changed there.")}</p>
               <DefaultsSection />
               <ServerSettingsFields
                 showGroup={(groupId) => groupId === "defaults"}
                 onDirtyChange={reportDirty}
+                hideGroupHeading
               />
             </section>
           )}
           {activeTab === "shortcuts" && (
             <section>
-              <h3>{t("键盘快捷方式", "Keyboard Shortcuts")}</h3>
               <ShortcutsSection />
             </section>
           )}
           {activeTab === "remote" && (
             <section>
-              <h3>{t("远程访问", "Remote access")}</h3>
               <RemoteAccessSection onDirtyChange={reportDirty} />
             </section>
           )}
           {activeTab === "models" && (
             <section>
-              <h3>{t("模型目录", "Model catalog")}</h3>
               <ModelProvidersSection />
               <ModelCatalogSection />
               <ModelCatalogSyncSection onDirtyChange={reportDirty} />
@@ -346,44 +343,38 @@ export function SettingsDialog(): ReactElement | null {
           )}
           {activeTab === "modelSelection" && (
             <section>
-              <h3>{t("模型选择", "Model selection")}</h3>
               <ModelSelectionSection onDirtyChange={reportDirty} />
             </section>
           )}
           {activeTab === "context" && (
             <section>
-              <h3>{t("上下文", "Context")}</h3>
               <ContextSection onDirtyChange={reportDirty} />
             </section>
           )}
           {activeTab === "web" && (
             <section>
-              <h3>{t("联网服务", "Web services")}</h3>
               <ServerSettingsFields
                 showGroup={(groupId) => groupId === "webSearch"}
                 onDirtyChange={reportDirty}
+                hideGroupHeading
               />
               <WebProvidersSection />
             </section>
           )}
           {activeTab === "skills" && (
             <section>
-              <h3>{t("技能", "Skills")}</h3>
               <SkillsSection />
             </section>
           )}
           {activeTab === "extensions" && (
             <section>
-              <h3>{t("扩展管理", "Extension management")}</h3>
               <ExtensionsSection />
             </section>
           )}
           {activeTab === "agentPresets" && <AgentPresetsSection />}
           {activeTab === "pricing" && (
             <section>
-              <h3>{t("模型定价", "Model pricing")}</h3>
               <PricingSection onDirtyChange={reportDirty} />
-              <h3>{t("汇率", "Exchange rate")}</h3>
               <ServerSettingsFields
                 showGroup={(groupId) => groupId === "exchangeRate"}
                 onDirtyChange={reportDirty}
@@ -392,19 +383,16 @@ export function SettingsDialog(): ReactElement | null {
           )}
           {activeTab === "prompt" && (
             <section>
-              <h3>{t("提示词", "System prompt")}</h3>
               <PromptSection {...(currentSession.data?.cwd ? { sessionCwd: currentSession.data.cwd } : {})} onDirtyChange={reportDirty} />
             </section>
           )}
           {activeTab === "notifications" && (
             <section>
-              <h3>{t("通知中心", "Notifications")}</h3>
               <NotificationsSection />
             </section>
           )}
           {activeTab === "info" && (
             <section>
-              <h3>{t("服务信息", "Server information")}</h3>
               <ServerInfoSection />
               <h3>{t("系统与存储", "System and storage")}</h3>
               <SystemStorageSection onDirtyChange={reportDirty} />

@@ -334,6 +334,13 @@ export function ChatModeView(): ReactElement {
             {!canCreate && (
               <p className="chat-muted-hint">
                 {t("尚未配置可用模型，请先在设置中配置服务商", "No model available; configure a provider in Settings first")}
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => { ui.setMode("workbench"); ui.openSettings("models"); router.navigate("/workbench"); }}
+                >
+                  {t("打开设置", "Open settings")}
+                </button>
               </p>
             )}
           </div>

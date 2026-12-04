@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LAYOUT_STORAGE_KEYS, layout, layoutStore, RAIL_MAX_WIDTH, RAIL_MIN_WIDTH, PANEL_MAX_HEIGHT, PANEL_MIN_HEIGHT } from "../workbench/layout";
 const DEFAULTS = {
   sidebarView: "sessions", sidebarVisible: true, sidebarWidth: 250, bottomOpen: false,
-  bottomTab: "context", bottomHeight: 260, mobileNavOpen: false, mobileSidebarOpen: false,
+  bottomTab: "context", bottomHeight: 260, mobileNavOpen: false, mobileSidebarOpen: false, compactSidebarOpen: false,
 } as const;
 beforeEach(() => { window.localStorage.clear(); layoutStore.set({ ...DEFAULTS }); });
 describe("workbench/layout", () => {
@@ -22,6 +22,8 @@ describe("workbench/layout", () => {
     const before = window.localStorage.length;
     layout.setMobileNavOpen(true); layout.setMobileSidebarOpen(true);
     expect(layoutStore.get().mobileNavOpen).toBe(true); expect(layoutStore.get().mobileSidebarOpen).toBe(true);
+    layout.setCompactSidebarOpen(true); expect(layoutStore.get().compactSidebarOpen).toBe(true);
+    layout.toggleCompactSidebar(); expect(layoutStore.get().compactSidebarOpen).toBe(false);
     expect(window.localStorage.length).toBe(before);
   });
   it("底部面板：bottomOpen 值·函数更新、页签与高度夹取持久化", () => {

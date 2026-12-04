@@ -670,6 +670,35 @@
 .session-dialog form { display: flex; flex-direction: column; gap: 13px; }
 .session-dialog h2 { margin: 0 0 2px; font-size: var(--text-l); }
 .session-dialog .input { padding: 8px 10px; font-size: var(--text-s); font-weight: var(--fw-400); }
+/* 新建会话：标题和操作栏固定，只有字段区滚动，避免“创建”掉到首屏之外。 */
+.new-session-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+.new-session-dialog form { min-height: 0; max-height: calc(86vh - 44px); }
+.new-session-dialog .session-dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.new-session-dialog .dialog-actions {
+  flex: none;
+  margin-top: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-floating);
+}
+.new-session-dialog .dialog-actions .btn { flex: 0 0 auto; }
+.selected-model-hint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: -6px 0 0;
+  font-size: var(--text-2xs);
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+.selected-model-id { color: var(--text-2); font-family: var(--font-mono); }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .confirm-dialog { max-width: 400px; }
 .confirm-dialog p { margin: 6px 0; font-size: var(--text-s); }
@@ -714,6 +743,7 @@
     bottom: 0;
     z-index: var(--z-drawer);
     width: min(420px, 92vw);
+    flex-direction: column;
     /* 抽屉全高固定：顶/底都让开安全区（底部「新建会话」不压 Home 指示条） */
     padding-top: env(safe-area-inset-top);
     padding-bottom: env(safe-area-inset-bottom);
@@ -721,7 +751,22 @@
     border-right: 1px solid var(--border);
     animation: mobile-nav-in var(--dur-2) var(--ease-enter);
   }
-  .wb-sidebar .sessions-view { width: 100%; height: 100%; border-right: 0; }
+  .wb-sidebar .sessions-view { width: 100%; height: auto; flex: 1 1 0; min-height: 0; border-right: 0; }
+  .wb-sidebar .sidebar-views { height: auto; flex: 1 1 0; min-height: 0; }
+  .wb-sidebar-mobile-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: none;
+    min-height: 44px;
+    padding: 0 6px 0 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-card);
+    color: var(--text-2);
+    font-size: var(--text-s);
+    font-weight: var(--fw-600);
+  }
+  .wb-sidebar-mobile-bar .icon-btn { width: 40px; height: 40px; flex: none; }
   .wb-sidebar-backdrop { position: fixed; inset: 0; z-index: var(--z-backdrop); background: var(--backdrop); }
   /* 左上角导航菜单触发钮：无边框纯图标（44px 触达保留），hover 浅底暗示可点 */
   .mobile-nav-trigger {
@@ -826,4 +871,49 @@
   gap: var(--sp-12);
   height: 100vh;
   color: var(--text-3);
+}
+
+/* ================= 窄桌面（769–1100px）覆盖式侧栏 ================= */
+/* 常驻 280px 侧栏会让 769px 主区只剩 441px：顶栏折三行、面板标签大面积被截。
+   此区间保留 48px 活动栏，侧栏改为默认收起、点击活动栏图标覆盖展开，不写桌面偏好。 */
+@media (min-width: 769px) and (max-width: 1100px) {
+  .console-shell.wb-shell { grid-template-columns: 48px minmax(0, 1fr); }
+  /* 抽屉打开时活动栏仍可切换视图：位于遮罩之上、抽屉之下。 */
+  .wb-activity { position: relative; z-index: calc(var(--z-backdrop) + 1); }
+  .wb-sidebar {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 48px;
+    width: min(360px, 44vw);
+    z-index: var(--z-drawer);
+    flex-direction: column;
+    background: var(--surface-floating);
+    border-right: 1px solid var(--border);
+    box-shadow: var(--shadow-3);
+    animation: mobile-nav-in var(--dur-2) var(--ease-enter);
+  }
+  .wb-sidebar .sessions-view,
+  .wb-sidebar .sidebar-views { width: 100%; height: auto; flex: 1 1 0; min-height: 0; border-right: 0; }
+  .wb-sidebar-mobile-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: none;
+    min-height: 44px;
+    padding: 0 6px 0 14px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-card);
+    color: var(--text-2);
+    font-size: var(--text-s);
+    font-weight: var(--fw-600);
+  }
+  .wb-sidebar-mobile-bar .icon-btn { width: 40px; height: 40px; flex: none; }
+  .wb-sidebar-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-backdrop);
+    background: var(--backdrop);
+  }
+  .sidebar-views .rail-resize { display: none; }
 }

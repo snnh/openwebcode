@@ -4,13 +4,13 @@
 /* ================= 消息卡（去气泡化 + 左侧元信息列） ================= */
 .message, .permission-card { position: relative; max-width: min(100%, var(--content-max)); margin: 0 0 var(--sp-24); }
 /* 助手/工具消息：左侧 72px 固定元信息列，内容列与之对齐 */
-.message.assistant, .message.tool { padding-left: 72px; }
+.message.assistant, .message.tool { padding-left: 80px; }
 .message.assistant > .markdown { max-width: var(--reading-max); font-size: var(--text-m); line-height: var(--lh-relaxed); }
 .message > .message-meta {
   position: absolute;
   left: 0;
   top: 2px;
-  width: 64px;
+  width: 80px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -762,3 +762,9 @@ article.message.conv-search-active { outline: 2px solid color-mix(in srgb, var(-
 /* 权限卡「总是允许」的全局作用域选项：仅在二次确认态出现 */
 .permission-global-scope { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: var(--text-xs); color: var(--text-3); }
 .permission-global-scope input { margin: 0; }
+
+/* 触屏：消息操作条从 24px 提升到 36px */
+@media (hover: none) {
+  .message-actions { height: 36px; }
+  .message-actions .action-btn { width: 36px; height: 36px; }
+}
