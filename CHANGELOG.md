@@ -4,6 +4,10 @@
 
 ## [未发布]
 
+### 新功能
+
+- **百度 AI 搜索适配官方 2026.09/10 更新**：`baidu` 联网服务商新增查询改写（`query_policy.enable_rewrite`）、网页时间范围（`search_recency_filter`）、安全搜索（`safe_search`）、指定站点（`search_filter.match.site`，最多 100 个）、屏蔽站点（`block_websites`，最多 20 个）与城市（`search_filter.geo.city`）配置；`chunks_per_doc` 在 turbo/pro 版下发（1–3），`top_k` 按官方上限 50 收敛；旗舰版返回的 `rerank_score` / `authority_score` 以 `rerankScore` / `authorityScore` 随网页结果输出。设置页「联网服务 → 百度 AI 搜索」可直接配置这些选项，旧配置保持兼容；响应解析继续只取网页结果并清理摘要控制字符。
+
 ### 修复
 
 - **设置页标题重复与层级**：去掉页头下方重复的页签标题；单分组页签隐藏组标题，仅保留访问链接、两步验证、安装扩展、汇率、系统与存储等真实子分区，恢复「页头 → 子分区 → 字段」的层级。

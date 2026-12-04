@@ -34,6 +34,20 @@ export interface WebProviderProfile {
   searchEdition?: "standard" | "turbo" | "pro";
   /** 百度 AI 搜索国内外内容控制（仅 turbo 生效）：domestic 国内（默认）/ abroad 国外 / auto 按 query 语言自动。 */
   complianceScene?: "domestic" | "abroad" | "auto";
+  /** 百度 AI 搜索：开启 query_policy.enable_rewrite 长查询改写。 */
+  queryRewrite?: boolean;
+  /** 百度 AI 搜索：search_recency_filter 网页发布时间范围。 */
+  searchRecency?: "week" | "month" | "semiyear" | "year";
+  /** 百度 AI 搜索：safe_search 安全搜索。 */
+  safeSearch?: boolean;
+  /** 百度 AI 搜索：search_filter.match.site 指定站点（最多 100 个）。 */
+  searchSites?: string[];
+  /** 百度 AI 搜索：block_websites 屏蔽站点（最多 20 个）。 */
+  blockWebsites?: string[];
+  /** 百度 AI 搜索：search_filter.geo.city 地理位置（只支持一个城市）。 */
+  geoCity?: string;
+  /** 百度 AI 搜索：chunks_per_doc 摘要片段数（turbo/pro 有效，1-3）。 */
+  chunksPerDoc?: 1 | 2 | 3;
   resultCount?: number;
 }
 
@@ -169,6 +183,62 @@ export function normalizeModel(value: unknown): ModelProviderProfile {
   };
 }
 
+const BAIDU_RECENCY = new Set(["week", "month", "semiyear", "year"]);
+
+/** 百度布尔选项：只保留开启值；显式 false/null 会清除旧配置。 */
+function optionalTrue(value: unknown, label: string): true | undefined {
+  if (value === undefined || value === null || value === false) return undefined;
+  if (value !== true) throw new ProviderProfilesValidationError(`${label} 必须是布尔值`);
+  return true;
+}
+
+/** 站点列表：接受数组或逗号/换行分隔字符串，去掉协议和路径并去重。 */
+function optionalSiteList(value: unknown, label: string, max: number): string[] | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const rawItems = typeof value === "string" ? value.split(/[,，\n]/) : value;
+  if (!Array.isArray(rawItems)) throw new ProviderProfilesValidationError(`${label} 必须是数组或逗号分隔字符串`);
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawItems) {
+    if (typeof item !== "string") throw new ProviderProfilesValidationError(`${label} 每一项必须是字符串`);
+    const text = item.trim();
+    if (!text) continue;
+    const host = text.replace(/^https?:\/\//i, "").replace(/[/?#].*$/, "").toLowerCase();
+    if (!host || /\s/.test(host)) throw new ProviderProfilesValidationError(`${label} 包含无效站点：${item}`);
+    if (seen.has(host)) continue;
+    seen.add(host);
+    result.push(host);
+  }
+  if (result.length > max) throw new ProviderProfilesValidationError(`${label} 最多 ${max} 个站点`);
+  return result.length > 0 ? result : undefined;
+}
+
+function optionalBaiduRecency(value: unknown): "week" | "month" | "semiyear" | "year" | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string" || !BAIDU_RECENCY.has(value)) {
+    throw new ProviderProfilesValidationError("百度搜索时间范围必须是 week / month / semiyear / year");
+  }
+  return value as "week" | "month" | "semiyear" | "year";
+}
+
+function optionalBaiduCity(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string") throw new ProviderProfilesValidationError("百度搜索城市必须是字符串");
+  const city = value.trim();
+  if (!city || city.length > 64 || /[\r\n]/.test(city)) {
+    throw new ProviderProfilesValidationError("百度搜索城市需为 1–64 个字符的单行文本");
+  }
+  return city;
+}
+
+function optionalBaiduChunks(value: unknown): 1 | 2 | 3 | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (value !== 1 && value !== 2 && value !== 3) {
+    throw new ProviderProfilesValidationError("百度搜索摘要片段数必须是 1、2 或 3");
+  }
+  return value;
+}
+
 function normalizeWeb(value: unknown): WebProviderProfile {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new ProviderProfilesValidationError("联网服务商配置必须是对象");
   const raw = value as Record<string, unknown>;
@@ -189,6 +259,13 @@ function normalizeWeb(value: unknown): WebProviderProfile {
   const complianceScene = raw.complianceScene === "abroad" ? "abroad" as const
     : raw.complianceScene === "auto" ? "auto" as const
       : raw.complianceScene === "domestic" ? "domestic" as const : undefined;
+  const queryRewrite = optionalTrue(raw.queryRewrite, "百度搜索查询改写");
+  const searchRecency = optionalBaiduRecency(raw.searchRecency);
+  const safeSearch = optionalTrue(raw.safeSearch, "百度搜索安全搜索");
+  const searchSites = optionalSiteList(raw.searchSites, "百度搜索指定站点", 100);
+  const blockWebsites = optionalSiteList(raw.blockWebsites, "百度搜索屏蔽站点", 20);
+  const geoCity = optionalBaiduCity(raw.geoCity);
+  const chunksPerDoc = optionalBaiduChunks(raw.chunksPerDoc);
   const resultCount = raw.resultCount !== undefined ? (Number.isSafeInteger(raw.resultCount) && (raw.resultCount as number) > 0 ? raw.resultCount as number : undefined) : undefined;
   // API Key 要求：brave/tavily/exa/linkup/bocha/firecrawl/baidu/scrapingbee/scraperapi/zenrows 必须配置；bing 可选（用 Ocp-Apim-Subscription-Key）；searxng 可无认证
   const requiresKey = provider === "brave" || provider === "tavily" || provider === "exa" || provider === "linkup" || provider === "bocha" || provider === "firecrawl" || provider === "baidu" || provider === "scrapingbee" || provider === "scraperapi" || provider === "zenrows";
@@ -214,6 +291,13 @@ function normalizeWeb(value: unknown): WebProviderProfile {
     ...(searchDepth ? { searchDepth } : {}),
     ...(searchEdition ? { searchEdition } : {}),
     ...(complianceScene ? { complianceScene } : {}),
+    ...(provider === "baidu" && queryRewrite ? { queryRewrite } : {}),
+    ...(provider === "baidu" && searchRecency ? { searchRecency } : {}),
+    ...(provider === "baidu" && safeSearch ? { safeSearch } : {}),
+    ...(provider === "baidu" && searchSites ? { searchSites } : {}),
+    ...(provider === "baidu" && blockWebsites ? { blockWebsites } : {}),
+    ...(provider === "baidu" && geoCity ? { geoCity } : {}),
+    ...(provider === "baidu" && chunksPerDoc ? { chunksPerDoc } : {}),
     ...(resultCount ? { resultCount } : {}),
   };
 }

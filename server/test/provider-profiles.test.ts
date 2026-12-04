@@ -53,22 +53,25 @@ describe("ProviderProfilesService", () => {
   });
   it("百度 AI 搜索：请求体按千帆 /v2/ai_search/web_search 协议组装，references 归一化为结果", async () => {
     const s = await fixture();
-    await s.service.upsertWeb(undefined, { id: "Baidu", provider: "baidu", apiKey: "baidu-key", searchEdition: "turbo", complianceScene: "abroad" });
+    await s.service.upsertWeb(undefined, { id: "Baidu", provider: "baidu", apiKey: "baidu-key", searchEdition: "turbo", complianceScene: "abroad", queryRewrite: true, searchRecency: "week", safeSearch: true, searchSites: ["https://news.example.test/a", "example.test/b", "news.example.test"], blockWebsites: ["bad.test"], geoCity: "北京", chunksPerDoc: 2 });
     const calls: Array<{ url: string; init: RequestInit }> = [];
     const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
       calls.push({ url: String(url), init: init ?? {} });
       return new Response(JSON.stringify({ references: [
-        { title: "标题一", url: "https://example.test/a", content: "摘要\u0004含控制字符", type: "web" },
-        { title: "标题二", url: "https://example.test/b", snippet: "优先使用 snippet", content: "备用 content" },
-        { title: "", url: "https://example.test/c", content: "缺标题丢弃" },
+        { title: "图片结果", url: "https://example.test/image", content: "非网页结果丢弃", type: "image" },
+        { title: "标题一", url: "https://example.test/a", content: "摘要\u0004含控制字符", type: "web", rerank_score: 0.92, authority_score: 0.81 },
+        { title: "标题二", url: "https://example.test/b", snippet: "优先使用 snippet", content: "备用 content", type: "web" },
+        { title: "", url: "https://example.test/c", content: "缺标题丢弃", type: "web" },
+        { title: "标题三", url: "https://example.test/d", web_anchor: "锚文本摘要", type: "web" },
       ], request_id: "req-1" }), { headers: { "content-type": "application/json" } });
     }) as typeof fetch;
     const provider = createProfileSearchProvider(s.service.selectedWebProfiles().search, fetchImpl);
     expect(provider?.name).toBe("Baidu");
     const results = await provider!.search("北京天气", 3);
     expect(results).toEqual([
-      { title: "标题一", url: "https://example.test/a", snippet: "摘要 含控制字符" },
+      { title: "标题一", url: "https://example.test/a", snippet: "摘要 含控制字符", rerankScore: 0.92, authorityScore: 0.81 },
       { title: "标题二", url: "https://example.test/b", snippet: "优先使用 snippet" },
+      { title: "标题三", url: "https://example.test/d", snippet: "锚文本摘要" },
     ]);
     expect(calls[0]?.url).toBe("https://qianfan.baidubce.com/v2/ai_search/web_search");
     expect(calls[0]?.init).toMatchObject({ method: "POST", headers: { Authorization: "Bearer baidu-key" } });
@@ -78,18 +81,24 @@ describe("ProviderProfilesService", () => {
       edition: "turbo",
       compliance_scene: "abroad",
       resource_type_filter: [{ type: "web", top_k: 3 }],
+      query_policy: { enable_rewrite: true },
+      search_recency_filter: "week",
+      safe_search: true,
+      search_filter: { match: { site: ["news.example.test", "example.test"] }, geo: { city: ["北京"] } },
+      block_websites: ["bad.test"],
+      chunks_per_doc: 2,
     });
     // standard / pro 版按文档忽略 compliance_scene，不应发送该字段
     const standard = createProfileSearchProvider({ id: "Baidu Standard", provider: "baidu", capabilities: ["search"], apiKey: "baidu-key" }, fetchImpl);
     await standard!.search("标准版查询", 1);
     expect(JSON.parse(String(calls[1]?.init.body))).not.toHaveProperty("compliance_scene");
-    const pro = createProfileSearchProvider({ id: "Baidu Pro", provider: "baidu", capabilities: ["search"], apiKey: "baidu-key", searchEdition: "pro", complianceScene: "abroad" }, fetchImpl);
+    const pro = createProfileSearchProvider({ id: "Baidu Pro", provider: "baidu", capabilities: ["search"], apiKey: "baidu-key", searchEdition: "pro", complianceScene: "abroad", chunksPerDoc: 3 }, fetchImpl);
     await pro!.search("旗舰版查询", 1);
     const proBody = JSON.parse(String(calls[2]?.init.body)) as Record<string, unknown>;
-    expect(proBody).toMatchObject({ edition: "pro", resource_type_filter: [{ type: "web", top_k: 1 }] });
+    expect(proBody).toMatchObject({ edition: "pro", resource_type_filter: [{ type: "web", top_k: 1 }], chunks_per_doc: 3 });
     expect(proBody).not.toHaveProperty("compliance_scene");
-    await s.service.upsertWeb(undefined, { id: "Baidu Pro", provider: "baidu", apiKey: "baidu-key", searchEdition: "pro" });
-    expect(s.service.view().webProviders.find((item) => item.id === "Baidu Pro")?.searchEdition).toBe("pro");
+    await s.service.upsertWeb(undefined, { id: "Baidu Pro", provider: "baidu", apiKey: "baidu-key", searchEdition: "pro", searchSites: ["https://example.test/path"], chunksPerDoc: 3 });
+    expect(s.service.view().webProviders.find((item) => item.id === "Baidu Pro")).toMatchObject({ searchEdition: "pro", searchSites: ["example.test"], chunksPerDoc: 3 });
   });
   it("Web Fetch 新渠道：Exa Contents / ScrapingBee / ScraperAPI / ZenRows 的请求与正文解析", async () => {
     const s = await fixture();
@@ -148,6 +157,8 @@ describe("ProviderProfilesService", () => {
     await expect(s.service.upsertWeb(undefined, { id: "custom", provider: "custom", capabilities: ["search"] })).rejects.toThrow(/Search Base URL/);
     await expect(s.service.upsertWeb(undefined, { id: "custom", provider: "custom", capabilities: ["fetch"], fetchBaseURL: "https://reader.test/plain" })).rejects.toThrow(/\{url\}/);
     await expect(s.service.upsertWeb(undefined, { id: "Baidu", provider: "baidu", capabilities: ["search"] })).rejects.toThrow(/API Key/);
+    await expect(s.service.upsertWeb(undefined, { id: "Baidu", provider: "baidu", apiKey: "key", searchRecency: "day" })).rejects.toThrow(/时间范围/);
+    await expect(s.service.upsertWeb(undefined, { id: "Baidu", provider: "baidu", apiKey: "key", searchSites: Array.from({ length: 101 }, (_, index) => `site${index}.test`) })).rejects.toThrow(/最多 100/);
     await expect(s.service.upsertWeb(undefined, { id: "ScraperAPI", provider: "scraperapi", capabilities: ["fetch"] })).rejects.toThrow(/API Key/);
     await writeFile(s.filePath, JSON.stringify({ anthropic: { apiKey: "old" }, search: { provider: "brave" } }));
     await expect(ProviderProfilesService.load({ filePath: s.filePath })).rejects.toThrow(/格式无效/);

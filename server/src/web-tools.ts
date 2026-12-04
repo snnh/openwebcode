@@ -19,6 +19,10 @@ interface SearchResult {
   title: string;
   url: string;
   snippet: string;
+  /** 百度 Pro 版网页相关性得分（0–1），其他服务商不返回。 */
+  rerankScore?: number;
+  /** 百度 Pro 版网页权威性得分（0–1），其他服务商不返回。 */
+  authorityScore?: number;
 }
 
 export interface SearchProvider {
@@ -491,17 +495,34 @@ class LinkUpSearchProvider implements SearchProvider {
   }
 }
 
+interface BaiduSearchOptions {
+  edition: "standard" | "turbo" | "pro";
+  complianceScene: "domestic" | "abroad" | "auto";
+  queryRewrite?: boolean;
+  searchRecency?: "week" | "month" | "semiyear" | "year";
+  safeSearch?: boolean;
+  searchSites?: string[];
+  blockWebsites?: string[];
+  geoCity?: string;
+  chunksPerDoc?: 1 | 2 | 3;
+}
+
 /** 百度 AI 搜索（千帆）：POST /v2/ai_search/web_search，结果在 references[]。 */
 class BaiduSearchProvider implements SearchProvider {
   constructor(
     readonly name: string,
     private readonly apiKey: string,
     private readonly fetchImpl: typeof fetch,
-    private readonly edition: "standard" | "turbo" | "pro" = "standard",
-    private readonly complianceScene: "domestic" | "abroad" | "auto" = "domestic",
+    private readonly options: BaiduSearchOptions,
   ) {}
 
   async search(query: string, limit: number, options: { signal?: AbortSignal } = {}): Promise<SearchResult[]> {
+    // 官方 standard 版 top_k 上限为 50；turbo/pro 仅支持 web 模态。
+    const topK = Math.min(Math.max(limit, 1), 50);
+    const searchFilter = {
+      ...(this.options.searchSites?.length ? { match: { site: this.options.searchSites } } : {}),
+      ...(this.options.geoCity ? { geo: { city: [this.options.geoCity] } } : {}),
+    };
     const response = await this.fetchImpl("https://qianfan.baidubce.com/v2/ai_search/web_search", {
       method: "POST",
       headers: {
@@ -512,15 +533,22 @@ class BaiduSearchProvider implements SearchProvider {
       body: JSON.stringify({
         messages: [{ role: "user", content: query }],
         search_source: "baidu_search_v2",
-        edition: this.edition,
-        // compliance_scene 仅 turbo 版生效，standard 下不发送。
-        ...(this.edition === "turbo" ? { compliance_scene: this.complianceScene } : {}),
-        resource_type_filter: [{ type: "web", top_k: limit }],
+        edition: this.options.edition,
+        // compliance_scene 仅 turbo 版生效，standard / pro 不发送。
+        ...(this.options.edition === "turbo" ? { compliance_scene: this.options.complianceScene } : {}),
+        resource_type_filter: [{ type: "web", top_k: topK }],
+        ...(this.options.queryRewrite ? { query_policy: { enable_rewrite: true } } : {}),
+        ...(this.options.searchRecency ? { search_recency_filter: this.options.searchRecency } : {}),
+        ...(this.options.safeSearch ? { safe_search: true } : {}),
+        ...(Object.keys(searchFilter).length > 0 ? { search_filter: searchFilter } : {}),
+        ...(this.options.blockWebsites?.length ? { block_websites: this.options.blockWebsites } : {}),
+        // chunks_per_doc 仅 turbo / pro 支持，standard 不发送。
+        ...(this.options.chunksPerDoc && this.options.edition !== "standard" ? { chunks_per_doc: this.options.chunksPerDoc } : {}),
       }),
       signal: withTimeout(options.signal, DEFAULT_TIMEOUT_MS),
     });
     if (!response.ok) {
-      // 错误体可能含千帆错误码/说明（如 216003 鉴权失败）；能解析就带进错误消息。
+      // 错误体可能含千帆错误码/说明（如 216003 鉴权失败，或 429 配额/QPS）；能解析就带进错误消息。
       let detail = "";
       try {
         const body = await readJsonLimited(response, DEFAULT_MAX_BYTES) as { code?: unknown; message?: unknown };
@@ -532,21 +560,33 @@ class BaiduSearchProvider implements SearchProvider {
       throw new Error(`Baidu AI Search returned HTTP ${response.status}${detail}`);
     }
     const body = await readJsonLimited(response, DEFAULT_MAX_BYTES) as { references?: unknown; code?: unknown; message?: unknown };
-    // 少数错误以 HTTP 200 + code 返回。
+    // 少数错误以 HTTP 200 + code 返回（如 InvalidArgument / InternalError）。
     if (body.code !== undefined && body.code !== null) {
       const message = typeof body.message === "string" && body.message.trim() ? `: ${body.message.trim()}` : "";
       throw new Error(`Baidu AI Search error ${String(body.code)}${message}`);
     }
     const items = Array.isArray(body.references) ? body.references : [];
-    return items.slice(0, limit).flatMap((item) => {
-      if (!item || typeof item !== "object") return [];
+    return items.filter((item) => {
+      if (!item || typeof item !== "object") return false;
+      const type = (item as Record<string, unknown>).type;
+      return type === undefined || type === "web";
+    }).flatMap((item) => {
       const entry = item as Record<string, unknown>;
       const title = typeof entry.title === "string" ? entry.title.trim() : "";
       const url = typeof entry.url === "string" ? entry.url : "";
       if (!title || !url) return [];
-      const snippet = baiduSnippet(entry.snippet) || baiduSnippet(entry.content);
-      return [{ title, url, snippet }];
-    });
+      // 官方同时返回 snippet / content / web_anchor；优先摘要，再退正文与锚文本。
+      const snippet = baiduSnippet(entry.snippet) || baiduSnippet(entry.content) || baiduSnippet(entry.web_anchor);
+      const rerankScore = typeof entry.rerank_score === "number" && Number.isFinite(entry.rerank_score) ? entry.rerank_score : undefined;
+      const authorityScore = typeof entry.authority_score === "number" && Number.isFinite(entry.authority_score) ? entry.authority_score : undefined;
+      return [{
+        title,
+        url,
+        snippet,
+        ...(rerankScore !== undefined ? { rerankScore } : {}),
+        ...(authorityScore !== undefined ? { authorityScore } : {}),
+      }];
+    }).slice(0, limit);
   }
 }
 
@@ -605,7 +645,17 @@ export function createProfileSearchProvider(
   }
   if (profile.provider === "baidu") {
     return apiKey
-      ? new BaiduSearchProvider(profile.id, apiKey, fetchImpl, profile.searchEdition ?? "standard", profile.complianceScene ?? "domestic")
+      ? new BaiduSearchProvider(profile.id, apiKey, fetchImpl, {
+        edition: profile.searchEdition ?? "standard",
+        complianceScene: profile.complianceScene ?? "domestic",
+        ...(profile.queryRewrite ? { queryRewrite: true } : {}),
+        ...(profile.searchRecency ? { searchRecency: profile.searchRecency } : {}),
+        ...(profile.safeSearch ? { safeSearch: true } : {}),
+        ...(profile.searchSites ? { searchSites: profile.searchSites } : {}),
+        ...(profile.blockWebsites ? { blockWebsites: profile.blockWebsites } : {}),
+        ...(profile.geoCity ? { geoCity: profile.geoCity } : {}),
+        ...(profile.chunksPerDoc ? { chunksPerDoc: profile.chunksPerDoc } : {}),
+      })
       : undefined;
   }
   if (profile.provider === "searxng") {

@@ -67,6 +67,13 @@ interface WebProviderForm {
   searchDepth: string;
   searchEdition: string;
   complianceScene: string;
+  queryRewrite: boolean;
+  searchRecency: string;
+  safeSearch: boolean;
+  searchSites: string;
+  blockWebsites: string;
+  geoCity: string;
+  chunksPerDoc: string;
   resultCount: string;
   clearApiKey: boolean;
 }
@@ -81,6 +88,13 @@ const emptyWebProvider = (): WebProviderForm => ({
   searchDepth: "",
   searchEdition: "",
   complianceScene: "domestic",
+  queryRewrite: false,
+  searchRecency: "",
+  safeSearch: false,
+  searchSites: "",
+  blockWebsites: "",
+  geoCity: "",
+  chunksPerDoc: "",
   resultCount: "",
   clearApiKey: false,
 });
@@ -318,6 +332,13 @@ export function WebProvidersSection(): ReactElement {
       searchDepth: profile.searchDepth ?? "",
       searchEdition: profile.searchEdition ?? "",
       complianceScene: profile.complianceScene ?? "domestic",
+      queryRewrite: profile.queryRewrite === true,
+      searchRecency: profile.searchRecency ?? "",
+      safeSearch: profile.safeSearch === true,
+      searchSites: (profile.searchSites ?? []).join(", "),
+      blockWebsites: (profile.blockWebsites ?? []).join(", "),
+      geoCity: profile.geoCity ?? "",
+      chunksPerDoc: profile.chunksPerDoc ? String(profile.chunksPerDoc) : "",
       resultCount: profile.resultCount ? String(profile.resultCount) : "",
       clearApiKey: false,
     });
@@ -334,6 +355,9 @@ export function WebProvidersSection(): ReactElement {
   const saveWebProvider = (): void => {
     const id = webForm.id.trim();
     if (!id) { setError(t("联网服务商名称不能为空", "Web provider name is required")); return; }
+    const baidu = webForm.provider === "baidu";
+    const parseSites = (value: string): string[] => value.split(/[,，\n]/).map((item) => item.trim()).filter(Boolean);
+    const chunks = Number(webForm.chunksPerDoc);
     const body: Record<string, unknown> = {
       id,
       provider: webForm.provider,
@@ -342,9 +366,15 @@ export function WebProvidersSection(): ReactElement {
       ...(webForm.fetchBaseURL.trim() ? { fetchBaseURL: webForm.fetchBaseURL.trim() } : { fetchBaseURL: null }),
       ...(webForm.searchDepth === "advanced" || webForm.searchDepth === "basic" ? { searchDepth: webForm.searchDepth } : { searchDepth: null }),
       ...(webForm.searchEdition === "turbo" || webForm.searchEdition === "pro" ? { searchEdition: webForm.searchEdition } : { searchEdition: null }),
-      ...(webForm.provider === "baidu" && webForm.searchEdition === "turbo"
+      ...(baidu && webForm.searchEdition === "turbo"
         ? { complianceScene: webForm.complianceScene === "abroad" || webForm.complianceScene === "auto" ? webForm.complianceScene : "domestic" }
         : { complianceScene: null }),
+      ...(baidu ? { queryRewrite: webForm.queryRewrite, safeSearch: webForm.safeSearch } : { queryRewrite: null, safeSearch: null }),
+      ...(baidu && webForm.searchRecency ? { searchRecency: webForm.searchRecency } : { searchRecency: null }),
+      ...(baidu && webForm.searchSites.trim() ? { searchSites: parseSites(webForm.searchSites) } : { searchSites: null }),
+      ...(baidu && webForm.blockWebsites.trim() ? { blockWebsites: parseSites(webForm.blockWebsites) } : { blockWebsites: null }),
+      ...(baidu && webForm.geoCity.trim() ? { geoCity: webForm.geoCity.trim() } : { geoCity: null }),
+      ...(baidu && (chunks === 1 || chunks === 2 || chunks === 3) ? { chunksPerDoc: chunks } : { chunksPerDoc: null }),
       ...(webForm.resultCount.trim() && Number.isSafeInteger(Number(webForm.resultCount)) && Number(webForm.resultCount) > 0 ? { resultCount: Number(webForm.resultCount) } : { resultCount: null }),
       ...(webForm.clearApiKey ? { apiKey: null } : webForm.apiKey.trim() ? { apiKey: webForm.apiKey.trim() } : {}),
     };
@@ -400,6 +430,13 @@ export function WebProvidersSection(): ReactElement {
           {(webForm.provider === "tavily" || webForm.provider === "linkup" || webForm.provider === "exa") && <select className="input" value={webForm.searchDepth} onChange={(event) => setWebForm((current) => ({ ...current, searchDepth: event.target.value }))}><option value="">{t("搜索深度（默认）", "Search depth (default)")}</option><option value="basic">Basic</option><option value="advanced">Advanced</option></select>}
           {webForm.provider === "baidu" && <select className="input" value={webForm.searchEdition} onChange={(event) => setWebForm((current) => ({ ...current, searchEdition: event.target.value }))}><option value="">{t("标准版（默认）", "Standard edition (default)")}</option><option value="turbo">{t("增强版 turbo（支持国内外内容）", "Turbo edition (domestic & overseas)")}</option><option value="pro">{t("旗舰版 pro（仅国内内容）", "Flagship pro (domestic only)")}</option></select>}
           {webForm.provider === "baidu" && webForm.searchEdition === "turbo" && <select className="input" value={webForm.complianceScene} onChange={(event) => setWebForm((current) => ({ ...current, complianceScene: event.target.value }))}><option value="domestic">{t("国内内容（默认）", "Domestic content (default)")}</option><option value="abroad">{t("国外内容", "Overseas content")}</option><option value="auto">{t("按 query 语言自动", "Auto by query language")}</option></select>}
+          {webForm.provider === "baidu" && <label className="theme-option"><input type="checkbox" checked={webForm.queryRewrite} onChange={(event) => setWebForm((current) => ({ ...current, queryRewrite: event.target.checked }))} />{t("查询改写", "Query rewrite")}</label>}
+          {webForm.provider === "baidu" && <label className="theme-option"><input type="checkbox" checked={webForm.safeSearch} onChange={(event) => setWebForm((current) => ({ ...current, safeSearch: event.target.checked }))} />{t("安全搜索", "Safe search")}</label>}
+          {webForm.provider === "baidu" && <select className="input" value={webForm.searchRecency} onChange={(event) => setWebForm((current) => ({ ...current, searchRecency: event.target.value }))} aria-label={t("网页时间范围", "Page time range")}><option value="">{t("时间范围：不限", "Time range: any")}</option><option value="week">{t("最近 7 天", "Past 7 days")}</option><option value="month">{t("最近 30 天", "Past 30 days")}</option><option value="semiyear">{t("最近 180 天", "Past 180 days")}</option><option value="year">{t("最近 365 天", "Past 365 days")}</option></select>}
+          {webForm.provider === "baidu" && <input className="input" value={webForm.searchSites} placeholder={t("指定站点（逗号分隔，最多 100 个）", "Only sites (comma-separated, up to 100)")} onChange={(event) => setWebForm((current) => ({ ...current, searchSites: event.target.value }))} spellCheck={false} />}
+          {webForm.provider === "baidu" && <input className="input" value={webForm.blockWebsites} placeholder={t("屏蔽站点（逗号分隔，最多 20 个）", "Blocked sites (comma-separated, up to 20)")} onChange={(event) => setWebForm((current) => ({ ...current, blockWebsites: event.target.value }))} spellCheck={false} />}
+          {webForm.provider === "baidu" && <input className="input" value={webForm.geoCity} placeholder={t("城市（可选，如 北京）", "City (optional, for example Beijing)")} onChange={(event) => setWebForm((current) => ({ ...current, geoCity: event.target.value }))} spellCheck={false} />}
+          {webForm.provider === "baidu" && (webForm.searchEdition === "turbo" || webForm.searchEdition === "pro") && <select className="input" value={webForm.chunksPerDoc} onChange={(event) => setWebForm((current) => ({ ...current, chunksPerDoc: event.target.value }))} aria-label={t("摘要片段数", "Snippet chunks")}><option value="">{t("摘要片段数：默认", "Snippet chunks: default")}</option><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>}
           {webCapabilities.includes("search") && <input className="input" value={webForm.resultCount} placeholder={t("结果数量上限（可选）", "Result count limit (optional)")} type="number" min="1" onChange={(event) => setWebForm((current) => ({ ...current, resultCount: event.target.value }))} />}
         </div>
         {webForm.originalId && <label className="theme-option"><input type="checkbox" checked={webForm.clearApiKey} onChange={(event) => setWebForm((current) => ({ ...current, clearApiKey: event.target.checked, apiKey: "" }))} />{t("清除 API Key", "Clear API key")}</label>}

@@ -25,6 +25,20 @@ export interface WebProviderProfileView {
   searchEdition?: "standard" | "turbo" | "pro";
   /** 百度 AI 搜索国内外内容控制（仅 turbo 生效）：domestic 国内（默认）/ abroad 国外 / auto 按 query 语言自动。 */
   complianceScene?: "domestic" | "abroad" | "auto";
+  /** 百度 AI 搜索：query_policy.enable_rewrite 长查询改写。 */
+  queryRewrite?: boolean;
+  /** 百度 AI 搜索：search_recency_filter 网页发布时间范围。 */
+  searchRecency?: "week" | "month" | "semiyear" | "year";
+  /** 百度 AI 搜索：safe_search 安全搜索。 */
+  safeSearch?: boolean;
+  /** 百度 AI 搜索：search_filter.match.site 指定站点（最多 100 个）。 */
+  searchSites?: string[];
+  /** 百度 AI 搜索：block_websites 屏蔽站点（最多 20 个）。 */
+  blockWebsites?: string[];
+  /** 百度 AI 搜索：search_filter.geo.city 地理位置（只支持一个城市）。 */
+  geoCity?: string;
+  /** 百度 AI 搜索：chunks_per_doc 摘要片段数（turbo/pro 有效，1-3）。 */
+  chunksPerDoc?: 1 | 2 | 3;
   resultCount?: number;
   hasApiKey: boolean;
   maskedApiKey?: string;

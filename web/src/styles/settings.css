@@ -351,6 +351,8 @@
 .catalog-cap-sub { margin-top: 3px; color: var(--text-3); font-size: var(--text-2xs); }
 .catalog-form { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
 .catalog-form input { flex: 1 1 160px; }
+.catalog-form input[type="checkbox"] { flex: 0 0 auto; }
+.catalog-form .theme-option { flex: 0 0 auto; }
 .catalog-edit-form { margin-top: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-inset); }
 .catalog-edit-form h4 { margin: 0 0 4px; font-size: var(--text-s); font-weight: var(--fw-600); }
 .catalog-edit-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; list-style: none; font-size: var(--text-s); font-weight: var(--fw-600); color: var(--text-2); }
