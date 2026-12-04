@@ -609,6 +609,20 @@
   .panel-tabs { flex-wrap: wrap; row-gap: 0; padding-bottom: 0; }
   .panel-tabs-scroll > button { padding-left: 7px; padding-right: 7px; }
   .panel-tabs .panel-fold { order: 1; }
+  /* 触屏没有 hover tooltip：模型名最多换两行，至少露出可辨认的前缀。 */
+  .panel-status { align-items: flex-start; }
+  .panel-status .panel-status-model {
+    flex: 1 1 auto;
+    max-width: none;
+    display: -webkit-box;
+    overflow: hidden;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-height: 1.3;
+    padding-top: 1px;
+  }
   /* 第二行标签必须排在状态行之前：否则展开「更多」后状态行会夹在两行标签中间 */
   .panel-tabs-secondary-inline {
     order: 2;

@@ -121,6 +121,7 @@ export function ModelProvidersSection(): ReactElement {
   const profiles = useQuery(providerProfilesQuery);
   const { busy, error, setError, run } = useProfileOps();
   const [modelForm, setModelForm] = useState<ModelProviderForm>(emptyModelProvider);
+  const [modelFormOpen, setModelFormOpen] = useState(false);
   const [presetChoice, setPresetChoice] = useState("");
   type ConnectionTest = { status: "idle" } | { status: "pending" } | { status: "ok"; latencyMs: number; note?: string } | { status: "fail"; error: string };
   const [connectionTest, setConnectionTest] = useState<ConnectionTest>({ status: "idle" });
@@ -131,6 +132,7 @@ export function ModelProvidersSection(): ReactElement {
 
   const editModel = (profile: ModelProviderProfileView): void => {
     setConnectionTest({ status: "idle" });
+    setModelFormOpen(true);
     setModelForm({
       originalId: profile.id,
       id: profile.id,
@@ -169,7 +171,10 @@ export function ModelProvidersSection(): ReactElement {
       extraBody,
       ...(modelForm.clearApiKey ? { apiKey: null } : modelForm.apiKey.trim() ? { apiKey: modelForm.apiKey.trim() } : {}),
     };
-    run(modelForm.originalId ? api.saveModelProvider(modelForm.originalId, body) : api.createModelProvider(body), () => setModelForm(emptyModelProvider()));
+    run(modelForm.originalId ? api.saveModelProvider(modelForm.originalId, body) : api.createModelProvider(body), () => {
+      setModelForm(emptyModelProvider());
+      setModelFormOpen(false);
+    });
   };
   // 用表单当前值（未保存）做连接测试；编辑旧配置且 API Key 留空时会按“无 Key”测试
   const testModelConnection = (): void => {
@@ -224,8 +229,11 @@ export function ModelProvidersSection(): ReactElement {
         </table>
         </div>
       )}
-      <div className="catalog-edit-form">
-        <h4>{modelForm.originalId ? t("编辑模型服务商", "Edit model provider") : t("添加模型服务商", "Add model provider")}</h4>
+      <details className="catalog-edit-form" open={modelFormOpen} onToggle={(event) => setModelFormOpen(event.currentTarget.open)}>
+        <summary className="catalog-edit-summary">
+          <span>{modelForm.originalId ? t("编辑模型服务商", "Edit model provider") : t("添加模型服务商", "Add model provider")}</span>
+          <Icon name={modelFormOpen ? "chevron-down" : "chevron-right"} size={14} />
+        </summary>
         <div className="catalog-form">
           {!modelForm.originalId && (
             <select className="input" value={presetChoice} aria-label={t("供应商预设", "Provider preset")} onChange={(event) => {
@@ -271,14 +279,14 @@ export function ModelProvidersSection(): ReactElement {
           {modelForm.interfaceType === "openai-responses" && <label className="theme-option"><input type="checkbox" checked={modelForm.reasoningSummary} onChange={(event) => updateModelForm({ reasoningSummary: event.target.checked })} />{t("Responses 思考摘要", "Responses reasoning summary")}</label>}
           {modelForm.originalId && <label className="theme-option"><input type="checkbox" checked={modelForm.clearApiKey} onChange={(event) => updateModelForm({ clearApiKey: event.target.checked, apiKey: "" })} />{t("清除 API Key", "Clear API key")}</label>}
         </div>
-        <div className="dialog-actions"><button className="btn small" disabled={busy} onClick={() => { setModelForm(emptyModelProvider()); setConnectionTest({ status: "idle" }); }}>{t("取消", "Cancel")}</button><button className="btn small" disabled={busy || connectionTest.status === "pending"} onClick={testModelConnection}>{connectionTest.status === "pending" ? t("测试中…", "Testing…") : t("测试连接", "Test connection")}</button><button className="btn small primary" disabled={busy} onClick={saveModelProvider}>{t("保存服务商", "Save provider")}</button></div>
+        <div className="dialog-actions"><button className="btn small" disabled={busy} onClick={() => { setModelForm(emptyModelProvider()); setModelFormOpen(false); setConnectionTest({ status: "idle" }); }}>{t("取消", "Cancel")}</button><button className="btn small" disabled={busy || connectionTest.status === "pending"} onClick={testModelConnection}>{connectionTest.status === "pending" ? t("测试中…", "Testing…") : t("测试连接", "Test connection")}</button><button className="btn small primary" disabled={busy} onClick={saveModelProvider}>{t("保存服务商", "Save provider")}</button></div>
         {connectionTest.status === "ok" && (
           <p className="connection-test-result ok"><Icon name="check" size={12} /> {t("连接成功", "Connection OK")} · {connectionTest.latencyMs} ms{connectionTest.note ? `（${connectionTest.note}）` : ""}</p>
         )}
         {connectionTest.status === "fail" && (
           <p className="connection-test-result fail">{connectionTest.error}</p>
         )}
-      </div>
+      </details>
       {error && <p className="settings-error">{error}</p>}
       {confirm.dialogElement}
     </div>
@@ -291,25 +299,29 @@ export function WebProvidersSection(): ReactElement {
   const profiles = useQuery(providerProfilesQuery);
   const { busy, error, setError, run } = useProfileOps();
   const [webForm, setWebForm] = useState<WebProviderForm>(emptyWebProvider);
+  const [webFormOpen, setWebFormOpen] = useState(false);
   const confirm = useConfirmDialog();
 
   if (profiles.isPending) return <p className="muted-empty panel-empty">{t("加载服务商配置…", "Loading provider profiles…")}</p>;
   if (profiles.isError || !profiles.data) return <p className="settings-error">{t("无法加载服务商配置。", "Could not load provider profiles.")}</p>;
 
-  const editWeb = (profile: WebProviderProfileView): void => setWebForm({
-    originalId: profile.id,
-    id: profile.id,
-    provider: profile.provider,
-    capabilities: [...profile.capabilities],
-    apiKey: "",
-    searchBaseURL: profile.searchBaseURL ?? "",
-    fetchBaseURL: profile.fetchBaseURL ?? "",
-    searchDepth: profile.searchDepth ?? "",
-    searchEdition: profile.searchEdition ?? "",
-    complianceScene: profile.complianceScene ?? "domestic",
-    resultCount: profile.resultCount ? String(profile.resultCount) : "",
-    clearApiKey: false,
-  });
+  const editWeb = (profile: WebProviderProfileView): void => {
+    setWebFormOpen(true);
+    setWebForm({
+      originalId: profile.id,
+      id: profile.id,
+      provider: profile.provider,
+      capabilities: [...profile.capabilities],
+      apiKey: "",
+      searchBaseURL: profile.searchBaseURL ?? "",
+      fetchBaseURL: profile.fetchBaseURL ?? "",
+      searchDepth: profile.searchDepth ?? "",
+      searchEdition: profile.searchEdition ?? "",
+      complianceScene: profile.complianceScene ?? "domestic",
+      resultCount: profile.resultCount ? String(profile.resultCount) : "",
+      clearApiKey: false,
+    });
+  };
   const normalizedCapabilities = (provider: WebProviderType, selected: WebCapability[]): WebCapability[] =>
     provider === "jina" || provider === "tavily" || provider === "firecrawl" || provider === "exa"
       ? ["search", "fetch"]
@@ -336,7 +348,10 @@ export function WebProvidersSection(): ReactElement {
       ...(webForm.resultCount.trim() && Number.isSafeInteger(Number(webForm.resultCount)) && Number(webForm.resultCount) > 0 ? { resultCount: Number(webForm.resultCount) } : { resultCount: null }),
       ...(webForm.clearApiKey ? { apiKey: null } : webForm.apiKey.trim() ? { apiKey: webForm.apiKey.trim() } : {}),
     };
-    run(webForm.originalId ? api.saveWebProvider(webForm.originalId, body) : api.createWebProvider(body), () => setWebForm(emptyWebProvider()));
+    run(webForm.originalId ? api.saveWebProvider(webForm.originalId, body) : api.createWebProvider(body), () => {
+      setWebForm(emptyWebProvider());
+      setWebFormOpen(false);
+    });
   };
   const toggleWebCapability = (capability: WebCapability): void => setWebForm((current) => ({
     ...current,
@@ -367,8 +382,11 @@ export function WebProvidersSection(): ReactElement {
         </table>
         </div>
       )}
-      <div className="catalog-edit-form">
-        <h4>{webForm.originalId ? t("编辑联网服务商", "Edit web provider") : t("添加联网服务商", "Add web provider")}</h4>
+      <details className="catalog-edit-form" open={webFormOpen} onToggle={(event) => setWebFormOpen(event.currentTarget.open)}>
+        <summary className="catalog-edit-summary">
+          <span>{webForm.originalId ? t("编辑联网服务商", "Edit web provider") : t("添加联网服务商", "Add web provider")}</span>
+          <Icon name={webFormOpen ? "chevron-down" : "chevron-right"} size={14} />
+        </summary>
         <div className="catalog-form">
           <input className="input" value={webForm.id} disabled={Boolean(webForm.originalId)} placeholder={t("配置名称", "Profile name")} onChange={(event) => setWebForm((current) => ({ ...current, id: event.target.value }))} />
           <select className="input" value={webForm.provider} onChange={(event) => { const provider = event.target.value as WebProviderType; setWebForm((current) => ({ ...current, provider, capabilities: normalizedCapabilities(provider, current.capabilities), ...(provider === "baidu" && current.searchDepth === "basic" ? { searchDepth: "" } : {}) })); }}><option value="brave">Brave</option><option value="tavily">Tavily</option><option value="bing">Bing</option><option value="exa">Exa</option><option value="linkup">LinkUp</option><option value="bocha">Bocha</option><option value="baidu">{t("百度 AI 搜索（千帆）", "Baidu AI Search (Qianfan)")}</option><option value="searxng">SearXNG</option><option value="jina">Jina</option><option value="firecrawl">Firecrawl</option><option value="scrapingbee">ScrapingBee</option><option value="scraperapi">ScraperAPI</option><option value="zenrows">ZenRows</option><option value="custom">Custom</option></select>
@@ -385,8 +403,8 @@ export function WebProvidersSection(): ReactElement {
           {webCapabilities.includes("search") && <input className="input" value={webForm.resultCount} placeholder={t("结果数量上限（可选）", "Result count limit (optional)")} type="number" min="1" onChange={(event) => setWebForm((current) => ({ ...current, resultCount: event.target.value }))} />}
         </div>
         {webForm.originalId && <label className="theme-option"><input type="checkbox" checked={webForm.clearApiKey} onChange={(event) => setWebForm((current) => ({ ...current, clearApiKey: event.target.checked, apiKey: "" }))} />{t("清除 API Key", "Clear API key")}</label>}
-        <div className="dialog-actions"><button className="btn small" disabled={busy} onClick={() => setWebForm(emptyWebProvider())}>{t("取消", "Cancel")}</button><button className="btn small primary" disabled={busy} onClick={saveWebProvider}>{t("保存服务商", "Save provider")}</button></div>
-      </div>
+        <div className="dialog-actions"><button className="btn small" disabled={busy} onClick={() => { setWebForm(emptyWebProvider()); setWebFormOpen(false); }}>{t("取消", "Cancel")}</button><button className="btn small primary" disabled={busy} onClick={saveWebProvider}>{t("保存服务商", "Save provider")}</button></div>
+      </details>
       {error && <p className="settings-error">{error}</p>}
     </div>
     <ProxySection />

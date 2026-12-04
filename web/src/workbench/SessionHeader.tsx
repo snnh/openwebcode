@@ -18,7 +18,7 @@ import { Icon } from "../components/Icon";
 import { useConfirmDialog } from "../components/ConfirmDialog";
 import { useI18n } from "../i18n";
 import { presetLabel } from "../lib/preset-labels";
-import { MOBILE_BREAKPOINT, useMediaQuery } from "../hooks/use-media-query";
+import { COMPACT_SIDEBAR_BREAKPOINT, MOBILE_BREAKPOINT, useMediaQuery } from "../hooks/use-media-query";
 import { MobileNavTrigger } from "./Rail";
 import type { SessionHeaderProps } from "../chat/types";
 
@@ -80,6 +80,7 @@ function FitSelect({ children, ...props }: SelectHTMLAttributes<HTMLSelectElemen
 export function SessionHeader({ session, agentState, costSummary, windowUsage, latestUsage, running = false, checkpointPending = false, onAbort, onConfig, onCreateCheckpoint, onOpenNavMenu }: SessionHeaderProps): ReactElement {
   const { t, language } = useI18n();
   const isMobile = useMediaQuery(MOBILE_BREAKPOINT);
+  const isCompact = useMediaQuery(COMPACT_SIDEBAR_BREAKPOINT);
   const busy = isBusyState(agentState) || running;
   const budgetRatio = costSummary?.tokenBudget ? Math.min(1, costSummary.tokens / costSummary.tokenBudget) : undefined;
   const thresholdPercent = compactionThresholdPercent(useServerSettingsQuery().data);
@@ -97,15 +98,17 @@ export function SessionHeader({ session, agentState, costSummary, windowUsage, l
   const [tasksOpen, setTasksOpen] = useState(false);
   const [expandedTask, setExpandedTask] = useState<string | null>(null);
   const [configPending, setConfigPending] = useState(false);
-  // 桌面默认展开（横向空间充足），移动端默认紧凑；两个断点分别记忆，
-  // 避免手机上收起的记录把桌面顶栏也带成收起状态。
-  const headerStorageKey = `owc-header-collapsed-${isMobile ? "mobile" : "desktop"}`;
+  // 移动端与窄桌面（769–1100px）默认紧凑，宽桌面默认展开；三个区间分别记忆，
+  // 避免手机/窄桌面收起的记录把宽桌面顶栏也带成收起状态。
+  const headerBreakpoint = isMobile ? "mobile" : isCompact ? "compact" : "desktop";
+  const headerStorageKey = `owc-header-collapsed-${headerBreakpoint}`;
+  const headerDefaultCollapsed = isMobile || isCompact;
   const [headerCollapsed, setHeaderCollapsed] = useState(() => {
     const storage = typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : undefined;
     // 旧版本只有一个 owc-header-collapsed 键；新键缺失时回退读取，避免升级丢偏好。
     const stored = storage?.getItem(headerStorageKey) ?? storage?.getItem("owc-header-collapsed");
     if (stored === "1" || stored === "0") return stored === "1";
-    return isMobile;
+    return headerDefaultCollapsed;
   });
   // 任务列表路由不含 output（避免载荷过大），展开时按 taskId 拉详情缓存于此
   const [taskDetails, setTaskDetails] = useState<Record<string, BackgroundTaskInfo>>({});
@@ -217,13 +220,13 @@ export function SessionHeader({ session, agentState, costSummary, windowUsage, l
     ...(isWindows || session.shellBackend === "cmd" ? [{ value: "cmd" as const, label: ["CMD", "CMD"] as [string, string] }] : []),
   ];
 
-  // 断点切换时读取该断点自己的偏好；桌面首次进入保持展开
+  // 断点切换时读取该断点自己的偏好；窄桌面首次进入默认紧凑。
   useEffect(() => {
     const storage = typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage : undefined;
     // 旧版本只有一个 owc-header-collapsed 键；新键缺失时回退读取，避免升级丢偏好。
     const stored = storage?.getItem(headerStorageKey) ?? storage?.getItem("owc-header-collapsed");
-    setHeaderCollapsed(stored === "1" ? true : stored === "0" ? false : isMobile);
-  }, [headerStorageKey, isMobile]);
+    setHeaderCollapsed(stored === "1" ? true : stored === "0" ? false : headerDefaultCollapsed);
+  }, [headerStorageKey, headerDefaultCollapsed]);
 
   const toggleHeader = (): void => {
     const next = !headerCollapsed;

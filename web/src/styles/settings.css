@@ -353,6 +353,12 @@
 .catalog-form input { flex: 1 1 160px; }
 .catalog-edit-form { margin-top: 10px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-inset); }
 .catalog-edit-form h4 { margin: 0 0 4px; font-size: var(--text-s); font-weight: var(--fw-600); }
+.catalog-edit-summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; list-style: none; font-size: var(--text-s); font-weight: var(--fw-600); color: var(--text-2); }
+.catalog-edit-summary::-webkit-details-marker { display: none; }
+.catalog-edit-summary::marker { content: ""; }
+.catalog-edit-form[open] .catalog-edit-summary { margin-bottom: 4px; }
+/* 组件样式把 .catalog-form 设为 flex，会覆盖 UA 对 closed details 子项的隐藏；显式收回。 */
+details.catalog-edit-form:not([open]) > :not(summary) { display: none; }
 .catalog-edit-form .catalog-form { margin-top: 8px; }
 .catalog-edit-form .dialog-actions { margin-top: 10px; }
 .capability-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 8px; font-size: var(--text-xs); color: var(--text-2); }
@@ -761,7 +767,9 @@
 .accent-hex-input.invalid { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 12%, transparent); }
 .hex-error { font-size: var(--text-2xs); color: var(--danger); }
 
-/* 触屏：设置关闭钮放大到 40px */
+/* 触屏：设置关闭钮、折叠标题与服务商行操作给足命中区 */
 @media (hover: none) {
   .settings-close { width: 40px; height: 40px; }
+  .catalog-edit-summary { min-height: 40px; }
+  .settings-panel .catalog-row-actions .btn { min-height: 36px; }
 }

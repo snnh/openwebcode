@@ -917,3 +917,8 @@
   }
   .sidebar-views .rail-resize { display: none; }
 }
+
+/* 触屏：会话顶栏收起/展开按钮与窄桌面默认折叠入口给足命中区 */
+@media (hover: none) {
+  .job-header-toggle { width: 40px; height: 40px; }
+}

@@ -666,6 +666,29 @@
   color: var(--text);
 }
 
+/* 「换一批」是动作而不是建议项：跨整行、弱化为文本按钮，避免 3+1 的孤立卡片。 */
+.chat-suggestion-more {
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: auto;
+  margin-top: 2px;
+  padding: 4px 10px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}
+.chat-suggestion-more:hover {
+  border-color: transparent;
+  background: var(--surface-inset);
+  color: var(--text);
+}
+.chat-suggestion-more .chat-suggestion-icon {
+  width: 20px;
+  height: 20px;
+  background: transparent;
+}
+
 .chat-suggestion:hover .chat-suggestion-icon {
   background: var(--accent-soft);
   color: var(--accent);
@@ -1109,4 +1132,6 @@
   .chat-round-btn { width: 44px; height: 44px; }
   .chat-message .actions .icon-btn { width: 36px; height: 36px; }
   .chat-model-select { min-height: 40px; }
+  /* 36×20 的视觉轨道保持不动，命中区扩到约 44×44。 */
+  .chat-settings-row .toggle::before { content: ""; position: absolute; inset: -12px -4px; }
 }
