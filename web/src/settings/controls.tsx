@@ -16,7 +16,7 @@ export function SettingsCard({ title, description, children, className, flush = 
     <section className={`settings-card${className ? ` ${className}` : ""}`}>
       <header className="settings-card-head">
         <div>
-          <h3>{title}</h3>
+          <h4>{title}</h4>
           {description && <p>{description}</p>}
         </div>
       </header>

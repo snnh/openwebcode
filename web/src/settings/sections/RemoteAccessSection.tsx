@@ -82,7 +82,7 @@ export function RemoteAccessSection({ onDirtyChange }: { onDirtyChange?(dirty: b
 
       {urls.length > 0 && (
         <>
-          <h3>{t("访问链接", "Access links")}</h3>
+          <h4>{t("访问链接", "Access links")}</h4>
           <p className="settings-note">{t(
             "在局域网设备的浏览器打开任一链接即可登录（链接携带访问令牌，打开后写入 HttpOnly Cookie）。请像保管密码一样保管这些链接。",
             "Open any of these links in a browser on a LAN device to sign in (the link carries the access token and stores an HttpOnly cookie). Treat the links like passwords.",

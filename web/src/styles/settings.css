@@ -204,8 +204,8 @@
   scrollbar-gutter: stable;
 }
 .settings-panel > section { animation: settings-panel-in var(--dur-2) var(--ease-enter); }
-.settings-panel h3 { margin: 0 0 8px; font-size: var(--text-s); font-weight: var(--fw-600); }
-.settings-panel h3:not(:first-child) { margin-top: 18px; }
+.settings-panel > section > h4 { margin: 0 0 8px; font-size: var(--text-s); font-weight: var(--fw-600); }
+.settings-panel > section > h4:not(:first-child) { margin-top: 18px; }
 .settings-actions {
   flex: 0 0 auto;
   margin: 0;
@@ -660,7 +660,7 @@ details.catalog-edit-form:not([open]) > :not(summary) { display: none; }
   overflow: hidden;
 }
 .settings-card-head { padding: 13px var(--sp-16); border-bottom: 1px solid var(--border-subtle); }
-.settings-card-head h3 { margin: 0; font-size: var(--text-s); font-weight: var(--fw-600); }
+.settings-card-head h4 { margin: 0; font-size: var(--text-s); font-weight: var(--fw-600); }
 .settings-card-head p { margin: 4px 0 0; font-size: var(--text-xs); color: var(--text-3); line-height: 1.5; }
 .settings-card-body { padding: 0 var(--sp-16); }
 .settings-card-body.flush { padding: 0; }

@@ -62,7 +62,7 @@ export function TotpSection(): ReactElement {
 
   return (
     <>
-      <h3>{t("两步验证（TOTP）", "Two-factor authentication (TOTP)")}</h3>
+      <h4>{t("两步验证（TOTP）", "Two-factor authentication (TOTP)")}</h4>
       {!enabled && stage === "idle" && (
         <>
           <p className="settings-note">{t(
@@ -139,7 +139,7 @@ export function TotpSection(): ReactElement {
       )}
       {error && <p className="settings-error" role="alert">{error}</p>}
 
-      <h3>{t("终端门槛状态", "Terminal gate status")}</h3>
+      <h4>{t("终端门槛状态", "Terminal gate status")}</h4>
       <ul className="totp-gate-list">
         <li>{enabled ? "✅" : "❌"} {t("TOTP 已开启", "TOTP enabled")}</li>
         <li>{hostOk ? "✅" : "❌"} {t("监听地址为回环或局域网", "Listen address is loopback or LAN")}</li>

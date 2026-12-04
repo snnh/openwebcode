@@ -394,7 +394,7 @@ export function SettingsDialog(): ReactElement | null {
           {activeTab === "info" && (
             <section>
               <ServerInfoSection />
-              <h3>{t("系统与存储", "System and storage")}</h3>
+              <h4>{t("系统与存储", "System and storage")}</h4>
               <SystemStorageSection onDirtyChange={reportDirty} />
             </section>
           )}
