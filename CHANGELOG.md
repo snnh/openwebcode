@@ -2,11 +2,17 @@
 
 本文记录 OpenWebCode 从首次公开版本 `v0.1.0` 到当前版本的用户可感知变化。日期以 Git 标签发布日期为准。
 
-## [未发布]
+## [1.20.0] - 2026-12-05
 
 ### 新功能
 
 - **百度 AI 搜索适配官方 2026.09/10 更新**：`baidu` 联网服务商新增查询改写（`query_policy.enable_rewrite`）、网页时间范围（`search_recency_filter`）、安全搜索（`safe_search`）、指定站点（`search_filter.match.site`，最多 100 个）、屏蔽站点（`block_websites`，最多 20 个）与城市（`search_filter.geo.city`）配置；`chunks_per_doc` 在 turbo/pro 版下发（1–3），`top_k` 按官方上限 50 收敛；旗舰版返回的 `rerank_score` / `authority_score` 以 `rerankScore` / `authorityScore` 随网页结果输出。设置页「联网服务 → 百度 AI 搜索」可直接配置这些选项，旧配置保持兼容；响应解析继续只取网页结果并清理摘要控制字符。
+
+### 性能与内存
+
+- **Provider 事件流式折叠**：新增 `streamProviderTurn` / `ProviderTurnAccumulator`，事件到达即折叠为消息块，不再为整轮保留 `ProviderEvent[]`；agent、子 Agent、Chat 与 fast-model 全部迁移，重试/fallback 通过 reset 丢弃上一 attempt 增量。
+- **多会话内存收敛**：共享 core / WSB / 后台任务 RSS 统一登记进内存预算与 `/api/metrics`；索引按运行模式执行空闲/容量/字节淘汰，二级压缩释放索引与已结束后台任务；后台任务输出/完成态按模式限流，并接入 core 生命周期与总输出预算。
+- **Web 缓存与面板归因**：按会话限制 query / 分页 / 实时状态缓存，限制子代理标签、隐藏标识、swarm 合成状态、转录渲染窗口与 WS seq 表；性能面板补充 core 进程、索引、后台输出与会话/上下文缓存归因。
 
 ### 修复
 
