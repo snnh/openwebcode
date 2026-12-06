@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createLLM, isLLMError, type ChatRequest, type LLM, type LLMEvent, type LLMConfig } from "@snnh/llm-api";
 import { getUserAgent } from "../user-agent.js";
 import { buildAnthropicBody, type AnthropicProviderOptions } from "./anthropic-request.js";
@@ -7,6 +8,15 @@ import type { Provider, ProviderEvent, StreamChatRequest } from "./provider.js";
 import { buildOpenAICompatibleBody, type OpenAICompatibleProviderOptions } from "./openai-compatible-provider.js";
 import { buildOpenAIResponsesBody, type OpenAIResponsesProviderOptions } from "./openai-responses-provider.js";
 import { encodeTextSignatureV1 } from "./responses-replay.js";
+
+/** llm-api 0.2 起 provider id 限定为 ASCII 标识符；OWC 的配置名允许空格与中文。 */
+const LLM_API_ID = /^[A-Za-z0-9._:/-]{1,64}$/;
+
+/** 把用户可见的配置名稳定映射为库内合法 id，注册表仍使用原始名称。 */
+function llmApiProviderId(name: string): string {
+  if (LLM_API_ID.test(name)) return name;
+  return `owc-${createHash("sha256").update(name).digest("hex").slice(0, 16)}`;
+}
 
 export interface LLMApiProviderOptions {
   name: string;
@@ -34,12 +44,14 @@ export class LLMApiProvider implements Provider {
   readonly interfaceType: LLMApiProviderOptions["interfaceType"];
   readonly promptCaching: boolean;
   private readonly llm: LLM;
+  private readonly apiProviderId: string;
   private readonly bodyCache = new WeakMap<StreamChatRequest, Record<string, unknown>>();
 
   constructor(private readonly options: LLMApiProviderOptions) {
     this.name = options.name;
     this.interfaceType = options.interfaceType;
     this.promptCaching = options.promptCaching ?? true;
+    this.apiProviderId = llmApiProviderId(options.name);
     this.llm = createLLM(this.config(), {
       env: process.env,
       ...(options.fetch ? { fetch: options.fetch } : {}),
@@ -57,7 +69,8 @@ export class LLMApiProvider implements Provider {
       version: 1,
       force: true,
       providers: [{
-        id: this.name,
+        id: this.apiProviderId,
+        displayName: this.name,
         interfaceType: this.interfaceType,
         // Anthropic SDK 的 baseURL 语义是「站点根」，messages 路径固定为 /v1/messages；
         // OWC 档案预设同样保存站点根（如 https://api.anthropic.com）。OpenAI 系的
@@ -70,7 +83,9 @@ export class LLMApiProvider implements Provider {
         // 这里不再叠加第二队列。重试同理收口在 retry.ts。
         caching: anthropic ? (this.promptCaching ? "explicit" : "none") : "auto",
         includeUsage: this.options.includeUsage !== false,
-        retry: { maxAttempts: 0 },
+        // llm-api 0.2 起 maxAttempts 是包含首次请求的总次数，1 表示关闭库内重试。
+        // OWC 的重试统一收口在 collectProviderTurn。
+        retry: { maxAttempts: 1 },
         family: "default",
         ...(this.options.streamIdleTimeoutMs !== undefined
           ? { streamIdleTimeoutMs: this.options.streamIdleTimeoutMs }
@@ -78,12 +93,14 @@ export class LLMApiProvider implements Provider {
       }],
       families: [{
         id: "default",
-        provider: this.name,
+        provider: this.apiProviderId,
         match: ["^"],
         force: true,
         contextWindow: 1_000_000,
         maxOutput: 64_000,
-        capabilities: { tools: true, thinking: ["enabled", "disabled", "adaptive"] },
+        // 请求体由 OWC 的协议纯函数构造并经 rawBody 下发，库不负责映射思考参数；
+        // 因此这里只声明工具能力，避免库按自身 thinkingStyle 规则产生配置错误。
+        capabilities: { tools: true },
       }],
     };
   }
@@ -127,7 +144,7 @@ export class LLMApiProvider implements Provider {
     const body = this.body(request);
     const chat: ChatRequest = {
       model: request.model,
-      provider: this.name,
+      provider: this.apiProviderId,
       messages: [],
       tools: [],
       rawBody: body,

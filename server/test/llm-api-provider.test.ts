@@ -233,6 +233,19 @@ describe("LLMApiProvider transport", () => {
     });
   });
 
+  it("配置名含中文/空格时映射为库内合法 id，流式请求仍可用", async () => {
+    const provider = new LLMApiProvider({
+      name: "本地 服务",
+      interfaceType: "openai-chat-completions",
+      baseURL: "https://example.invalid/v1",
+      fetch: (async () => sse([{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }, "[DONE]"])) as typeof fetch,
+    });
+    const events = await collect(provider, request());
+    expect(provider.name).toBe("本地 服务");
+    expect(events.find((event) => event.type === "text_delta")).toEqual({ type: "text_delta", text: "ok" });
+    expect(events.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
+  });
+
   it("HTTP 错误映射为 ProviderError 分类（401 不重试）", async () => {
     const provider = new LLMApiProvider({
       name: "bad",
