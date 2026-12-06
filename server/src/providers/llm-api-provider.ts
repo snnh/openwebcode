@@ -9,8 +9,8 @@ import { buildOpenAICompatibleBody, type OpenAICompatibleProviderOptions } from 
 import { buildOpenAIResponsesBody, type OpenAIResponsesProviderOptions } from "./openai-responses-provider.js";
 import { encodeTextSignatureV1 } from "./responses-replay.js";
 
-/** llm-api 0.2 起 provider id 限定为 ASCII 标识符；OWC 的配置名允许空格与中文。 */
-const LLM_API_ID = /^[A-Za-z0-9._:/-]{1,64}$/;
+/** llm-api 0.2.1 的 provider id 接受 ASCII 与 CJK；OWC 配置名还允许空格等字符。 */
+const LLM_API_ID = /^[A-Za-z0-9._:/\-\u3007\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]{1,64}$/;
 
 /** 把用户可见的配置名稳定映射为库内合法 id，注册表仍使用原始名称。 */
 function llmApiProviderId(name: string): string {
@@ -99,7 +99,7 @@ export class LLMApiProvider implements Provider {
         contextWindow: 1_000_000,
         maxOutput: 64_000,
         // 请求体由 OWC 的协议纯函数构造并经 rawBody 下发，库不负责映射思考参数；
-        // 因此这里只声明工具能力，避免库按自身 thinkingStyle 规则产生配置错误。
+        // 因此这里只声明工具能力，避免库按自身 thinkingStyle 规则做无意义校验。
         capabilities: { tools: true },
       }],
     };
