@@ -108,59 +108,62 @@ export class ChatRunner {
     // 外部 signal 与 stopChatMessage 的内部 abort 合并
     const abort = new AbortController();
     this.activeRuns.set(sessionId, abort);
-    onStarted?.();
-    const combinedSignal = AbortSignal.any([signal, abort.signal]);
-
-    // 合并助手预设得到生效配置
-    const assistant = meta.assistantId ? await this.assistantStore.get(meta.assistantId) : undefined;
-    const effective = this.resolveEffectiveConfig(meta, assistant);
-
-    // 组装消息历史：助手预置消息 + 当前活动路径（根→叶）
-    const allMessages = await this.sessions.getMessages(sessionId);
-    const pathMessages = activePathMessages(allMessages, meta.activeLeafId);
-    const messages: ChatMessage[] = [
-      ...effective.presetMessages.map((pm, i) => ({
-        id: `preset-${i}`,
-        role: pm.role,
-        content: [{ type: "text" as const, text: pm.content }],
-        createdAt: new Date().toISOString(),
-      })),
-      ...pathMessages,
-    ];
-
-    // 所有入口（普通发送 / edit / retry）都已在路由层确定 activeLeaf：
-    // 当前 user 消息及其图片已在 pathMessages 中，不能再按文本补投一次。
-    // 否则纯图片消息会出现重复 user/image，纯图片 retry 还会多出一个无图空白 user。
-    // ref 形态图片块（>2MB 落盘图 / 生成图）内联为 base64：provider 只认 data 形态。
-    // 读取失败的块保留 ref 不进 provider（provider 侧跳过缺 data 的 image 块）。
-    await this.inlineImageRefs(sessionId, messages);
-
-    // 按生效工具名单过滤出本轮暴露给模型的工具
-    const toolDefs = chatTools();
-    const enabledToolDefs = toolDefs.filter((t) => effective.enabledTools.includes(t.name));
-    const tools = enabledToolDefs.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema as Record<string, unknown> }));
-
-    const toolCtx: ChatToolContext = {
-      searchProvider: this.searchProvider,
-      webFetchProvider: this.webFetchProvider,
-      // media 适配器现读：chat.json 的 imageGenModel/visionModel 修改下一轮工具调用即生效
-      getImageGenProvider: () => resolveChatImageGenProvider(this.chatConfig, this.providerProfiles),
-      getVisionProvider: () => resolveChatVisionProvider(this.chatConfig, this.providers),
-      messages,
-      pythonEnv: this.pythonEnv,
-      sessionDir: this.sessions.sessionDir(sessionId),
-      signal: combinedSignal,
-      ...(meta.cwd ? { cwd: meta.cwd } : {}),
-      ...(onPythonStatus ? { onPythonStatus } : {}),
-      ...(this.coreRouter ? { core: this.coreRouter } : {}),
-      sessionId,
-    };
 
     // 当前轮已流出的文本（onEvent 累积）：abort 中断时 collected 拿不到本轮事件，
-    // 靠这份累积把部分 assistant 文本按父链落盘
+    // 靠这份累积把部分 assistant 文本按父链落盘。
     let currentTurnText = "";
     const assistantContent: MessageContent[] = [];
+    // prelude 组装的上下文；catch 收尾按最新父消息 id 落盘。
+    let messages: ChatMessage[] = [];
     try {
+      onStarted?.();
+      const combinedSignal = AbortSignal.any([signal, abort.signal]);
+
+      // 合并助手预设得到生效配置
+      const assistant = meta.assistantId ? await this.assistantStore.get(meta.assistantId) : undefined;
+      const effective = this.resolveEffectiveConfig(meta, assistant);
+
+      // 组装消息历史：助手预置消息 + 当前活动路径（根→叶）
+      const allMessages = await this.sessions.getMessages(sessionId);
+      const pathMessages = activePathMessages(allMessages, meta.activeLeafId);
+      messages = [
+        ...effective.presetMessages.map((pm, i) => ({
+          id: `preset-${i}`,
+          role: pm.role,
+          content: [{ type: "text" as const, text: pm.content }],
+          createdAt: new Date().toISOString(),
+        })),
+        ...pathMessages,
+      ];
+
+      // 所有入口（普通发送 / edit / retry）都已在路由层确定 activeLeaf：
+      // 当前 user 消息及其图片已在 pathMessages 中，不能再按文本补投一次。
+      // 否则纯图片消息会出现重复 user/image，纯图片 retry 还会多出一个无图空白 user。
+      // ref 形态图片块（>2MB 落盘图 / 生成图）内联为 base64：provider 只认 data 形态。
+      // 读取失败的块保留 ref 不进 provider（provider 侧跳过缺 data 的 image 块）。
+      await this.inlineImageRefs(sessionId, messages);
+
+      // 按生效工具名单过滤出本轮暴露给模型的工具
+      const toolDefs = chatTools();
+      const enabledToolDefs = toolDefs.filter((t) => effective.enabledTools.includes(t.name));
+      const tools = enabledToolDefs.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema as Record<string, unknown> }));
+
+      const toolCtx: ChatToolContext = {
+        searchProvider: this.searchProvider,
+        webFetchProvider: this.webFetchProvider,
+        // media 适配器现读：chat.json 的 imageGenModel/visionModel 修改下一轮工具调用即生效
+        getImageGenProvider: () => resolveChatImageGenProvider(this.chatConfig, this.providerProfiles),
+        getVisionProvider: () => resolveChatVisionProvider(this.chatConfig, this.providers),
+        messages,
+        pythonEnv: this.pythonEnv,
+        sessionDir: this.sessions.sessionDir(sessionId),
+        signal: combinedSignal,
+        ...(meta.cwd ? { cwd: meta.cwd } : {}),
+        ...(onPythonStatus ? { onPythonStatus } : {}),
+        ...(this.coreRouter ? { core: this.coreRouter } : {}),
+        sessionId,
+      };
+
       let stopReason = "end_turn";
       const maxTurns = this.maxTurns();
       let exhausted = true;

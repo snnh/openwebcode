@@ -293,7 +293,7 @@ agent.setScm(scm);
 const cron = new CronScheduler({
   file: path.join(dataDir, "cron.json"),
   fire: async (sessionId, prompt, meta) => {
-    if (!(await sessions.get(sessionId))) {
+    if (!(await sessions.getMeta(sessionId))) {
       await cron.deleteForSession(sessionId);
       return;
     }

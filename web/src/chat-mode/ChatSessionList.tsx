@@ -83,7 +83,11 @@ export function ChatSessionList(props: {
             await api.chatDelete(id);
             if (props.onDeleted) props.onDeleted(id);
             else props.onRefresh();
-          } catch {
+          } catch (error) {
+            if (error instanceof ApiError && error.status === 409) {
+              notifyError(t("对话正在运行，请先停止后再删除", "Chat is running; stop it before deleting"));
+              return;
+            }
             notifyError(t("删除失败", "Delete failed"));
           }
         })();

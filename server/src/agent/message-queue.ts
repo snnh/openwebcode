@@ -27,6 +27,9 @@ interface QueueDocument {
   items: QueueItem[];
 }
 
+/** 每个会话保留的已结算条目上限：运行队列只展示 queued，历史条目仅用于审计。 */
+const MAX_TERMINAL_ITEMS = 100;
+
 /** Small mutable queue state. All mutations are serialized per session and
  * atomically replace queue.json, while chat history remains append-only. */
 export class MessageQueue {
@@ -114,6 +117,13 @@ export class MessageQueue {
       // undefined，items 无任何变更，无需原子写（空队列每工具轮都会走到这里，
       // 省去一次写文件 + 可能的 queue.json 创建）。
       if (result === undefined) return result;
+      const terminal = items.filter((item) => item.status === "applied" || item.status === "cancelled");
+      if (terminal.length > MAX_TERMINAL_ITEMS) {
+        const expired = new Set(terminal.slice(0, terminal.length - MAX_TERMINAL_ITEMS).map((item) => item.id));
+        for (let index = items.length - 1; index >= 0; index -= 1) {
+          if (expired.has(items[index]!.id)) items.splice(index, 1);
+        }
+      }
       await writeUtf8Atomically(this.pathFor(sessionId), `${JSON.stringify({ version: 1, items } satisfies QueueDocument, null, 2)}\n`);
       return result;
     });

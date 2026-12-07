@@ -1,8 +1,8 @@
 /**
  * Agent 运行态单一来源：状态标签、终态/空闲集合与 busy 判定。
- * 规范 AgentRunState（lib/contracts.ts 与 server run-store）的终态为 completed/failed/aborted，
- * 不含 "error"；这里把 "error" 与旧版状态名（thinking/tool_running）作为防御性条目保留，
- * 统一视为终态、不算 busy。
+ * 规范 AgentRunState（lib/contracts.ts 与 server run-store）的终态为 completed/failed/aborted；
+ * budget_paused 是可恢复的暂停终态，同样不算 busy。这里把 "error" 与旧版状态名
+ * （thinking/tool_running）作为防御性条目保留。
  */
 export const STATE_LABELS: Record<string, [string, string]> = {
   accepted: ["已接受", "Accepted"],
@@ -30,7 +30,7 @@ export function stateLabel(state: string): [string, string] {
 }
 
 /** 终态/空闲不视为活跃运行（状态栏、底部面板与实时活动指示共用同一判定） */
-export const INACTIVE_STATES: ReadonlySet<string> = new Set(["idle", "error", "completed", "failed", "aborted"]);
+export const INACTIVE_STATES: ReadonlySet<string> = new Set(["idle", "error", "budget_paused", "completed", "failed", "aborted"]);
 
 export function isBusyState(state?: string): boolean {
   return state !== undefined && !INACTIVE_STATES.has(state);

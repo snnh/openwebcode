@@ -289,7 +289,7 @@ export class CoreRouter extends EventEmitter {
 
   constructor(
     private readonly shared: CoreClientLike,
-    private readonly sessions: Pick<SessionStore, "get">,
+    private readonly sessions: Pick<SessionStore, "getMeta">,
     private readonly wsb: WsbManager,
     jobObject?: JobObjectLimits,
     allowPaths?: string[],
@@ -352,7 +352,7 @@ export class CoreRouter extends EventEmitter {
   }
 
   private async metaFor(sessionId: string): Promise<SessionMeta | undefined> {
-    return this.sessions.get(sessionId).catch(() => undefined);
+    return this.sessions.getMeta(sessionId).catch(() => undefined);
   }
 
   private async clientFor(sessionId: string): Promise<{ client: CoreClientLike; meta: SessionMeta | undefined }> {

@@ -96,7 +96,7 @@ describe("CoreRouter pty owner", () => {
       releaseAll: async () => undefined,
     };
     const meta = { ...baseMeta, cwd: "C:\\work", sandboxMode: "wsb" as const };
-    const router = new CoreRouter(shared.client as never, { get: async () => meta } as never, wsb as never, undefined, undefined, "win32");
+    const router = new CoreRouter(shared.client as never, { getMeta: async () => meta } as never, wsb as never, undefined, undefined, "win32");
     const opened = await router.openPty({ session: "s1", cwd: "C:\\work", cols: 80, rows: 24, sandbox: false });
     expect([shared.opens(), guest.opens()]).toEqual([0, 1]);
     router.removePtyEvents(opened.ptyId);
@@ -147,7 +147,7 @@ describe("CoreRouter.configureSession 工具链挂载", () => {
   function makeRouter(sessionMeta: SessionMeta, platform: NodeJS.Platform = "linux", filteredProxy?: unknown) {
     const captured: SandboxPolicy[] = [];
     const client = { on() { return client; }, start: async () => {}, configureSession: async (request: { sandbox: SandboxPolicy }) => { captured.push(request.sandbox); return { sandboxCapability: "enforced" as const }; } };
-    const router = new CoreRouter(client as never, { get: async () => sessionMeta } as never, {} as never, undefined, undefined, platform, filteredProxy as never);
+    const router = new CoreRouter(client as never, { getMeta: async () => sessionMeta } as never, {} as never, undefined, undefined, platform, filteredProxy as never);
     return { captured, router };
   }
 
@@ -325,7 +325,7 @@ describe("gitCredentialReadOnlyPaths（沙盒内 git/gh 凭据只读放行）", 
 describe("CoreRouter.effectivePolicyFor（有效策略 builder）", () => {
   function makeRouter(sessionMeta: SessionMeta, platform: NodeJS.Platform = "linux", filteredProxy?: unknown) {
     const client = { on() { return client; } };
-    return new CoreRouter(client as never, { get: async () => sessionMeta } as never, {} as never, undefined, undefined, platform, filteredProxy as never);
+    return new CoreRouter(client as never, { getMeta: async () => sessionMeta } as never, {} as never, undefined, undefined, platform, filteredProxy as never);
   }
 
   it("凭据按类别标注来源；core 上限 32 之外的自动挂载进入 dropped", async () => {

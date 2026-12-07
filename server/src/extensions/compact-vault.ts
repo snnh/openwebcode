@@ -339,7 +339,7 @@ export class CompactVaultService {
 
   /** 读取 compact/ 内文件（扩展 API context.readVaultFile 的服务端实现）。 */
   async readFile(sessionId: string, relative: string): Promise<string | null> {
-    if (!(await this.sessions.get(sessionId))) throw new Error("Session not found");
+    if (!(await this.sessions.getMeta(sessionId))) throw new Error("Session not found");
     const target = this.vaultPath(sessionId, relative);
     try {
       const info = await stat(target);

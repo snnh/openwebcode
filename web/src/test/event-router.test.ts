@@ -62,8 +62,8 @@ describe("createEventRouter", () => {
     vi.mocked(deps.clearRunningCompaction).mockClear();
     for (const state of ["thinking", "executing_tools"]) route({ type: "agent.state", sessionId: "s3", payload: { state } });
     expect(deps.clearRunningCompaction).not.toHaveBeenCalled();
-    for (const state of ["idle", "failed", "aborted"]) route({ type: "agent.state", sessionId: "s3", payload: { state } });
-    for (const type of ["run.completed", "run.failed", "run.aborted"]) route({ type, sessionId: "s3", payload: {} });
+    for (const state of ["idle", "failed", "aborted", "budget_paused"]) route({ type: "agent.state", sessionId: "s3", payload: { state } });
+    for (const type of ["run.completed", "run.failed", "run.aborted", "run.budget_paused"]) route({ type, sessionId: "s3", payload: {} });
     expect(deps.clearRunningCompaction).toHaveBeenLastCalledWith("s3");
   });
   it("流式 delta（text/thinking/tool）进缓冲、stream_reset 清空；当前会话 idle 时 flush 并清缓冲，其他会话不路由；当前会话权限卡即时上卡/撤卡", async () => {

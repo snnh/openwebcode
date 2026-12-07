@@ -167,7 +167,7 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
     // run 终态事件（completed/failed/aborted，先于兼容用的 agent.state idle 发布）：
     // 同上自愈——压缩只可能发生在 run 内或 /compact POST 期间，run 已终态即不可能再有
     // 进行中的压缩，清掉滞留占位。跨会话生效（任意会话的终态都清）。
-    if (event.sessionId && (event.type === "run.completed" || event.type === "run.failed" || event.type === "run.aborted")) {
+    if (event.sessionId && (event.type === "run.completed" || event.type === "run.failed" || event.type === "run.aborted" || event.type === "run.budget_paused")) {
       deps.clearRunningCompaction(event.sessionId);
       // run 期间工作树可能被 bash/命令改动（这类改动不发 scm.updated）：终态补一次标脏，
       // 覆盖 SCM 面板与文件树（未挂载的查询只是标脏，不产生额外请求）。
@@ -311,7 +311,7 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
     // run 终态时清掉该会话（未答的交互随 run 中止作废，不会有对应 answered 事件）。
     if (event.sessionId && (event.type === "permission.request" || event.type === "permission.resolved"
       || event.type === "interaction.requested" || event.type === "interaction.answered"
-      || event.type === "run.completed" || event.type === "run.failed" || event.type === "run.aborted")) {
+      || event.type === "run.completed" || event.type === "run.failed" || event.type === "run.aborted" || event.type === "run.budget_paused")) {
       const sessionId = event.sessionId;
       if (event.type === "permission.request") sessionMeta.bumpAttention(sessionId, "permissions", 1);
       else if (event.type === "permission.resolved") sessionMeta.bumpAttention(sessionId, "permissions", -1);

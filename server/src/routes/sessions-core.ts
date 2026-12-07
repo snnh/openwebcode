@@ -352,7 +352,7 @@ export function registerSessionCoreRoutes(app: FastifyInstance, ctx: RouteContex
     if (body.archived !== undefined && typeof body.archived !== "boolean") {
       return reply.code(400).send({ error: "archived must be a boolean" });
     }
-    const target = await sessions.get(request.params.id);
+    const target = await sessions.getMeta(request.params.id);
     if (!target) return reply.code(404).send({ error: "Session not found" });
     if (body.archived === true && target.archived !== true) {
       if (agent.isRunning(request.params.id)) {
@@ -547,7 +547,7 @@ export function registerSessionCoreRoutes(app: FastifyInstance, ctx: RouteContex
 
   /** 只读预览允许在 agent 运行时调用；apply 会在下方单独拒绝运行中会话。 */
   app.get<{ Params: { id: string } }>("/api/sessions/:id/workspace/sync-preview", async (request, reply) => {
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     if (session.workspace?.mode !== "managed") return reply.code(400).send({ code: "NOT_MANAGED_WORKSPACE", error: "Session does not use a managed workspace" });
     const managed = dependencies.managed;
@@ -567,7 +567,7 @@ export function registerSessionCoreRoutes(app: FastifyInstance, ctx: RouteContex
 
   /** 真实回写必须带确认与刚取得的 fingerprint；不会由关闭/删除会话隐式触发。 */
   app.post<{ Params: { id: string } }>("/api/sessions/:id/workspace/sync-cancel", async (request, reply) => {
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     if (session.workspace?.mode !== "managed") return reply.code(400).send({ code: "NOT_MANAGED_WORKSPACE", error: "Session does not use a managed workspace" });
     const controller = managedSyncAbortControllers.get(session.id);
@@ -578,7 +578,7 @@ export function registerSessionCoreRoutes(app: FastifyInstance, ctx: RouteContex
   });
 
   app.post<{ Params: { id: string }; Body: ManagedWorkspaceSyncBody }>("/api/sessions/:id/workspace/sync", async (request, reply) => {
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     if (session.workspace?.mode !== "managed") return reply.code(400).send({ code: "NOT_MANAGED_WORKSPACE", error: "Session does not use a managed workspace" });
     if (agent.isRunning(session.id)) return reply.code(409).send({ error: "Session is running; wait for it to become idle before syncing its workspace" });

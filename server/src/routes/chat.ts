@@ -247,6 +247,8 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
   app.delete<{ Params: { id: string } }>("/api/chat/sessions/:id", async (request, reply) => {
     if (!chatSessions) return reply.code(503).send(chatUnavailable());
     if (!(await chatSessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    // 与 agent 会话删除同口径：运行中的对话先停止再删除，避免 runner 继续向已删目录落盘。
+    if (chatRunner?.isRunning(request.params.id)) return reply.code(409).send({ error: "Chat is running; stop it before deletion" });
     await chatSessions.delete(request.params.id);
     // chat python 经 core 运行过时在 core 侧留有 "chat-python-<id>" 会话配置，随删除尽力释放
     await dependencies.coreRouter?.release(`chat-python-${request.params.id}`).catch(() => undefined);

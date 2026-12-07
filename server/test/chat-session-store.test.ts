@@ -1,5 +1,5 @@
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ProviderEvent, StreamChatRequest } from "../src/providers/provider.js";
 import { ProviderRegistry } from "../src/providers/provider.js";
 import { ChatAssistantStore } from "../src/chat/chat-assistant-store.js";
@@ -135,5 +135,35 @@ describe("chat runner 上下文与运行起点", () => {
     expect(userMessages).toHaveLength(1);
     expect(userMessages[0]!.content.filter((block) => block.type === "image")).toHaveLength(1);
     expect(streamed).toBe(true);
+  });
+
+  it("预检组装阶段抛错也会清理 activeRuns，下一次发送可重新登记", async () => {
+    const root = await tempRoot("owc-chat-runner-prelude-");
+    const sessions = new ChatSessionStore(root);
+    await sessions.initialize();
+    const runner = new ChatRunner(
+      sessions,
+      captureProvider([]),
+      new ChatPythonEnv(path.join(root, "python"), []),
+      undefined,
+      undefined,
+      new ChatConfigService(path.join(root, "chat.json")),
+      undefined,
+      new ChatAssistantStore(path.join(root, "chat-assistants.json")),
+      () => 4,
+    );
+    const session = await sessions.create({ provider: "stub", model: "stub" });
+    const meta = (await sessions.get(session.id))!;
+    const request = {
+      sessionId: session.id,
+      meta,
+      signal: new AbortController().signal,
+      onDelta: () => undefined,
+    };
+    vi.spyOn(sessions, "getMessages").mockRejectedValueOnce(new Error("prelude boom"));
+    await expect(runner.runChatMessage(request)).rejects.toThrow("prelude boom");
+    // 修复前 activeRuns 会残留，第二次发送直接以 already running 失败
+    const result = await runner.runChatMessage(request);
+    expect(result.stopReason).toBe("end_turn");
   });
 });

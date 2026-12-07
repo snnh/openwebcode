@@ -77,7 +77,7 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
     }
     // 压缩提示词优先级：用户覆盖（prompt-overrides 面）> Agent 预设 > 内置（内置回退在 Compactor 内）
     let promptOverrides: { overview?: string; toolcalls?: string } | undefined;
-    const session = await sessions.get(sessionId);
+    const session = await sessions.getMeta(sessionId);
     if (session) {
       const override = dependencies.dataDir ? await loadPromptOverride(dependencies.dataDir, session.cwd) : undefined;
       const persona = dependencies.extensions
@@ -115,7 +115,7 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
     // compact-vault 扩展启用时走档案库压缩，不依赖 Compactor；否则要求压缩器已注入
     const vaultEnabled = dependencies.vaultService !== undefined && dependencies.extensions?.isEnabled("compact-vault") === true;
     if (!dependencies.compactor && !vaultEnabled) return reply.code(503).send({ error: "Compactor not enabled" });
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     if (snapshotMutationBusy(request.params.id)) return reply.code(409).send({ error: snapshotMutationError });
     if (agent.isRunning(request.params.id)) return reply.code(409).send({ error: "Session is running" });
     const releaseMutation = beginSessionMutation(request.params.id);
@@ -137,7 +137,7 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
     "/api/sessions/:id/pdf-upload",
     { bodyLimit: PDF_UPLOAD_BODY_LIMIT },
     async (request, reply) => {
-      const session = await sessions.get(request.params.id);
+      const session = await sessions.getMeta(request.params.id);
       if (!session) return reply.code(404).send({ error: "Session not found" });
       if (snapshotMutationBusy(session.id)) return reply.code(409).send({ error: snapshotMutationError });
       if (agent.isRunning(request.params.id)) return reply.code(409).send({ error: "Session is running" });
@@ -197,7 +197,7 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
       if (request.body.requestId !== undefined && (typeof request.body.requestId !== "string" || !request.body.requestId.trim() || request.body.requestId.length > 200)) {
         return reply.code(400).send({ error: "requestId must be a non-empty string of at most 200 characters" });
       }
-      const session = await sessions.get(request.params.id);
+      const session = await sessions.getMeta(request.params.id);
       if (!session) return reply.code(404).send({ error: "Session not found" });
       if (managedSyncingSessions.has(session.id)) return reply.code(409).send({ error: "Managed workspace sync is in progress" });
       if (managedCheckpointingSessions.has(session.id)) return reply.code(409).send({ error: "Managed workspace checkpoint is in progress" });
@@ -399,25 +399,25 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
   );
 
   app.get<{ Params: { id: string } }>("/api/sessions/:id/todos", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     return await agent.listTodos(request.params.id);
   });
 
   app.get<{ Params: { id: string } }>("/api/sessions/:id/run", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     const run = await agent.getRun(request.params.id);
     if (!run) return reply.code(404).send({ error: "No run has been recorded for this session" });
     return run;
   });
 
   app.get<{ Params: { id: string } }>("/api/sessions/:id/permissions", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     // 待确认权限走 REST 可恢复：刷新或重连后 WS 补发可能已越过 permission.request 事件
     return agent.listPendingPermissions(request.params.id);
   });
 
   app.post<{ Params: { id: string }; Body: { requestId: string; decision: "allow" | "allow_always" | "allow_always_global" | "deny"; reason?: string } }>("/api/sessions/:id/permissions/respond", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     const body = request.body;
     if (!body || typeof body.requestId !== "string" || !["allow", "allow_always", "allow_always_global", "deny"].includes(body.decision) || (body.reason !== undefined && typeof body.reason !== "string")) {
       return reply.code(400).send({ error: "requestId, decision allow|allow_always|allow_always_global|deny, and optional reason are required" });
@@ -441,7 +441,7 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
   app.post<{ Params: { id: string }; Body: { cmd?: string } }>(
     "/api/sessions/:id/shell",
     async (request, reply) => {
-      const session = await sessions.get(request.params.id);
+      const session = await sessions.getMeta(request.params.id);
       if (!session) return reply.code(404).send({ error: "Session not found" });
       const cmd = request.body?.cmd;
       if (typeof cmd !== "string" || cmd.trim() === "") return reply.code(400).send({ error: "cmd must be a non-empty string" });
@@ -476,7 +476,7 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
   app.put<{ Params: { id: string }; Body: { path?: string; content?: string; expectedRevision?: string } }>(
     "/api/sessions/:id/files/content",
     async (request, reply) => {
-      const session = await sessions.get(request.params.id);
+      const session = await sessions.getMeta(request.params.id);
       if (!session) return reply.code(404).send({ error: "Session not found" });
       const path = request.body?.path;
       const content = request.body?.content;
@@ -509,11 +509,11 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
   );
 
   app.get<{ Params: { id: string } }>("/api/sessions/:id/queue", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     return agent.listQueue(request.params.id);
   });
   app.patch<{ Params: { id: string; itemId: string }; Body: { content?: string; kind?: "steer" | "follow_up" } }>("/api/sessions/:id/queue/:itemId", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     const body = request.body;
     if (!body || (body.content === undefined && body.kind === undefined) || (body.content !== undefined && (typeof body.content !== "string" || !body.content)) || (body.kind !== undefined && !["steer", "follow_up"].includes(body.kind))) return reply.code(400).send({ error: "content and/or kind steer|follow_up are required" });
     const item = await agent.updateQueue(request.params.id, request.params.itemId, body);
@@ -521,16 +521,16 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
     return item;
   });
   app.delete<{ Params: { id: string; itemId: string } }>("/api/sessions/:id/queue/:itemId", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     if (!(await agent.removeQueue(request.params.id, request.params.itemId))) return reply.code(409).send({ error: "Queue item is missing or already consuming" });
     return reply.code(204).send();
   });
   app.get<{ Params: { id: string } }>("/api/sessions/:id/interactions", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     return agent.listInteractions(request.params.id);
   });
   app.post<{ Params: { id: string }; Body: { runId?: string; toolCallId?: string; kind?: string; title?: string; prompt?: string; options?: Array<{ id?: string; label?: string; description?: string }>; allowOther?: boolean } }>("/api/sessions/:id/interactions", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     const body = request.body;
     if (!body || typeof body.runId !== "string" || typeof body.title !== "string" || typeof body.prompt !== "string" || !["confirm", "single_select", "multi_select", "text"].includes(body.kind ?? "") || (body.toolCallId !== undefined && typeof body.toolCallId !== "string") || (body.allowOther !== undefined && typeof body.allowOther !== "boolean") || (body.options !== undefined && (!Array.isArray(body.options) || body.options.some((option) => !option || typeof option.id !== "string" || typeof option.label !== "string" || (option.description !== undefined && typeof option.description !== "string"))))) return reply.code(400).send({ error: "runId, kind, title, prompt, and valid optional options are required" });
     if (["single_select", "multi_select"].includes(body.kind!) && (!body.options || body.options.length === 0)) return reply.code(400).send({ error: "select interactions require options" });
@@ -538,7 +538,7 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
     return reply.code(201).send(item);
   });
   app.post<{ Params: { id: string; requestId: string }; Body: { answer: unknown } }>("/api/sessions/:id/interactions/:requestId/respond", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     if (!request.body || !("answer" in request.body)) return reply.code(400).send({ error: "answer is required" });
     const interaction = await agent.respondInteraction(request.params.id, request.params.requestId, request.body.answer);
     if (!interaction) return reply.code(404).send({ error: "Pending interaction not found" });
@@ -548,12 +548,12 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
   // cron 定时任务（提交⑫）：调度/持久化在 CronScheduler，触发经 follow-up 队列注入
   app.get<{ Params: { id: string } }>("/api/sessions/:id/cron", async (request, reply) => {
     if (!dependencies.cron) return reply.code(501).send({ error: "Cron scheduler is not configured" });
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     return dependencies.cron.list(request.params.id);
   });
   app.post<{ Params: { id: string }; Body: { cron?: string; prompt?: string; recurring?: boolean } }>("/api/sessions/:id/cron", async (request, reply) => {
     if (!dependencies.cron) return reply.code(501).send({ error: "Cron scheduler is not configured" });
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     const body = request.body;
     if (!body || typeof body.cron !== "string" || typeof body.prompt !== "string" || (body.recurring !== undefined && typeof body.recurring !== "boolean")) {
       return reply.code(400).send({ error: "cron (string) and prompt (string) are required; recurring must be a boolean" });
@@ -571,7 +571,7 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
   });
   app.delete<{ Params: { id: string; jobId: string } }>("/api/sessions/:id/cron/:jobId", async (request, reply) => {
     if (!dependencies.cron) return reply.code(501).send({ error: "Cron scheduler is not configured" });
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     if (!(await dependencies.cron.delete(request.params.id, request.params.jobId))) return reply.code(404).send({ error: "Cron job not found" });
     return reply.code(204).send();
   });
@@ -619,7 +619,7 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
       return;
     }
     const sessionId = request.params.id;
-    const sessionPromise = sessions.get(sessionId).catch(() => undefined);
+    const sessionPromise = sessions.getMeta(sessionId).catch(() => undefined);
     let ptyId: number | undefined;
     const send = (frame: Record<string, unknown>) => {
       if (socket.readyState === 1) socket.send(JSON.stringify(frame));

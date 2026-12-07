@@ -1262,6 +1262,8 @@ export class AgentRunner {
     let perfActive = false;
     // 本轮的轮级共享账本句柄（声明在 try 外层，finally 兜底提交可访问）
     let activeTurn: { context: ContextManager; ledger: TurnLedger } | undefined;
+    // 预算暂停不是 completed：finishRun 必须保留暂停终态，让 REST/UI 都能提示用户。
+    let budgetPaused = false;
     try {
       // run 入口取活动段（/clear、压缩锚点之后若干条）而非整表：大会话（60MB ≈ 180MB 堆）
       // 在 run 启动时不再整表解析；总条数（快照计数）走字节索引，不解析消息。
@@ -1442,6 +1444,7 @@ export class AgentRunner {
         activeTurn = { context, ledger: turnLedger };
         const budget = await context.budgetStatus(turnLedger);
         if (budget.paused) {
+          budgetPaused = true;
           await this.state(sessionId, "budget_paused");
           this.events.publish({ source: "agent", type: "agent.budget_paused", sessionId, payload: budget });
           activeTurn = undefined;
@@ -2167,7 +2170,7 @@ export class AgentRunner {
       // goal 模式自动续跑：仅 run 正常结束（scheduleFollowUp 为 true 即未走 catch 的
       // abort/failed 路径）才按末条 assistant 消息的自评标记决定是否续跑。必须排在
       // running.delete 之前——enqueueFollowUp 要求会话仍处于 running 状态。
-      if (scheduleFollowUp && !controller.signal.aborted) {
+      if (scheduleFollowUp && !budgetPaused && !controller.signal.aborted) {
         try {
           await this.runControl.maybeScheduleGoalContinuation(sessionId);
         } catch { /* 续跑调度失败不掩盖 run 结果；队列事件已由 enqueueFollowUp 发布 */ }
@@ -2207,8 +2210,8 @@ export class AgentRunner {
         if (ring.length > PERF_RING_SIZE) ring.shift();
         this.perfRecords.set(sessionId, ring);
       }
-      if (this.runs.has(sessionId)) await this.finishRun(sessionId, "completed");
-      if (scheduleFollowUp && !controller.signal.aborted) void this.runControl.startFollowUp(sessionId).catch(() => { /* follow-up failures are logged via queue.run_failed */ });
+      if (this.runs.has(sessionId)) await this.finishRun(sessionId, budgetPaused ? "budget_paused" : "completed");
+      if (scheduleFollowUp && !budgetPaused && !controller.signal.aborted) void this.runControl.startFollowUp(sessionId).catch(() => { /* follow-up failures are logged via queue.run_failed */ });
     }
   }
 
@@ -2808,7 +2811,7 @@ export class AgentRunner {
     }
     const store = new RunStore(this.sessions.contextRoot(sessionId));
     const saved = await store.readLatest();
-    if (!saved || ["completed", "failed", "aborted"].includes(saved.state)) return saved;
+    if (!saved || ["budget_paused", "completed", "failed", "aborted"].includes(saved.state)) return saved;
     const now = new Date().toISOString();
     const recovered: AgentRunSnapshot = {
       ...saved,
@@ -4780,7 +4783,7 @@ export class AgentRunner {
 
   private async finishRun(
     sessionId: string,
-    state: Extract<AgentRunState, "completed" | "failed" | "aborted">,
+    state: Extract<AgentRunState, "budget_paused" | "completed" | "failed" | "aborted">,
     error?: AgentRunSnapshot["error"],
   ): Promise<void> {
     const run = this.runs.get(sessionId);
@@ -4791,6 +4794,8 @@ export class AgentRunner {
     run.settledAt = now;
     if (error) run.error = error;
     await this.writeRun(sessionId, run, true);
+    // 终态 run 文件按会话保留最近 N 份；历史文件只供审计，不参与 getRun。
+    await new RunStore(this.sessions.contextRoot(sessionId)).prune().catch(() => undefined);
     this.events.publish({ source: "agent", type: `run.${state}`, sessionId, runId: run.id, payload: { ...run } });
     // Keep the legacy UI/CLI completion signal while REST snapshots expose the
     // terminal state above. This event intentionally does not mutate the Run.

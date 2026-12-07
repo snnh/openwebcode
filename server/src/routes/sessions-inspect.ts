@@ -15,7 +15,7 @@ export function registerSessionInspectRoutes(app: FastifyInstance, ctx: RouteCon
   app.post<{ Params: { id: string }; Body: { command?: string } }>("/api/sessions/:id/tests/run", async (request, reply) => {
     const diagnostics = dependencies.diagnostics;
     if (!diagnostics) return reply.code(501).send({ error: "Diagnostics service is not enabled" });
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const command = typeof request.body?.command === "string" && request.body.command.trim() ? request.body.command.trim() : undefined;
     try {
@@ -31,7 +31,7 @@ export function registerSessionInspectRoutes(app: FastifyInstance, ctx: RouteCon
   app.get<{ Params: { id: string } }>("/api/sessions/:id/diagnostics/latest", async (request, reply) => {
     const diagnostics = dependencies.diagnostics;
     if (!diagnostics) return reply.code(501).send({ error: "Diagnostics service is not enabled" });
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const latest = await diagnostics.latest(session.id);
     if (!latest) return reply.code(404).send({ error: "No diagnostics recorded for this session" });
@@ -39,7 +39,7 @@ export function registerSessionInspectRoutes(app: FastifyInstance, ctx: RouteCon
   });
   // ---- 性能采样（0.5.0 Phase 2d）：最近 N 次 run 的阶段耗时（脱敏） ----
   app.get<{ Params: { id: string } }>("/api/sessions/:id/perf", async (request, reply) => {
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     return { records: agent.getPerf(session.id) };
   });
@@ -47,7 +47,7 @@ export function registerSessionInspectRoutes(app: FastifyInstance, ctx: RouteCon
   app.get<{ Params: { id: string } }>("/api/sessions/:id/git/status", async (request, reply) => {
     const scm = dependencies.scm;
     if (!scm) return reply.code(501).send({ error: "SCM service is not enabled" });
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const releaseWorkspace = acquireManagedWorkspaceUse(session);
     if (!releaseWorkspace) return reply.code(409).send({ error: "Managed workspace checkpoint or sync is in progress" });
@@ -62,7 +62,7 @@ export function registerSessionInspectRoutes(app: FastifyInstance, ctx: RouteCon
   app.get<{ Params: { id: string }; Querystring: { staged?: string; base?: string; file?: string } }>("/api/sessions/:id/git/diff", async (request, reply) => {
     const scm = dependencies.scm;
     if (!scm) return reply.code(501).send({ error: "SCM service is not enabled" });
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const staged = request.query.staged === "true" || request.query.staged === "1";
     const base = typeof request.query.base === "string" && request.query.base.trim() ? request.query.base.trim() : undefined;
@@ -91,7 +91,7 @@ export function registerSessionInspectRoutes(app: FastifyInstance, ctx: RouteCon
   app.post<{ Params: { id: string }; Body: { files?: string[] } }>("/api/sessions/:id/git/stage", async (request, reply) => {
     const scm = dependencies.scm;
     if (!scm) return reply.code(501).send({ error: "SCM service is not enabled" });
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const files = parseFilesBody(request.body);
     if (!files) return reply.code(400).send({ error: "files must be a non-empty array of relative paths" });
@@ -108,7 +108,7 @@ export function registerSessionInspectRoutes(app: FastifyInstance, ctx: RouteCon
   app.post<{ Params: { id: string }; Body: { files?: string[] } }>("/api/sessions/:id/git/unstage", async (request, reply) => {
     const scm = dependencies.scm;
     if (!scm) return reply.code(501).send({ error: "SCM service is not enabled" });
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const files = parseFilesBody(request.body);
     if (!files) return reply.code(400).send({ error: "files must be a non-empty array of relative paths" });
@@ -125,7 +125,7 @@ export function registerSessionInspectRoutes(app: FastifyInstance, ctx: RouteCon
   app.post<{ Params: { id: string }; Body: { files?: string[]; force?: boolean } }>("/api/sessions/:id/git/discard", async (request, reply) => {
     const scm = dependencies.scm;
     if (!scm) return reply.code(501).send({ error: "SCM service is not enabled" });
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const files = parseFilesBody(request.body);
     if (!files) return reply.code(400).send({ error: "files must be a non-empty array of relative paths" });
@@ -143,7 +143,7 @@ export function registerSessionInspectRoutes(app: FastifyInstance, ctx: RouteCon
   app.get<{ Params: { id: string }; Querystring: { limit?: string } }>("/api/sessions/:id/git/log", async (request, reply) => {
     const scm = dependencies.scm;
     if (!scm) return reply.code(501).send({ error: "SCM service is not enabled" });
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     let limit: number | undefined;
     if (request.query.limit !== undefined) {
@@ -164,14 +164,14 @@ export function registerSessionInspectRoutes(app: FastifyInstance, ctx: RouteCon
   app.get<{ Params: { id: string } }>("/api/sessions/:id/git/worktrees", async (request, reply) => {
     const scm = dependencies.scm;
     if (!scm) return reply.code(501).send({ error: "SCM service is not enabled" });
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     return { worktrees: await scm.listWorktrees(session.id) };
   });
   app.post<{ Params: { id: string }; Body: { name?: string; branch?: string } }>("/api/sessions/:id/git/worktrees", async (request, reply) => {
     const scm = dependencies.scm;
     if (!scm) return reply.code(501).send({ error: "SCM service is not enabled" });
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const releaseWorkspace = acquireManagedWorkspaceUse(session);
     if (!releaseWorkspace) return reply.code(409).send({ error: "Managed workspace checkpoint or sync is in progress" });
@@ -190,7 +190,7 @@ export function registerSessionInspectRoutes(app: FastifyInstance, ctx: RouteCon
   app.delete<{ Params: { id: string; name: string }; Querystring: { force?: string } }>("/api/sessions/:id/git/worktrees/:name", async (request, reply) => {
     const scm = dependencies.scm;
     if (!scm) return reply.code(501).send({ error: "SCM service is not enabled" });
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const releaseWorkspace = acquireManagedWorkspaceUse(session);
     if (!releaseWorkspace) return reply.code(409).send({ error: "Managed workspace checkpoint or sync is in progress" });
@@ -208,7 +208,7 @@ export function registerSessionInspectRoutes(app: FastifyInstance, ctx: RouteCon
   app.post<{ Params: { id: string; name: string }; Body: { strategy?: "merge" | "cherry-pick" } }>("/api/sessions/:id/git/worktrees/:name/merge", async (request, reply) => {
     const scm = dependencies.scm;
     if (!scm) return reply.code(501).send({ error: "SCM service is not enabled" });
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const releaseWorkspace = acquireManagedWorkspaceUse(session);
     if (!releaseWorkspace) return reply.code(409).send({ error: "Managed workspace checkpoint or sync is in progress" });
@@ -223,7 +223,7 @@ export function registerSessionInspectRoutes(app: FastifyInstance, ctx: RouteCon
     }
   });
   app.post<{ Params: { id: string }; Body: { messageId: string } }>("/api/sessions/:id/context/restore", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     // 条目恢复是 context-saver 扩展能力：宿主存在且扩展被禁用时拒绝
     if (dependencies.extensions && !dependencies.extensions.isEnabled("context-saver")) return reply.code(409).send({ error: "context-saver extension is disabled" });
     if (agent.isRunning(request.params.id)) {
@@ -265,7 +265,7 @@ export function registerSessionInspectRoutes(app: FastifyInstance, ctx: RouteCon
     }
   });
   app.get<{ Params: { id: string; artifactId: string }; Querystring: { offset?: string; limit?: string } }>("/api/sessions/:id/context/artifacts/:artifactId", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     // artifact 原文查看是面板条目区的能力（context-saver 扩展）：扩展禁用时拒绝；
     // agent 的 read_artifact 工具不经此路由，不受影响。
     if (dependencies.extensions && !dependencies.extensions.isEnabled("context-saver")) return reply.code(409).send({ error: "context-saver extension is disabled" });

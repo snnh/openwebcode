@@ -137,6 +137,15 @@ describe("AgentRunner live streaming", () => {
     const second = new MessageQueue(() => secondRoot);
     const [one, two] = await Promise.all([second.enqueue("session-b", "steer", "first"), second.enqueue("session-b", "follow_up", "second")]); expect((await second.list("session-b")).map((item) => item.content)).toEqual(["first", "second"]);
     await second.requeue("session-b", (await second.take("session-b", "steer"))!.id); expect(await second.list("session-b", "steer")).toMatchObject([{ id: one.item.id, status: "queued" }]); expect(await second.list("session-b", "follow_up")).toMatchObject([{ id: two.item.id, status: "queued" }]);
+
+    // 已结算条目封顶：长跑反复入队/应用后 queue.json 不随历史无限增长
+    for (let index = 0; index < 105; index += 1) {
+      await second.enqueue("session-b", "steer", `done-${index}`);
+      const taken = await second.take("session-b", "steer");
+      if (taken) await second.apply("session-b", taken.id, `message-${index}`);
+    }
+    const bounded = await second.list("session-b");
+    expect(bounded.filter((item) => item.status === "applied")).toHaveLength(100);
   });
 
   it("轮次上限：默认 50 轮 / 构造参数压低 / setMaxTurns 取值函数覆盖且实时生效", async () => {

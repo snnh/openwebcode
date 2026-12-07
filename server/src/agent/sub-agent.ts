@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { writeUtf8Atomically } from "../atomic-file.js";
 import type { CoreClientLike } from "../core-client.js";
@@ -233,7 +234,7 @@ export async function runSubAgent(options: SubAgentOptions): Promise<SubAgentRes
           toolsUsed: [...toolsUsed],
           conclusion,
           messages,
-        }, null, 2)}\n`,
+        })}\n`,
         { mode: 0o600 },
       );
     } catch (writeError) {
@@ -312,7 +313,36 @@ export async function runSubAgent(options: SubAgentOptions): Promise<SubAgentRes
     throw error;
   } finally {
     await persistTranscript(finalStatus, finalError);
+    // 转录是运行期视图：终态后只保留最近若干份，防长会话反复委派撑爆 subagents/。
+    await pruneSubagentTranscripts(path.dirname(transcriptPath)).catch(() => undefined);
   }
+}
+
+/** 每会话保留的子代理转录份数（按 mtime 保留最新；运行中的文件 mtime 最新，不会被删）。 */
+const SUBAGENT_TRANSCRIPT_LIMIT = 50;
+
+async function pruneSubagentTranscripts(directory: string): Promise<void> {
+  let names: string[];
+  try {
+    names = await readdir(directory);
+  } catch {
+    return;
+  }
+  const files = names.filter((name) => name.endsWith(".json"));
+  if (files.length <= SUBAGENT_TRANSCRIPT_LIMIT) return;
+  const entries = await Promise.all(files.map(async (name) => {
+    try {
+      const info = await stat(path.join(directory, name));
+      return { name, mtimeMs: info.mtimeMs };
+    } catch {
+      return undefined;
+    }
+  }));
+  const expired = entries
+    .filter((entry): entry is { name: string; mtimeMs: number } => entry !== undefined)
+    .sort((left, right) => left.mtimeMs - right.mtimeMs)
+    .slice(0, files.length - SUBAGENT_TRANSCRIPT_LIMIT);
+  await Promise.all(expired.map((entry) => rm(path.join(directory, entry.name), { force: true }).catch(() => undefined)));
 }
 
 /** swarm 成员系统提示段：成员表（含分工）+ 自身位置/档位 + 协作引导。 */

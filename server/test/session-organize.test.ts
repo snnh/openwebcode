@@ -18,13 +18,21 @@ async function setup() {
   const providers = new ProviderRegistry();
   providers.register({ name: "test", async *streamChat() { yield { type: "done" as const, stopReason: "end_turn" as const }; } });
   const pricing = new PricingCatalog(path.join(root, "pricing.json")); await pricing.initialize();
-  const flags = { running: false, backgroundRunning: false, pty: new Set<string>() }; // 可变活动状态，测试按需打开
+  const flags = { running: false, backgroundRunning: false, shellPending: false, pty: new Set<string>() }; // 可变活动状态，测试按需打开
   const discarded: Array<{ id: string; cwd?: string }> = [], released: string[] = [];
-  const agent = { isRunning: () => flags.running, discardSession: (id: string, cwd?: string) => { discarded.push({ id, ...(cwd ? { cwd } : {}) }); } } as unknown as AgentRunner;
-  const core = { activePtySessions: () => new Set(flags.pty) } as unknown as CoreClient;
+  const agent = {
+    isRunning: () => flags.running,
+    isShellPending: () => flags.shellPending,
+    discardSession: (id: string, cwd?: string) => { discarded.push({ id, ...(cwd ? { cwd } : {}) }); },
+  } as unknown as AgentRunner;
+  const core = {
+    activePtySessions: () => new Set(flags.pty),
+    cleanupSession: async () => undefined,
+    release: async () => undefined,
+  } as unknown as CoreClient;
   const app = await buildServer({
     core, sessions, agent, events: new EventBus(), providers, pricing,
-    backgroundTasks: { hasRunningForSession: () => flags.backgroundRunning } as never,
+    backgroundTasks: { hasRunningForSession: () => flags.backgroundRunning, stopForSession: async () => undefined } as never,
     indexManager: { release: async (cwd: string) => { released.push(cwd); return true; } } as never,
   });
   return {
@@ -87,6 +95,24 @@ describe("PATCH /api/sessions/:id：标签组与归档", () => {
         expect(released, kind).toEqual([cwd]);
         expect(await sessions.getMeta(busy.id), kind).not.toMatchObject({ archived: true });
       }
+    });
+  });
+});
+
+describe("DELETE /api/sessions/:id：!cmd shell 占用", () => {
+  it("shell 挂起/执行中拒绝删除；结束后可正常删除", async () => {
+    await withRig(async ({ app, flags, create, sessions }) => {
+      const session = await create();
+      flags.shellPending = true;
+      const blocked = await app.inject({ method: "DELETE", url: `/api/sessions/${session.id}` });
+      expect(blocked.statusCode).toBe(409);
+      expect(blocked.body).toContain("shell");
+      expect(await sessions.getMeta(session.id)).toBeDefined();
+
+      flags.shellPending = false;
+      const deleted = await app.inject({ method: "DELETE", url: `/api/sessions/${session.id}` });
+      expect(deleted.statusCode, deleted.body).toBe(204);
+      expect(await sessions.getMeta(session.id)).toBeUndefined();
     });
   });
 });

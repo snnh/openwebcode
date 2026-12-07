@@ -1,4 +1,4 @@
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { writeUtf8Atomically } from "../atomic-file.js";
 import { isMissing } from "../fs-utils.js";
@@ -42,10 +42,42 @@ export class RunStore {
     const directory = path.join(this.sessionRoot, "runs");
     await mkdir(directory, { recursive: true });
     const serialized = `${JSON.stringify(run, null, 2)}\n`;
-    await Promise.all([
-      writeUtf8Atomically(path.join(directory, `${run.id}.json`), serialized),
-      writeUtf8Atomically(path.join(directory, "latest.json"), serialized),
-    ]);
+    // 每次状态迁移只写 latest.json；历史 run 文件仅在终态落一次。
+    // 旧实现每个瞬时状态都写两份，长 run 的磁盘写放大且历史文件从不被读取。
+    const writes = [writeUtf8Atomically(path.join(directory, "latest.json"), serialized)];
+    if (run.settledAt !== undefined) {
+      writes.push(writeUtf8Atomically(path.join(directory, `${run.id}.json`), serialized));
+    }
+    await Promise.all(writes);
+  }
+
+  /** 每个会话最多保留的终态 run 文件数（latest.json 不计）。 */
+  static readonly HISTORY_LIMIT = 20;
+
+  /** 清理超过上限的终态 run 文件；按 mtime 保留最新，失败静默（GC 不应影响主流程）。 */
+  async prune(limit = RunStore.HISTORY_LIMIT): Promise<void> {
+    const directory = path.join(this.sessionRoot, "runs");
+    let names: string[];
+    try {
+      names = await readdir(directory);
+    } catch {
+      return;
+    }
+    const history = names.filter((name) => name.endsWith(".json") && name !== "latest.json");
+    if (history.length <= limit) return;
+    const entries = await Promise.all(history.map(async (name) => {
+      try {
+        const info = await stat(path.join(directory, name));
+        return { name, mtimeMs: info.mtimeMs };
+      } catch {
+        return undefined;
+      }
+    }));
+    const expired = entries
+      .filter((entry): entry is { name: string; mtimeMs: number } => entry !== undefined)
+      .sort((left, right) => left.mtimeMs - right.mtimeMs)
+      .slice(0, Math.max(0, history.length - limit));
+    await Promise.all(expired.map((entry) => rm(path.join(directory, entry.name), { force: true }).catch(() => undefined)));
   }
 
   async readLatest(): Promise<AgentRunSnapshot | undefined> {

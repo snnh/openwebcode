@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { runSubAgent } from "../src/agent/sub-agent.js";
@@ -144,5 +144,39 @@ describe("子代理工具循环", () => {
     const final = JSON.parse(await readFile(path.join(root, "subagents", "task-live.json"), "utf8")) as { status: string; turns: number; toolsUsed: string[]; messages: Array<{ role: string; content: Array<{ type: string; name?: string }> }> };
     expect(final).toMatchObject({ status: "done", turns: 2, toolsUsed: ["read_file"] });
     expect(final.messages.some((message) => message.role === "tool" && message.content.some((block) => block.type === "tool_result"))).toBe(true);
+  });
+
+  it("终态后清理旧转录，每个会话只保留最近 50 份", async () => {
+    const root = await tempRoot("owc-subagent-prune-");
+    const directory = path.join(root, "subagents");
+    await mkdir(directory, { recursive: true });
+    for (let index = 0; index < 51; index += 1) {
+      const file = path.join(directory, `old-${index}.json`);
+      await writeFile(file, "{}\n", "utf8");
+      await utimes(file, new Date(0), new Date(0));
+    }
+    const provider: Provider = {
+      name: "prune",
+      async *streamChat() {
+        yield { type: "text_delta", text: "完成" };
+        yield { type: "done", stopReason: "end_turn" };
+      },
+    };
+    await runSubAgent({
+      provider,
+      model: "test-model",
+      prompt: "清理旧转录",
+      toolNames: [],
+      agentKind: "explore",
+      core: makeFakeCore(),
+      sessionId: "session-prune",
+      cwd: root,
+      contextRoot: root,
+      signal: new AbortController().signal,
+      taskId: "task-prune",
+    });
+    const files = await readdir(directory);
+    expect(files).toHaveLength(50);
+    expect(files).toContain("task-prune.json");
   });
 });

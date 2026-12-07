@@ -79,7 +79,7 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
 
 
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>("/api/sessions/:id/files", async (request, reply) => {
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const releaseWorkspace = acquireManagedWorkspaceUse(session);
     if (!releaseWorkspace) return reply.code(409).send({ error: "Managed workspace checkpoint or sync is in progress" });
@@ -95,7 +95,7 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
     }
   });
   app.get<{ Params: { id: string }; Querystring: { path?: string; offset?: string; limit?: string } }>("/api/sessions/:id/files/content", async (request, reply) => {
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     if (!request.query.path) return reply.code(400).send({ error: "path is required" });
     // 行分页透传 core fs.read（原生支持 offset/limit）；缺省行为不变
@@ -125,7 +125,7 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
   // 图片/二进制预览（阶段 2e）：core fs.readBase64 解码直出；扩展名白名单 + nosniff/attachment 防 svg XSS；
   // 老 core 无 fs.readBase64 能力时 501；core 截断时仍返回前缀并以 X-Owc-Truncated 标记。
   app.get<{ Params: { id: string }; Querystring: { path?: string } }>("/api/sessions/:id/files/raw", async (request, reply) => {
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const filePath = request.query.path;
     if (!filePath) return reply.code(400).send({ error: "path is required" });
@@ -155,7 +155,7 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
   });
   // @文件引用补全：core.globFiles（模式 *q*），≤20 条；只读免审批（与 /files 同处配置沙盒）
   app.get<{ Params: { id: string }; Querystring: { q?: string } }>("/api/sessions/:id/complete-path", async (request, reply) => {
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const q = (request.query.q ?? "").trim();
     if (!q) return { matches: [] };
@@ -178,7 +178,7 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
     }
   });
   app.get<{ Params: { id: string; checkpointId: string } }>("/api/sessions/:id/checkpoints/:checkpointId/diff", async (request, reply) => {
-    const session = await sessions.get(request.params.id); if (!session) return reply.code(404).send({ error: "Session not found" });
+    const session = await sessions.getMeta(request.params.id); if (!session) return reply.code(404).send({ error: "Session not found" });
     if (session.kind === "local") return reply.code(400).send({ error: "本机会话不支持快照" });
     const releaseWorkspace = acquireManagedWorkspaceUse(session);
     if (!releaseWorkspace) return reply.code(409).send({ error: "Managed workspace checkpoint or sync is in progress" });
@@ -191,13 +191,13 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
   });
 
   app.get<{ Params: { id: string } }>("/api/sessions/:id/snapshot-capability", async (request, reply) => {
-    const session = await sessions.get(request.params.id); if (!session) return reply.code(404).send({ error: "Session not found" });
+    const session = await sessions.getMeta(request.params.id); if (!session) return reply.code(404).send({ error: "Session not found" });
     if (session.kind === "local") return reply.code(400).send({ error: "本机会话不支持快照" });
     return (await resolveSnapshotBackend(session)).capability();
   });
 
   app.get<{ Params: { id: string } }>("/api/sessions/:id/checkpoints", async (request, reply) => {
-    const session = await sessions.get(request.params.id); if (!session) return reply.code(404).send({ error: "Session not found" });
+    const session = await sessions.getMeta(request.params.id); if (!session) return reply.code(404).send({ error: "Session not found" });
     if (session.kind === "local") return reply.code(400).send({ error: "本机会话不支持快照" });
     const releaseWorkspace = acquireManagedWorkspaceUse(session);
     if (!releaseWorkspace) return reply.code(409).send({ error: "Managed workspace checkpoint or sync is in progress" });
@@ -209,7 +209,7 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
     }
   });
   app.post<{ Params: { id: string }; Body: { label?: string } }>("/api/sessions/:id/checkpoints", async (request, reply) => {
-    const session = await sessions.get(request.params.id); if (!session) return reply.code(404).send({ error: "Session not found" });
+    const session = await sessions.getMeta(request.params.id); if (!session) return reply.code(404).send({ error: "Session not found" });
     if (session.kind === "local") return reply.code(400).send({ error: "本机会话不支持快照" });
     if (agent.isRunning(session.id)) return reply.code(409).send({ error: "Session is running" });
     if (managedSyncingSessions.has(session.id)) return reply.code(409).send({ error: "Managed workspace sync is in progress" });
@@ -227,7 +227,7 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
     try {
       // 锁获取后重读 meta/工作区：等待锁期间配置或 snapshotBackend 可能已切换；
       // 后端探测本身也可能写 meta，不能在终端/回滚窗口里用 guard 前的旧对象做。
-      const locked = await sessions.get(session.id);
+      const locked = await sessions.getMeta(session.id);
       if (!locked) return reply.code(404).send({ error: "Session not found" });
       const backend = await resolveSnapshotBackend(locked);
       // 锁获取后再检查，关闭「终端/保存/换层/新 run 之间」的竞态窗口。
@@ -261,7 +261,7 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
     }
   });
   app.post<{ Params: { id: string; checkpointId: string }; Body: { confirm?: boolean; filesOnly?: boolean } }>("/api/sessions/:id/checkpoints/:checkpointId/restore", async (request, reply) => {
-    const session = await sessions.get(request.params.id); if (!session) return reply.code(404).send({ error: "Session not found" });
+    const session = await sessions.getMeta(request.params.id); if (!session) return reply.code(404).send({ error: "Session not found" });
     if (session.kind === "local") return reply.code(400).send({ error: "本机会话不支持快照" });
     if (agent.isRunning(session.id)) return reply.code(409).send({ error: "Session is running" });
     if (managedSyncingSessions.has(session.id)) return reply.code(409).send({ error: "Managed workspace sync is in progress" });
@@ -283,7 +283,7 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
       }
       // 探测/列表/预检/写回都在锁内，避免后端在 guard 之后被切换或并发探测；
       // 等待锁期间 meta/workspace 可能已变，必须用锁内对象探测。
-      const locked = await sessions.get(session.id);
+      const locked = await sessions.getMeta(session.id);
       if (!locked) return reply.code(404).send({ error: "Session not found" });
       const backend = await resolveSnapshotBackend(locked);
       const checkpoint = (await backend.list()).find((item) => item.id === request.params.checkpointId);
@@ -336,7 +336,7 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
     }
   });
   app.delete<{ Params: { id: string; checkpointId: string } }>("/api/sessions/:id/checkpoints/:checkpointId", async (request, reply) => {
-    const session = await sessions.get(request.params.id); if (!session) return reply.code(404).send({ error: "Session not found" });
+    const session = await sessions.getMeta(request.params.id); if (!session) return reply.code(404).send({ error: "Session not found" });
     if (session.kind === "local") return reply.code(400).send({ error: "本机会话不支持快照" });
     if (agent.isRunning(session.id)) return reply.code(409).send({ error: "Session is running" });
     if (managedSyncingSessions.has(session.id)) return reply.code(409).send({ error: "Managed workspace sync is in progress" });
@@ -358,12 +358,16 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
     if (agent.isRunning(request.params.id)) {
       return reply.code(409).send({ error: "Session is running; abort it before deletion" });
     }
+    // !cmd shell 不进 agent.running：权限挂起/执行中删除会让 shell 继续向已删目录落盘。
+    if (isShellPending(request.params.id)) {
+      return reply.code(409).send({ error: "A shell command is still using this session; wait for it to finish before deletion" });
+    }
     if (managedSyncingSessions.has(request.params.id)) return reply.code(409).send({ error: "Managed workspace sync is in progress" });
     if (managedCheckpointingSessions.has(request.params.id)) return reply.code(409).send({ error: "Managed workspace checkpoint is in progress" });
     if (restoringSessions.has(request.params.id) || isSnapshotSessionLocked(request.params.id)) return reply.code(409).send({ error: "A checkpoint operation is in progress" });
     if (isSessionMutationActive(request.params.id)) return reply.code(409).send({ error: "A session operation is in progress" });
     if (workspaceWritePending(request.params.id)) return reply.code(409).send({ error: "A file save is in progress; wait for it to finish before deleting the session" });
-    const detail = await sessions.get(request.params.id);
+    const detail = await sessions.getMeta(request.params.id);
     if (!detail) return reply.code(404).send({ error: "Session not found" });
     const releaseMutation = beginSessionMutation(request.params.id);
     if (!releaseMutation) return reply.code(409).send({ error: "A session operation is in progress" });
@@ -418,13 +422,13 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
   // 后台任务 REST 路由
   app.get<{ Params: { id: string } }>("/api/sessions/:id/tasks", async (request, reply) => {
     if (!dependencies.backgroundTasks) return reply.code(501).send({ error: "Background tasks are not enabled" });
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     return dependencies.backgroundTasks.listForSession(request.params.id);
   });
 
   app.get<{ Params: { id: string; taskId: string } }>("/api/sessions/:id/tasks/:taskId", async (request, reply) => {
     if (!dependencies.backgroundTasks) return reply.code(501).send({ error: "Background tasks are not enabled" });
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     const task = dependencies.backgroundTasks.get(request.params.taskId);
     // 校验任务归属：taskId 熵低，不校验即可跨会话读任务输出
     if (!task || task.sessionId !== request.params.id) return reply.code(404).send({ error: "Task not found" });
@@ -434,7 +438,7 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
   // 手动启动子代理（WebUI 发起）：校验与并发登记同步完成，运行 detachment，
   // 生命周期经与 subagent 相同的 subagent.started/progress/finished 事件跟踪（started 带 manual: true）。
   app.post<{ Params: { id: string }; Body: { prompt?: string; agent?: string } }>("/api/sessions/:id/subagents", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     const body = request.body;
     const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
     if (!prompt) return reply.code(400).send({ error: "prompt must be a non-empty string" });
@@ -459,7 +463,7 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
 
   // 子代理转录：runSubAgent 落盘 <contextRoot>/subagents/<taskId>.json，taskId 限定 uuid 防路径穿越
   app.get<{ Params: { id: string; taskId: string } }>("/api/sessions/:id/subagents/:taskId", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(request.params.taskId)) {
       return reply.code(400).send({ error: "taskId must be a uuid" });
     }

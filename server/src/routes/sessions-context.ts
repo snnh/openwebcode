@@ -24,7 +24,7 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
 
 
   app.get<{ Params: { id: string } }>("/api/sessions/:id/skills", async (request, reply) => {
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const skills = dependencies.skills ? await dependencies.skills.listFor(session.cwd) : [];
     return { skills: skills.map(({ name, description, source }) => ({ name, description, source })) };
@@ -32,7 +32,7 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
 
 
   app.put<{ Params: { id: string }; Body: SessionConfigBody }>("/api/sessions/:id/config", async (request, reply) => {
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     // 运行中允许热切「每轮实时读取」的字段：权限类（permissionMode/reviewModel，由
     // authorizeTool 每次工具调用实时读取）+ 模型类（provider/model/thinking/effort，主循环
@@ -245,7 +245,7 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
 
   /** 会话执行级别透出：最近一次 configureSession 时 core 上报的 sandboxCapability/sandboxReason；无记录返回空对象。 */
   app.get<{ Params: { id: string } }>("/api/sessions/:id/sandbox-status", async (request, reply) => {
-    const session = await sessions.get(request.params.id);
+    const session = await sessions.getMeta(request.params.id);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const status = core.sandboxStatusFor?.(request.params.id);
     const effective = core.effectivePolicyForSession?.(request.params.id);
@@ -282,7 +282,7 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
   });
 
   app.put<{ Params: { id: string }; Body: BudgetBody }>("/api/sessions/:id/context/budget", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     if (agent.isRunning(request.params.id)) {
       return reply.code(409).send({ error: "Session is running; update its budget when it is idle" });
     }
@@ -315,7 +315,7 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
     return ledger;
   });
   app.put<{ Params: { id: string }; Body: ContextPolicyUpdate }>("/api/sessions/:id/context/policy", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     // 驱逐策略是 context-saver 扩展能力：宿主存在且扩展被禁用时拒绝（宿主缺省按默认开启处理，与 agent 循环一致）
     if (dependencies.extensions && !dependencies.extensions.isEnabled("context-saver")) return reply.code(409).send({ error: "context-saver extension is disabled" });
     if (agent.isRunning(request.params.id)) return reply.code(409).send({ error: "Session is running; update context policy when it is idle" });
@@ -329,7 +329,7 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
     }
   });
   app.put<{ Params: { id: string }; Body: { pins?: string[]; excludes?: string[] } }>("/api/sessions/:id/context/selection", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     // 选择性上下文（pin/排除）是 context-saver 扩展能力：扩展禁用时拒绝
     if (dependencies.extensions && !dependencies.extensions.isEnabled("context-saver")) return reply.code(409).send({ error: "context-saver extension is disabled" });
     if (agent.isRunning(request.params.id)) return reply.code(409).send({ error: "Session is running; update context selection when it is idle" });
@@ -343,7 +343,7 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
     }
   });
   app.put<{ Params: { id: string }; Body: { enabled?: boolean; budget?: number | null } }>("/api/sessions/:id/context/repo-map", async (request, reply) => {
-    if (!(await sessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     if (agent.isRunning(request.params.id)) return reply.code(409).send({ error: "Session is running; update repo map settings when it is idle" });
     if (request.body?.enabled !== undefined && typeof request.body.enabled !== "boolean") {
       return reply.code(400).send({ error: "enabled must be a boolean" });
@@ -371,7 +371,7 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
     if (!indexManager) return reply.code(501).send({ error: "Symbol index is not enabled" });
     const sessionId = request.query.sessionId;
     if (!sessionId) return reply.code(400).send({ error: "sessionId query parameter is required" });
-    const session = await sessions.get(sessionId);
+    const session = await sessions.getMeta(sessionId);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     return indexManager.status(sessionId, session.cwd);
   });
@@ -380,7 +380,7 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
     if (!indexManager) return reply.code(501).send({ error: "Symbol index is not enabled" });
     const sessionId = request.body?.sessionId;
     if (!sessionId) return reply.code(400).send({ error: "sessionId is required" });
-    const session = await sessions.get(sessionId);
+    const session = await sessions.getMeta(sessionId);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     try {
       const { jobId } = await indexManager.rebuild(sessionId, session.cwd);
@@ -395,7 +395,7 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
     if (!indexManager) return reply.code(501).send({ error: "Symbol index is not enabled" });
     const sessionId = request.body?.sessionId;
     if (!sessionId) return reply.code(400).send({ error: "sessionId is required" });
-    const session = await sessions.get(sessionId);
+    const session = await sessions.getMeta(sessionId);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const cancelled = await indexManager.cancel(sessionId, session.cwd);
     if (!cancelled) return reply.code(409).send({ error: "No index rebuild is running for this workspace" });
@@ -406,7 +406,7 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
     if (!indexManager) return reply.code(501).send({ error: "Symbol index is not enabled" });
     const sessionId = request.query.sessionId;
     if (!sessionId) return reply.code(400).send({ error: "sessionId query parameter is required" });
-    const session = await sessions.get(sessionId);
+    const session = await sessions.getMeta(sessionId);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const query = request.query.q?.trim() ?? "";
     const kind = request.query.kind?.trim() || undefined;
@@ -436,7 +436,7 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
     if (!indexManager) return reply.code(501).send({ error: "Symbol index is not enabled" });
     const sessionId = request.query.sessionId;
     if (!sessionId) return reply.code(400).send({ error: "sessionId query parameter is required" });
-    const session = await sessions.get(sessionId);
+    const session = await sessions.getMeta(sessionId);
     if (!session) return reply.code(404).send({ error: "Session not found" });
     const query = request.query.q?.trim() ?? "";
     const parsedLimit = request.query.limit === undefined ? undefined : Number(request.query.limit);

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AgentRunner } from "../src/agent/agent-runner.js";
 import { RunStore, type AgentRunSnapshot } from "../src/agent/run-store.js";
 import { PricingCatalog } from "../src/cost/pricing-catalog.js";
+import { ContextManager } from "../src/context/context-manager.js";
 import { EventBus, type AppEvent } from "../src/events/event-bus.js";
 import { ProviderRegistry, type Provider } from "../src/providers/provider.js";
 import { SessionStore } from "../src/sessions/session-store.js";
@@ -73,6 +74,28 @@ describe("计划批准切换 code 模式", () => {
     const after = await sessions.getMeta(session.id);
     expect(after?.agentMode).toBeUndefined(); // 已退出 plan（code 不落盘）
     expect(after).toMatchObject({ fallbackModels: [{ provider: "fallback", model: "fallback-model" }], sshCredentials: true });
+  });
+});
+
+describe("预算暂停终态", () => {
+  it("预算耗尽时以 run.budget_paused 收尾，而不是 completed", async () => {
+    const provider: Provider = {
+      name: "budget",
+      async *streamChat() {
+        throw new Error("provider must not be called after the budget is exhausted");
+      },
+    };
+    const { sessions, session, runner, observed } = await makeRunner({ prefix: "owc-run-budget-", provider });
+    const context = new ContextManager(sessions.contextRoot(session.id));
+    await context.updateBudget({ maxSessionTokens: 1 });
+    await context.recordUsage({ inputTokens: 1, outputTokens: 0, cacheRead: 0, cacheWrite: 0 });
+
+    await runner.run(session.id, "预算已耗尽");
+
+    const run = await runner.getRun(session.id);
+    expect(run?.state).toBe("budget_paused");
+    expect(observed.some((event) => event.type === "run.budget_paused")).toBe(true);
+    expect(observed.some((event) => event.type === "run.completed")).toBe(false);
   });
 });
 

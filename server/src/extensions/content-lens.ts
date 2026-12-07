@@ -34,7 +34,7 @@ export class ContentLensService {
 
   async explain(sessionId: string, text: string, targetLanguage: string): Promise<{ text: string }> {
     if (!this.fastModel.configured) throw new Error("快速模型未配置，内容透镜无法解析");
-    if (!(await this.sessions.get(sessionId))) throw new Error("Session not found");
+    if (!(await this.sessions.getMeta(sessionId))) throw new Error("Session not found");
     const selected = text.trim();
     if (!selected || selected.length > 200) throw new Error("选中文本长度必须为 1–200 字符");
     const completion = await this.fastModel.complete({

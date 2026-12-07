@@ -154,7 +154,7 @@ export function registerMiscRoutes(app: FastifyInstance, ctx: RouteContext): voi
   app.post<{ Body: ExecRequest }>("/api/exec", async (request, reply) => {
     if (managedSyncingSessions.has(request.body.sessionId)) return reply.code(409).send({ error: "Managed workspace sync is in progress" });
     if (managedCheckpointingSessions.has(request.body.sessionId)) return reply.code(409).send({ error: "Managed workspace checkpoint is in progress" });
-    const session = await sessions.get(request.body.sessionId);
+    const session = await sessions.getMeta(request.body.sessionId);
     const releaseWorkspace = session ? acquireManagedWorkspaceUse(session) : (() => undefined);
     if (!releaseWorkspace) return reply.code(409).send({ error: "Managed workspace checkpoint or sync is in progress" });
     try {
