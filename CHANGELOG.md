@@ -6,7 +6,7 @@
 
 ### 工程
 
-- **`@snnh/llm-api` 升级到 0.2.1**：依赖固定到 `3afeba3`。适配 provider id 约束（中文直接使用，含空格等字符的配置名生成稳定内部 id）、`retry.maxAttempts` 改为包含首次请求的总尝试次数（`1` 表示不重试），并移除库内重复的思考能力声明；OWC 的请求体构造、重试与错误分类行为保持不变。
+- **`@snnh/llm-api` 升级到 0.3.1**：依赖固定到 `bb5b0d4`。rawBody 请求迁移到 `RawBodyChatRequest`，保留 provider id 兼容映射；补充 `RATE_LIMITED`、`QUOTA_EXHAUSTED`、`INVALID_TOOL_ARGUMENTS` 错误映射，并继续以 `done.stopReason="error"` 表达截断流；OWC 的请求体构造、重试与错误分类行为保持不变。
 
 ## [1.20.0] - 2026-12-05
 

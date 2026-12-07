@@ -19,7 +19,7 @@
     "@fastify/compress": "^8.3.1",
     "@fastify/static": "^10.1.0",
     "@fastify/websocket": "^11.2.0",
-    "@snnh/llm-api": "git+https://github.com/snnh/llm-api.git#3afeba342077b55a050855a21bb42eea82b327ea",
+    "@snnh/llm-api": "git+https://github.com/snnh/llm-api.git#bb5b0d4dec5ccf295cae96a94122d7ae15e94ec6",
     "fastify": "^5.6.2",
     "undici": "^8.9.0",
     "ws": "8.21.0",

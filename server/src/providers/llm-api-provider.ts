@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createLLM, isLLMError, type ChatRequest, type LLM, type LLMEvent, type LLMConfig } from "@snnh/llm-api";
+import { createLLM, isLLMError, type LLM, type LLMEvent, type LLMConfig, type RawBodyChatRequest } from "@snnh/llm-api";
 import { getUserAgent } from "../user-agent.js";
 import { buildAnthropicBody, type AnthropicProviderOptions } from "./anthropic-request.js";
 import { buildGeminiBody, normalizeGeminiBaseURL } from "./gemini-request.js";
@@ -9,7 +9,7 @@ import { buildOpenAICompatibleBody, type OpenAICompatibleProviderOptions } from 
 import { buildOpenAIResponsesBody, type OpenAIResponsesProviderOptions } from "./openai-responses-provider.js";
 import { encodeTextSignatureV1 } from "./responses-replay.js";
 
-/** llm-api 0.2.1 的 provider id 接受 ASCII 与 CJK；OWC 配置名还允许空格等字符。 */
+/** llm-api 0.3.1 的 provider id 接受 ASCII 与 CJK；OWC 配置名还允许空格等字符。 */
 const LLM_API_ID = /^[A-Za-z0-9._:/\-\u3007\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]{1,64}$/;
 
 /** 把用户可见的配置名稳定映射为库内合法 id，注册表仍使用原始名称。 */
@@ -142,11 +142,9 @@ export class LLMApiProvider implements Provider {
 
   async *streamChat(request: StreamChatRequest): AsyncIterable<ProviderEvent> {
     const body = this.body(request);
-    const chat: ChatRequest = {
+    const chat: RawBodyChatRequest = {
       model: request.model,
       provider: this.apiProviderId,
-      messages: [],
-      tools: [],
       rawBody: body,
       headers: { "user-agent": getUserAgent() },
       signal: request.signal,
@@ -173,8 +171,11 @@ export class LLMApiProvider implements Provider {
       case "tool_call":
       case "server_tool":
       case "web_search_call":
-      case "done":
         return event;
+      case "done":
+        // OWC 的 ProviderEvent 以 stopReason=error 表达截断；不向上透传新版的
+        // truncated 辅助字段，避免改变 turn 累加器与落盘事件形状。
+        return { type: "done", stopReason: event.stopReason };
       case "text_end":
         // Gemini 的 text_end.signature 是原生 thoughtSignature；Responses 则是 v1 item 签名。
         if (this.interfaceType === "gemini-generate-content") {
@@ -224,7 +225,9 @@ export class LLMApiProvider implements Provider {
         return classifyHttpError(error.status, error.message, error.retryAfterMs);
       }
       switch (error.code) {
+        case "RATE_LIMITED":
         case "QUOTA":
+        case "QUOTA_EXHAUSTED":
           return new ProviderError("rate_limit", error.message, true, error.retryAfterMs);
         case "MISSING_CREDENTIAL":
           return new ProviderError("authentication", error.message, false);
@@ -233,6 +236,7 @@ export class LLMApiProvider implements Provider {
         case "INVALID_CONFIG":
         case "UNSUPPORTED_FEATURE":
         case "UNKNOWN_MODEL":
+        case "INVALID_TOOL_ARGUMENTS":
           return new ProviderError("invalid_request", error.message, false);
         case "TRANSPORT":
           return streamStarted
