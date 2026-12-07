@@ -307,6 +307,29 @@ describe("LLMApiProvider transport", () => {
     })).not.toThrow();
   });
 
+  it("截断的工具参数映射为可重试 stream_interrupted", async () => {
+    const provider = new LLMApiProvider({
+      name: "truncated-tool",
+      interfaceType: "openai-chat-completions",
+      baseURL: "https://example.invalid/v1",
+      fetch: (async () => sse([
+        { choices: [{ delta: { tool_calls: [{ index: 0, id: "call_1", function: { name: "bash", arguments: "{\"cmd\":\"" } }] } }] },
+        "[DONE]",
+      ])) as typeof fetch,
+    });
+    await expect(collect(provider, request())).rejects.toMatchObject({ kind: "stream_interrupted", retryable: true });
+  });
+
+  it("429 额度耗尽映射为不可重试 quota", async () => {
+    const provider = new LLMApiProvider({
+      name: "quota-exhausted",
+      interfaceType: "openai-chat-completions",
+      baseURL: "https://example.invalid/v1",
+      fetch: (async () => new Response("insufficient quota", { status: 429, headers: { "retry-after": "2" } })) as typeof fetch,
+    });
+    await expect(collect(provider, request())).rejects.toMatchObject({ kind: "quota", retryable: false });
+  });
+
   it("429 映射为可重试 rate_limit，库内不叠加重试", async () => {
     let calls = 0;
     const provider = new LLMApiProvider({

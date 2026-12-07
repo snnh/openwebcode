@@ -35,6 +35,12 @@ export function agentErrorGuidance(error: Pick<AgentErrorPayload, "kind" | "retr
         settingsTab: "models",
         retryable: error.retryable === true,
       };
+    case "quota":
+      return {
+        hint: t("额度或余额不足：请充值、调整用量或切换模型服务商", "Quota or balance exhausted: top up, reduce usage, or switch model providers"),
+        settingsTab: "models",
+        retryable: false,
+      };
     case "rate_limit":
     case "overloaded":
       return {
@@ -65,6 +71,8 @@ export function agentErrorToastText(error: { kind?: AgentErrorPayload["kind"]; m
         return t("接口不存在，请检查 Base URL 或模型 ID", "endpoint not found; check the Base URL or model ID");
       case "invalid_request":
         return t("请求被拒绝，请检查模型与参数配置", "request rejected; check the model and parameter configuration");
+      case "quota":
+        return t("额度或余额不足", "quota or balance exhausted");
       case "rate_limit":
       case "overloaded":
         return t("服务限流/过载，可稍后重试", "rate-limited/overloaded; retry later");

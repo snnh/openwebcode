@@ -221,13 +221,24 @@ export class LLMApiProvider implements Provider {
     if (error instanceof Error && error.name === "AbortError") return error;
     if (isLLMError(error)) {
       if (error.code === "ABORTED") return new DOMException(error.message, "AbortError");
+      // 额度耗尽不是瞬时限流；必须在 HTTP status 归类前处理，否则 429/403 会
+      // 分别落成可重试 rate_limit / 不可重试 permission，丢失结构化原因。
+      if (error.code === "QUOTA_EXHAUSTED") {
+        return new ProviderError("quota", error.message, false, error.retryAfterMs, { cause: error });
+      }
+      // 工具参数被截断通常意味着流在工具块中途断开，值得按流中断重试；
+      // 真正的 JSON 非法（reason 不同）仍按不可重试的请求错误处理。
+      if (error.code === "INVALID_TOOL_ARGUMENTS") {
+        return error.reason === "tool-arguments-truncated"
+          ? new ProviderError("stream_interrupted", error.message, true, error.retryAfterMs, { cause: error })
+          : new ProviderError("invalid_request", error.message, false, undefined, { cause: error });
+      }
       if (error.status !== undefined) {
         return classifyHttpError(error.status, error.message, error.retryAfterMs);
       }
       switch (error.code) {
         case "RATE_LIMITED":
         case "QUOTA":
-        case "QUOTA_EXHAUSTED":
           return new ProviderError("rate_limit", error.message, true, error.retryAfterMs);
         case "MISSING_CREDENTIAL":
           return new ProviderError("authentication", error.message, false);
@@ -236,7 +247,6 @@ export class LLMApiProvider implements Provider {
         case "INVALID_CONFIG":
         case "UNSUPPORTED_FEATURE":
         case "UNKNOWN_MODEL":
-        case "INVALID_TOOL_ARGUMENTS":
           return new ProviderError("invalid_request", error.message, false);
         case "TRANSPORT":
           return streamStarted

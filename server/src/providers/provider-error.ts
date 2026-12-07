@@ -3,6 +3,7 @@ type ProviderErrorKind =
   | "permission"
   | "not_found"
   | "rate_limit"
+  | "quota"
   | "overloaded"
   | "network"
   | "stream_interrupted"

@@ -6,7 +6,7 @@
 
 ### 工程
 
-- **`@snnh/llm-api` 升级到 0.3.1**：依赖固定到 `bb5b0d4`。rawBody 请求迁移到 `RawBodyChatRequest`，保留 provider id 兼容映射；补充 `RATE_LIMITED`、`QUOTA_EXHAUSTED`、`INVALID_TOOL_ARGUMENTS` 错误映射，并继续以 `done.stopReason="error"` 表达截断流；OWC 的请求体构造、重试与错误分类行为保持不变。
+- **`@snnh/llm-api` 升级到 0.3.1**：依赖固定到 `bb5b0d4`。rawBody 请求迁移到 `RawBodyChatRequest`，保留 provider id 兼容映射；补充 `RATE_LIMITED`、`QUOTA_EXHAUSTED`、`INVALID_TOOL_ARGUMENTS` 错误映射，并继续以 `done.stopReason="error"` 表达截断流；截断的工具参数按流中断重试，额度耗尽单独归类为不可重试 `quota`。
 
 ## [1.20.0] - 2026-12-05
 
