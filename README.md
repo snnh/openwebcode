@@ -145,7 +145,7 @@ docker logs openwebcode | grep 访问链接
 - **四大协议原生支持**：Anthropic Messages、OpenAI Chat Completions、OpenAI Responses、Google Gemini 原生 `generateContent`（支持流式 SSE、思考配置、`thoughtSignature` / `functionCall.id` 原序回放及 `inlineData` 媒体结果）。
 - **灵活调度与容错**：
   - **热切换**：运行中随时切换模型与思考档，不打断在途请求，下一轮生效；
-  - **备选模型链**：最多配置 3 个备选模型，主模型遇限流/过载/超时/断流且重试耗尽后自动切换（鉴权或参数错误不切换）；
+  - **备选模型链**：最多配置 3 个备选模型，主模型遇限流/过载/超时/断流且重试耗尽后自动切换（鉴权、额度耗尽或参数错误不切换）；
   - **角色分工**：支持独立配置快速模型（摘要压缩、标题、翻译等旁路任务）及子代理四档角色模型（极致 / 平衡 / 快速 / 廉价）。
 - **Agent 预设**：支持在**经典**（默认，零侵入）、**精简**（OWC 原生精简提示词 + 工具白名单）、**拟态**（Claude Code / Kimi Code / ZCode / Codex / DSH Minimal）和**自定义**间切换（支持全局默认与会话覆盖，底层工具与权限链不变）。
 - **14 种联网搜索与抓取**：`web_search` / `web_fetch` 支持 Jina、Brave、Tavily、Bing、百度 AI 搜索（千帆）、SearXNG、Exa、LinkUp、Bocha、Firecrawl、ScrapingBee、ScraperAPI、ZenRows 与 Custom，Search/Fetch 可独立配置；OpenAI Responses 另支持服务商侧内置搜索。

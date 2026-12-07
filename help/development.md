@@ -161,11 +161,12 @@ core（ctest）：`test_protocol.py` / `test_fs.py` / `test_index_scan.py` / `te
 
 ### 加一个 LLM provider / 接口类型
 
-1. 模型调用统一走 `@snnh/llm-api`（`server/src/providers/llm-api-provider.ts`）：认证、超时、SSE 分帧、usage/error 归一由库负责；OWC 只保留协议请求体构造与事件映射。依赖以 git commit 固定，且库内提交了 `dist/` 以支持 `npm ci --ignore-scripts`；`npm ci` 通过 Git 拉取公开仓库，构建环境需安装 Git ≥ 2.25（git-shadow 快照创建使用 `--pathspec-from-file`）。
+1. 模型调用统一走 `@snnh/llm-api`（`server/src/providers/llm-api-provider.ts`）：认证、超时、SSE 分帧、usage/error 归一由库负责；OWC 只保留协议请求体构造与事件映射。rawBody 请求使用 `RawBodyChatRequest`，普通请求的 `messages` 必填。依赖以 git commit 固定，且库内提交了 `dist/` 以支持 `npm ci --ignore-scripts`；`npm ci` 通过 Git 拉取公开仓库，构建环境需安装 Git ≥ 2.25（git-shadow 快照创建使用 `--pathspec-from-file`）。
 2. 新接口类型先在 `@snnh/llm-api` 增加 adapter（`src/*.ts` + `types.ts`），再给 `LLMApiProvider` 增加请求体构造分支；Gemini 原生的请求体在 `providers/gemini-request.ts`（含 thinking/tool 签名回放与 functionResponse 配对）。`Provider` 接口（`name` + `streamChat(req): AsyncIterable<ProviderEvent>`）与事件类型见 `providers/provider.ts`。
 3. 装配在 `provider-profiles-runtime.ts`：按服务商配置的 `interfaceType` 实例化 `LLMApiProvider` 并 `providers.register(...)`。新接口类型要同步加进 `provider-profiles.ts` 的 `ModelInterfaceType` 校验和设置页下拉。
 4. 配置项走 `settings-service.ts` 的 `FIELDS` 声明式（group/label/env/validate/restartRequired）。
 5. 测试：协议请求体可在 `anthropic-request.ts` / `openai-compatible-provider.ts` / `openai-responses-provider.ts` / `gemini-request.ts` 的纯函数上断言；传输/事件边界用 `test/llm-api-provider.test.ts` 的 fake fetch。
+6. 错误映射：`LLMApiProvider.mapError` 把 `QUOTA_EXHAUSTED` 归为不可重试 `quota`，把 `reason="tool-arguments-truncated"` 的 `INVALID_TOOL_ARGUMENTS` 归为可重试 `stream_interrupted`；新增 `ProviderErrorKind` 时同步 `web/src/lib/contracts/misc.ts` 的 `AgentErrorKind` 与错误卡提示。
 
 ### 加一个快照后端
 
