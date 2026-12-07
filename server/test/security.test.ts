@@ -59,6 +59,24 @@ describe("remote listener security", () => {
     expect(strict).toMatchObject({ host: "0.0.0.0", allowedOrigins: ["https://owc.example.test"] }); expect(strict.autoAllowSameOrigin).toBeUndefined();
   });
 
+  it("退出登录同时清除 access token 与 TOTP cookie", async () => {
+    const token = "l".repeat(32);
+    const { app } = await securityApp({ auth: { accessToken: token, allowedOrigins: [] } });
+    try {
+      const bootstrap = await app.inject({ method: "GET", url: `/?token=${encodeURIComponent(token)}` });
+      const cookie = String(bootstrap.headers["set-cookie"]).split(";", 1)[0];
+      const response = await app.inject({ method: "POST", url: "/api/auth/logout", headers: { cookie } });
+      expect(response.statusCode).toBe(200);
+      const setCookie = Array.isArray(response.headers["set-cookie"])
+        ? response.headers["set-cookie"]
+        : [String(response.headers["set-cookie"])];
+      expect(setCookie.join("\n")).toContain("owc_access_token=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
+      expect(setCookie.join("\n")).toContain("owc_totp_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
+    } finally {
+      await app.close();
+    }
+  });
+
   it("每个 API 路由都要 token；bootstrap cookie 放行；WS 另判 Origin", async () => {
     const token = `${"t".repeat(30)};=`;
     const { app } = await securityApp({ auth: { accessToken: token, allowedOrigins: ["https://owc.example.test"] } });

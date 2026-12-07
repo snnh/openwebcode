@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import type { Session } from "../lib/contracts";
 import { api } from "../lib/api";
+import { sessionStore } from "../app/session-store";
 import { ui, uiStore } from "../app/ui-store";
 import { SessionsView } from "../workbench/SessionsView";
 import { makeSession as makeFixtureSession } from "./helpers/fixtures";
@@ -24,6 +25,7 @@ beforeEach(() => {
   vi.restoreAllMocks();
   window.localStorage.clear();
   uiStore.set({ sessionId: undefined, newSessionOpen: false, settingsOpen: false, deleteTarget: undefined, notice: undefined, notifications: [] });
+  sessionStore.set({ agentStates: {}, attention: {} });
 });
 describe("SessionsView 列表与选中", () => {
   it("渲染置顶在前、仅 streaming 计运行中、待回答角标、点击回调；加载中/空态/无匹配三态与搜索过滤且 Esc 清空", () => {
@@ -46,6 +48,16 @@ describe("SessionsView 列表与选中", () => {
     fireEvent.change(search, { target: { value: "不存在" } }); expect(screen.getByText("无匹配会话")).toBeInTheDocument();
     fireEvent.keyDown(search, { key: "Escape" }); expect(screen.getByText("修 bug")).toBeInTheDocument();
   });
+  it("生产路径无 props 时从 sessionStore 合并读取运行/待回答状态", async () => {
+    sessionStore.set({ agentStates: { a: "streaming" }, attention: { a: { permissions: 1, interactions: 0 } } });
+    renderWithClient(<SessionsView sessions={[session("a")]} onSelect={noop} />);
+    expect(screen.getByRole("status", { name: "运行中" })).toBeInTheDocument();
+    expect(screen.getByTitle("等待你操作：待批准 1")).toHaveTextContent("1");
+    sessionStore.set({ agentStates: { a: "idle" }, attention: {} });
+    await waitFor(() => expect(screen.queryByRole("status", { name: "运行中" })).toBeNull());
+    expect(screen.queryByTitle("等待你操作：待批准 1")).toBeNull();
+  });
+
   it("重命名 Enter 提交 trim 后标题、Esc 不调；置顶与取消置顶调 patch；工具栏删除确认/新建/设置/主题持久化", async () => {
     const patch = vi.spyOn(api, "patchSession").mockResolvedValue(session("a"));
     renderView([session("a", { title: "旧标题" }), session("b", { title: "已置顶", pinned: true })]);

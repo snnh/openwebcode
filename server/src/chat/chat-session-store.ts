@@ -6,7 +6,7 @@ import { chmodPrivate, ensureDirWithMode, isMissing } from "../fs-utils.js";
 import { monotonicTimestamp } from "../monotonic-clock.js";
 import { activePathMessages } from "../sessions/session-tree.js";
 import { deriveTitleFromMessages, mapWithConcurrency, serializeByKey, titleFromContent } from "../sessions/store-utils.js";
-import { readAllMessages, readMessagesBefore, readMessagesHead, readMessagesTail, sweepIdleMessageIndexes } from "../sessions/message-reader.js";
+import { readAllMessages, readMessageAncestorIds, readMessagesBefore, readMessagesByIds, readMessagesHead, readMessagesTail, sweepIdleMessageIndexes } from "../sessions/message-reader.js";
 import { isCacheEntryIdle } from "../cache-policy.js";
 import type { ChatMessage, MessageContent } from "../sessions/types.js";
 import type { ChatSessionMeta, ChatShare } from "./chat-types.js";
@@ -40,6 +40,16 @@ interface MessagesCacheEntry {
   messages: ChatMessage[];
 }
 
+/** 分支会话的活动路径 id 缓存（按文件指纹 + activeLeaf 校验；只存 id，不额外持有消息对象）。 */
+interface ActivePathCacheEntry {
+  leafId: string;
+  size: number;
+  mtimeMs: number;
+  ctimeMs: number;
+  lastAccess: number;
+  ids: string[];
+}
+
 /**
  * 聊天会话存储：<dataDir>/chat-sessions/<uuid>/{meta.json, messages.jsonl}。
  * 简化版 SessionStore：无沙盒/账本/恢复标记，保留原子写、NDJSON 串行追加
@@ -52,6 +62,9 @@ export class ChatSessionStore {
 
   /** messagesCache 的累计权重（与逐出纪律同步维护）。 */
   private messagesCacheBytes = 0;
+
+  /** 分支会话活动路径 id 缓存：避免每次向前分页都整表解析旧分支。 */
+  private readonly activePathCaches = new Map<string, ActivePathCacheEntry>();
 
   /** appendMessage 的每会话串行化链：并发追加大消息时底层多次 write 可能交织坏行。 */
   private readonly appendChains = new Map<string, Promise<void>>();
@@ -136,6 +149,7 @@ export class ChatSessionStore {
 
   async delete(id: string): Promise<void> {
     this.dropMessagesCache(id);
+    this.activePathCaches.delete(id);
     await rm(this.sessionPath(id), { recursive: true, force: true });
   }
 
@@ -169,6 +183,7 @@ export class ChatSessionStore {
     };
     const appendedLine = `${JSON.stringify(message)}\n`;
     await appendFile(this.messagesPath(id), appendedLine, "utf8");
+    this.activePathCaches.delete(id);
     await this.noteAppendedMessage(id, message, Buffer.byteLength(appendedLine, "utf8"));
     meta.updatedAt = now;
     meta.activeLeafId = message.id;
@@ -197,14 +212,29 @@ export class ChatSessionStore {
   /** 活动分支的尾部/向前分页；beforeId 不在当前分支时返回空页，避免跨分支串联。 */
   async getActiveMessagesPage(id: string, limit: number, beforeId?: string): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
     const meta = await this.readMeta(id);
+    const file = this.messagesPath(id);
     // 新建会话在首次 checkout/retry 之前是单条线性路径：直接走字节索引分页，
-    // 不再为了取一页而解析整份 messages.jsonl。分支会话（含旧会话缺标记）走全量活动路径。
+    // 不再为了取一页而解析整份 messages.jsonl。
     if (meta.branched === false) {
-      const file = this.messagesPath(id);
       const page = beforeId === undefined
         ? await readMessagesTail<ChatMessage>(file, limit)
         : await readMessagesBefore<ChatMessage>(file, beforeId, limit);
       return { messages: page.messages, hasMore: page.hasMore };
+    }
+    // 分支会话只沿 parentId 读取活动链：旧分支留在 JSONL，但不参与分页。
+    // 活动链 id 缓存按文件指纹失效；缓存不可用（旧日志缺 rootId/父链断裂）时回退整表投影。
+    if (meta.branched === true && meta.rootId !== undefined && meta.activeLeafId !== undefined) {
+      const ids = await this.activePathIds(id, meta.rootId, meta.activeLeafId);
+      if (ids !== undefined) {
+        const end = beforeId === undefined ? ids.length : ids.indexOf(beforeId);
+        if (end < 0) return { messages: [], hasMore: false };
+        const start = Math.max(0, end - limit);
+        const pageIds = ids.slice(start, end);
+        const messages = await readMessagesByIds<ChatMessage>(file, pageIds);
+        if (messages !== undefined && messages.length === pageIds.length) {
+          return { messages, hasMore: start > 0 };
+        }
+      }
     }
     const messages = await this.getActiveMessages(id);
     const end = beforeId === undefined ? messages.length : messages.findIndex((message) => message.id === beforeId);
@@ -212,6 +242,41 @@ export class ChatSessionStore {
     const start = Math.max(0, end - limit);
     return { messages: messages.slice(start, end), hasMore: start > 0 };
   }
+
+  /** 活动链 id（root→leaf）缓存；文件变化/会话切换时按指纹重建。 */
+  private async activePathIds(id: string, rootId: string, leafId: string): Promise<string[] | undefined> {
+    const file = this.messagesPath(id);
+    let info: Awaited<ReturnType<typeof stat>>;
+    try {
+      info = await stat(file);
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+      return undefined;
+    }
+    const cached = this.activePathCaches.get(id);
+    if (cached && cached.leafId === leafId && cached.size === info.size
+      && cached.mtimeMs === info.mtimeMs && cached.ctimeMs === info.ctimeMs) {
+      cached.lastAccess = Date.now();
+      this.activePathCaches.delete(id);
+      this.activePathCaches.set(id, cached);
+      return cached.ids;
+    }
+    const chain = await readMessageAncestorIds(file, leafId, rootId);
+    if (!chain.leafFound || !chain.complete || chain.ids[0] !== rootId) return undefined;
+    this.activePathCaches.set(id, {
+      leafId,
+      size: info.size,
+      mtimeMs: info.mtimeMs,
+      ctimeMs: info.ctimeMs,
+      lastAccess: Date.now(),
+      ids: chain.ids,
+    });
+    while (this.activePathCaches.size > cacheLimits().chatEntries) {
+      this.activePathCaches.delete(this.activePathCaches.keys().next().value!);
+    }
+    return chain.ids;
+  }
+
 
   /** patch.share 显式传 undefined 表示撤销分享（删除该键而非落盘 undefined）。 */
   async updateMeta(id: string, patch: Partial<Omit<ChatSessionMeta, "share">> & { share?: ChatShare | undefined }): Promise<ChatSessionMeta> {
@@ -265,6 +330,7 @@ export class ChatSessionStore {
     meta.activeLeafId = messageId;
     meta.branched = true;
     meta.updatedAt = new Date().toISOString();
+    this.activePathCaches.delete(id);
     await this.writeMeta(meta);
     return meta;
   }
@@ -283,6 +349,7 @@ export class ChatSessionStore {
     else delete meta.activeLeafId;
     meta.branched = true;
     meta.updatedAt = new Date().toISOString();
+    this.activePathCaches.delete(id);
     await this.writeMeta(meta);
     return meta;
   }
@@ -352,6 +419,7 @@ export class ChatSessionStore {
     const evicted = this.messagesCache.size;
     this.messagesCache.clear();
     this.messagesCacheBytes = 0;
+    this.activePathCaches.clear();
     return evicted;
   }
 
@@ -363,6 +431,10 @@ export class ChatSessionStore {
       || (this.messagesCacheBytes > cacheLimits().chatTotalBytes && this.messagesCache.size > 1)
     ) {
       this.dropMessagesCache(this.messagesCache.keys().next().value!);
+      evicted++;
+    }
+    while (this.activePathCaches.size > cacheLimits().chatEntries) {
+      this.activePathCaches.delete(this.activePathCaches.keys().next().value!);
       evicted++;
     }
     return evicted;
@@ -377,6 +449,11 @@ export class ChatSessionStore {
     for (const [id, entry] of this.messagesCache) {
       if (!isCacheEntryIdle(entry.lastAccess, now)) continue;
       this.dropMessagesCache(id);
+      evicted += 1;
+    }
+    for (const [id, entry] of this.activePathCaches) {
+      if (!isCacheEntryIdle(entry.lastAccess, now)) continue;
+      this.activePathCaches.delete(id);
       evicted += 1;
     }
     return evicted;

@@ -69,7 +69,12 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: RouteContext): voi
   });
   app.post("/api/auth/logout", async (request, reply) => {
     totp?.revokeTicket(totpTicketOf(request));
-    reply.header("set-cookie", "owc_totp_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
+    // 同时清掉 TOTP 票据与远程访问 token cookie：后者也会让 /api/auth/status
+    // 与全部 API 继续通过认证，只清 TOTP cookie 会让退出登录实际失效。
+    reply.header("set-cookie", [
+      secureCookie(request, "owc_totp_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"),
+      secureCookie(request, "owc_access_token=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"),
+    ]);
     return { ok: true };
   });
 }

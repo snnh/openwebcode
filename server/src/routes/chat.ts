@@ -171,19 +171,32 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
     const { sessionId } = params;
     const runId = randomUUID();
     let startError: unknown;
+    // 总时长兜底（可配置；0 = 不限）：只中止本次 run，不把长工具误判成用户停止。
+    // 工具/Provider 仍需各自响应 combinedSignal；看门狗负责最坏情况下的会话占用释放。
+    const timeoutMs = dependencies.chatRunTimeoutMs?.() ?? 0;
+    const controller = new AbortController();
+    let timedOut = false;
+    let timeoutTimer: NodeJS.Timeout | undefined;
+    if (timeoutMs > 0) {
+      timeoutTimer = setTimeout(() => {
+        timedOut = true;
+        chatStreamSend(sessionId, { type: "error", runId, error: `Chat run timed out after ${timeoutMs}ms` });
+        controller.abort();
+      }, timeoutMs);
+      timeoutTimer.unref();
+    }
     const runParams: Parameters<ChatRunner["runChatMessage"]>[0] & ChatRunOptionalEvents = {
       sessionId,
       meta: params.meta,
-      // 不设总时长上限：长工具/长回答不应在 5 分钟被静默当成用户停止；
-      // provider 流空闲超时仍由流式客户端按设置执行，用户可随时调用 /stop。
-      signal: new AbortController().signal,
+      signal: controller.signal,
       ...(params.images && params.images.length > 0 ? { images: params.images } : {}),
       onStarted: () => chatStreamSend(sessionId, { type: "started", runId }),
       onDelta: (text) => chatStreamSend(sessionId, { type: "delta", runId, text }),
       onThinkingDelta: (text) => chatStreamSend(sessionId, { type: "thinking_delta", runId, text }),
       onToolCall: (call) => chatStreamSend(sessionId, { type: "tool_call", runId, ...call }),
       onToolResult: (result) => chatStreamSend(sessionId, { type: "tool_result", runId, ...result }),
-      onStopped: () => chatStreamSend(sessionId, { type: "stopped", runId }),
+      // 超时已经发了 error；不要再补一个 stopped，避免前端把超时当成用户主动停止。
+      onStopped: () => { if (!timedOut) chatStreamSend(sessionId, { type: "stopped", runId }); },
       onPythonStatus: (status, detail) => chatStreamSend(sessionId, { type: "python_status", runId, status, ...(detail ? { detail } : {}) }),
     };
     let tracked: Promise<void>;
@@ -199,8 +212,11 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
         // 浏览器已收到 202，详细失败留在 server 日志与 SSE error 事件中
         params.log.error({ err: error, sessionId }, "Chat run failed after accepting message");
         chatStreamSend(sessionId, { type: "error", runId, error: errorMessage(error) });
+      }).finally(() => {
+        if (timeoutTimer) clearTimeout(timeoutTimer);
       });
     } catch (error) {
+      if (timeoutTimer) clearTimeout(timeoutTimer);
       if (errorMessage(error).includes("already running")) return "conflict";
       throw error;
     }
@@ -249,10 +265,13 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
     return reply.code(201).send(publicMeta(meta));
   });
 
-  app.get<{ Params: { id: string } }>("/api/chat/sessions/:id", async (request, reply) => {
+  // 缺省只返回元数据：设置面板等调用方只需要 meta，不应为打开一个面板解析整份消息文件。
+  // 需要全量消息的调用方可显式传 ?includeMessages=1；分页统一走 /messages。
+  app.get<{ Params: { id: string }; Querystring: { includeMessages?: string } }>("/api/chat/sessions/:id", async (request, reply) => {
     if (!chatSessions) return reply.code(503).send(chatUnavailable());
     const meta = await chatSessions.get(request.params.id);
     if (!meta) return reply.code(404).send({ error: "Session not found" });
+    if (request.query.includeMessages !== "1" && request.query.includeMessages !== "true") return publicMeta(meta);
     const messages = await chatSessions.getActiveMessages(request.params.id);
     return { ...publicMeta(meta), messages };
   });

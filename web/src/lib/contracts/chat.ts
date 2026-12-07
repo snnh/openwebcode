@@ -93,6 +93,7 @@ export interface ChatStreamEvent {
   stopReason?: string;
 }
 
+/** GET /api/chat/sessions/:id?includeMessages=1 的全量详情；缺省详情只返回 meta。 */
 export interface ChatSessionDetail extends ChatSessionMeta {
   messages: ChatMessage[];
 }

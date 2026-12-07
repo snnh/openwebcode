@@ -136,6 +136,8 @@ export interface ServerDependencies {
   chatConfig?: ChatConfigService;
   /** 聊天执行引擎（消息运行/停止/SSE 增量） */
   chatRunner?: ChatRunner;
+  /** Chat 单次运行总时长兜底（ms；0 = 不限）；缺省不设总超时。热读取。 */
+  chatRunTimeoutMs?: () => number;
   /** 聊天助手预设存储 */
   chatAssistants?: ChatAssistantStore;
   /** 聊天模式 Python 环境（uv venv） */

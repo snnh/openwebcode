@@ -48,7 +48,7 @@ export function TotpSection(): ReactElement {
   const logout = useMutation({
     mutationFn: api.logout,
     onSuccess: () => {
-      // 立即把 AuthGate 切回登录页；服务端票据已撤销，后续请求不会继续带有效凭据。
+      // 立即把 AuthGate 切回登录页；服务端票据与 access token cookie 已清除，后续请求不会继续带有效凭据。
       queryClient.setQueryData<AuthStatus>(AUTH_STATUS_QUERY_KEY, (previous) =>
         previous ? { ...previous, authenticated: false } : previous);
       void queryClient.invalidateQueries();

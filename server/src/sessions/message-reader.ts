@@ -11,6 +11,7 @@
 import { open, stat } from "node:fs/promises";
 import { isCacheEntryIdle } from "../cache-policy.js";
 import { cacheLimits } from "../cache-limits.js";
+import { INJECTION_MESSAGE_ID_PREFIX } from "./session-tree.js";
 
 interface MessagePage<T> {
   messages: T[];
@@ -40,6 +41,8 @@ interface MessageFileIndex {
   prefixTail: Buffer;
   lines: LineRef[];
   byId: Map<string, number>;
+  /** 索引内 inj: 前缀消息数；追加/重建时增量维护，读取 countInjections 时 O(1) 取得。 */
+  injectionCount: number;
 }
 
 const indexes = new Map<string, MessageFileIndex>();
@@ -55,16 +58,107 @@ export async function readMessagesTail<T>(
     const refs = index.lines.slice(Math.max(0, index.lines.length - limit));
     const lines = await readLines(filePath, refs);
     const { messages, recovery } = parsePage<T>(lines, true);
-    let injectionCount: number | undefined;
-    if (options?.countInjections) {
-      injectionCount = 0;
-      for (const id of index.byId.keys()) if (id.startsWith("inj:")) injectionCount += 1;
-    }
+    const injectionCount = options?.countInjections ? index.injectionCount : undefined;
     return { messages, hasMore: index.lines.length > limit, totalLines: index.lines.length, ...(injectionCount === undefined ? {} : { injectionCount }), recovery };
   } catch (error) {
     if (!isEnoent(error)) throw error;
     return { messages: [], hasMore: false, totalLines: 0, recovery: { state: "needs_repair", message: "messages.jsonl is missing" } };
   }
+}
+
+/**
+ * 从 leaf 沿 parentId 回溯活动路径的 id（root→leaf）。
+ * 只读取活动链上的记录，不解析旧分支；供聊天分支会话分页缓存使用。
+ * complete=false 表示链在到达 rootId 前中断/成环/损坏，调用方应回退整表活动路径。
+ */
+export async function readMessageAncestorIds(
+  filePath: string,
+  leafId: string,
+  rootId?: string,
+): Promise<{ ids: string[]; leafFound: boolean; complete: boolean }> {
+  try {
+    const index = await getIndex(filePath);
+    if (!index.byId.has(leafId)) return { ids: [], leafFound: false, complete: false };
+    const handle = await open(filePath, "r");
+    const ids: string[] = [];
+    const seen = new Set<string>();
+    let current: string | undefined = leafId;
+    let complete = false;
+    try {
+      while (current !== undefined) {
+        if (seen.has(current)) break;
+        seen.add(current);
+        const lineIndex = index.byId.get(current);
+        if (lineIndex === undefined) break;
+        let record: { id?: unknown; parentId?: unknown };
+        try {
+          record = JSON.parse(await readLineAt(handle, index.lines[lineIndex]!)) as typeof record;
+        } catch {
+          break;
+        }
+        if (typeof record.id !== "string" || record.id !== current) break;
+        ids.push(current);
+        if (rootId !== undefined && current === rootId) {
+          complete = true;
+          break;
+        }
+        if (typeof record.parentId !== "string" || record.parentId === "") {
+          // rootId 缺省时无父节点即视为根；显式 rootId 则必须命中才完整。
+          complete = rootId === undefined;
+          break;
+        }
+        current = record.parentId;
+      }
+    } finally {
+      await handle.close();
+    }
+    return { ids: ids.reverse(), leafFound: true, complete };
+  } catch (error) {
+    if (!isEnoent(error)) throw error;
+    return { ids: [], leafFound: false, complete: false };
+  }
+}
+
+/** 按 id 精确读取消息（保持 ids 顺序）；任一 id 缺失或记录损坏时返回 undefined 供调用方回退。 */
+export async function readMessagesByIds<T>(filePath: string, ids: readonly string[]): Promise<T[] | undefined> {
+  if (ids.length === 0) return [];
+  try {
+    const index = await getIndex(filePath);
+    const refs: LineRef[] = [];
+    for (const id of ids) {
+      const lineIndex = index.byId.get(id);
+      if (lineIndex === undefined) return undefined;
+      refs.push(index.lines[lineIndex]!);
+    }
+    const handle = await open(filePath, "r");
+    const messages: T[] = [];
+    try {
+      for (const ref of refs) {
+        try {
+          messages.push(JSON.parse(await readLineAt(handle, ref)) as T);
+        } catch {
+          return undefined;
+        }
+      }
+    } finally {
+      await handle.close();
+    }
+    return messages;
+  } catch (error) {
+    if (!isEnoent(error)) throw error;
+    return undefined;
+  }
+}
+
+async function readLineAt(handle: Awaited<ReturnType<typeof open>>, ref: LineRef): Promise<string> {
+  const bytes = Buffer.allocUnsafe(ref.length);
+  let read = 0;
+  while (read < ref.length) {
+    const result = await handle.read(bytes, read, ref.length - read, ref.start + read);
+    if (result.bytesRead === 0) throw new Error("messages.jsonl changed while reading a message");
+    read += result.bytesRead;
+  }
+  return bytes.toString("utf8");
 }
 
 export async function readMessagesBefore<T>(filePath: string, beforeId: string, limit: number = DEFAULT_PAGE_SIZE): Promise<MessagePage<T>> {
@@ -441,6 +535,7 @@ async function getIndex(filePath: string): Promise<MessageFileIndex> {
         cached.modifiedMs = info.mtimeMs;
         cached.changedMs = info.ctimeMs;
         cached.endsWithNewline = scan.endsWithNewline;
+        cached.injectionCount += scan.injectionCount;
         cached.prefixTail = await readTail(handle, info.size);
         cached.lastAccess = now;
         touchIndex(filePath, cached);
@@ -458,7 +553,7 @@ async function getIndex(filePath: string): Promise<MessageFileIndex> {
   const lines: LineRef[] = [];
   const byId = new Map<string, number>();
   const handle = await open(filePath, "r");
-  let scan: { endsWithNewline: boolean };
+  let scan: { endsWithNewline: boolean; injectionCount: number };
   let prefixTail: Buffer;
   try {
     scan = await scanRange(handle, 0, info.size, lines, byId);
@@ -478,13 +573,15 @@ async function getIndex(filePath: string): Promise<MessageFileIndex> {
     prefixTail,
     lines,
     byId,
+    injectionCount: scan.injectionCount,
   };
   touchIndex(filePath, built);
   return built;
 }
 
-async function scanRange(handle: Awaited<ReturnType<typeof open>>, start: number, end: number, lines: LineRef[], byId: Map<string, number>): Promise<{ endsWithNewline: boolean }> {
+async function scanRange(handle: Awaited<ReturnType<typeof open>>, start: number, end: number, lines: LineRef[], byId: Map<string, number>): Promise<{ endsWithNewline: boolean; injectionCount: number }> {
   const buffer = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+  let injectionCount = 0;
   // 跨块未完结的行分段暂存，遇到换行（或文件尾）才一次性拼接：超长单行
   //（内嵌 base64 截图）不再逐块 Buffer.concat 整体搬运，O(n²) 降为摊还 O(n)。
   let pending: Buffer[] = [];
@@ -504,7 +601,10 @@ async function scanRange(handle: Awaited<ReturnType<typeof open>>, start: number
     const id = bytes.length <= ID_PREFIX_BYTES
       ? extractId(bytes.toString("utf8"))
       : extractId(bytes.subarray(0, ID_PREFIX_BYTES).toString("utf8")) ?? extractId(bytes.toString("utf8"));
-    if (id) byId.set(id, lineIndex);
+    if (id) {
+      byId.set(id, lineIndex);
+      if (id.startsWith(INJECTION_MESSAGE_ID_PREFIX)) injectionCount += 1;
+    }
   };
   // 一行完结：bytes 为该行的完整字节（不含 \n），recordStart 为其文件偏移
   const finishLine = (tail: Buffer, tailOffset: number): void => {
@@ -543,7 +643,7 @@ async function scanRange(handle: Awaited<ReturnType<typeof open>>, start: number
     }
   }
   if (pendingLength) record(Buffer.concat(pending, pendingLength), pendingStart);
-  return { endsWithNewline: end === 0 || lastByte === 0x0a };
+  return { endsWithNewline: end === 0 || lastByte === 0x0a, injectionCount };
 }
 
 async function readTail(handle: Awaited<ReturnType<typeof open>>, end: number): Promise<Buffer> {

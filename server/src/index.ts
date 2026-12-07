@@ -588,6 +588,7 @@ const app = await buildServer({
   chatSessions,
   chatConfig: chatConfigService,
   chatRunner,
+  chatRunTimeoutMs: () => settings.effective().chatRunTimeoutMs,
   chatAssistants: chatAssistantStore,
   chatPythonEnv,
   // chat 会话删除后释放 "chat-python-<id>" 的 core 侧配置（与 core 同实例）

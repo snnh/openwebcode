@@ -1,7 +1,13 @@
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import type { AgentRunner } from "../src/agent/agent-runner.js";
+import { buildServer } from "../src/app.js";
+import type { CoreClient } from "../src/core-client.js";
+import { PricingCatalog } from "../src/cost/pricing-catalog.js";
+import { EventBus } from "../src/events/event-bus.js";
 import type { ProviderEvent, StreamChatRequest } from "../src/providers/provider.js";
 import { ProviderRegistry } from "../src/providers/provider.js";
+import { SessionStore } from "../src/sessions/session-store.js";
 import { ChatAssistantStore } from "../src/chat/chat-assistant-store.js";
 import { ChatConfigService } from "../src/chat/chat-config.js";
 import { ChatPythonEnv } from "../src/chat/chat-python-env.js";
@@ -66,11 +72,14 @@ describe("chat 会话存储：活动分支投影与分页", () => {
     expect(active.map((message) => message.id)).toContain(newAnswer.id);
     expect(active.at(-2)?.content).toEqual([{ type: "text", text: "追问 5" }]);
 
+    const activeMessagesSpy = vi.spyOn(store, "getActiveMessages");
     const tail = await store.getActiveMessagesPage(session.id, 4);
     expect(tail.messages).toEqual(active.slice(-4));
     expect(tail.hasMore).toBe(true);
     const older = await store.getActiveMessagesPage(session.id, 4, tail.messages[0]!.id);
     expect(older.messages).toEqual(active.slice(-8, -4));
+    // 分支会话分页沿 parentId 读活动链，不再整表投影旧分支。
+    expect(activeMessagesSpy).not.toHaveBeenCalled();
     const firstPage = await store.getActiveMessagesPage(session.id, 50);
     expect([firstPage.messages, firstPage.hasMore]).toEqual([active, false]);
     expect(await store.getActiveMessagesPage(session.id, 4, firstAnswer.id)).toEqual({ messages: [], hasMore: false });
@@ -110,6 +119,90 @@ describe("chat 会话整表缓存记账", () => {
 
     internals.touchMessagesCache(session.id, entry);
     expect(store.messagesCacheStats()).toEqual({ entries: 1, bytes: weight });
+  });
+});
+
+describe("Chat 详情接口消息读取边界", () => {
+  it("缺省详情只返回 meta，显式 includeMessages=1 才读取全量消息", async () => {
+    const root = await tempRoot("owc-chat-detail-");
+    const sessions = new SessionStore(path.join(root, "sessions"));
+    await sessions.initialize();
+    const chatSessions = new ChatSessionStore(root);
+    await chatSessions.initialize();
+    const pricing = new PricingCatalog(path.join(root, "pricing.json"));
+    await pricing.initialize();
+    const app = await buildServer({
+      core: {} as CoreClient,
+      sessions,
+      agent: { isRunning: () => false } as AgentRunner,
+      events: new EventBus(),
+      providers: new ProviderRegistry(),
+      pricing,
+      chatSessions,
+    });
+    try {
+      const session = await chatSessions.create({ provider: "stub", model: "stub" });
+      await chatSessions.appendMessage(session.id, "user", [{ type: "text", text: "hello" }]);
+      const metaOnly = await app.inject({ method: "GET", url: `/api/chat/sessions/${session.id}` });
+      expect(metaOnly.statusCode).toBe(200);
+      expect(metaOnly.json()).toMatchObject({ id: session.id });
+      expect(metaOnly.json()).not.toHaveProperty("messages");
+      const withMessages = await app.inject({ method: "GET", url: `/api/chat/sessions/${session.id}?includeMessages=1` });
+      expect(withMessages.statusCode).toBe(200);
+      expect(withMessages.json()).toMatchObject({ id: session.id, messages: [{ role: "user" }] });
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe("Chat 运行总时长兜底", () => {
+  it("超过配置的运行超时后中止 runner signal，并保留 202 语义", async () => {
+    const root = await tempRoot("owc-chat-timeout-");
+    const sessions = new SessionStore(path.join(root, "sessions"));
+    await sessions.initialize();
+    const chatSessions = new ChatSessionStore(root);
+    await chatSessions.initialize();
+    const pricing = new PricingCatalog(path.join(root, "pricing.json"));
+    await pricing.initialize();
+    let aborted = false;
+    const runChatMessage = vi.fn(async ({ signal }: { signal: AbortSignal }) => {
+      await new Promise<void>((resolve) => {
+        if (signal.aborted) resolve();
+        else signal.addEventListener("abort", () => resolve(), { once: true });
+      });
+      aborted = true;
+      return { assistantContent: [], stopReason: "stopped" };
+    });
+    const chatRunner = {
+      isRunning: () => false,
+      runChatMessage,
+      stopChatMessage: () => undefined,
+    } as unknown as ChatRunner;
+    const app = await buildServer({
+      core: {} as CoreClient,
+      sessions,
+      agent: { isRunning: () => false } as AgentRunner,
+      events: new EventBus(),
+      providers: new ProviderRegistry(),
+      pricing,
+      chatSessions,
+      chatRunner,
+      chatRunTimeoutMs: () => 20,
+    });
+    try {
+      const session = await chatSessions.create({ provider: "stub", model: "stub" });
+      const response = await app.inject({
+        method: "POST",
+        url: `/api/chat/sessions/${session.id}/messages`,
+        payload: { text: "hello" },
+      });
+      expect(response.statusCode).toBe(202);
+      await vi.waitFor(() => expect(aborted).toBe(true), { timeout: 1_000 });
+      expect(runChatMessage).toHaveBeenCalledTimes(1);
+    } finally {
+      await app.close();
+    }
   });
 });
 

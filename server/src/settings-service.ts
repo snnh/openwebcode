@@ -6,7 +6,7 @@ import path from "node:path";
 import { writeUtf8Atomically } from "./atomic-file.js";
 import { ensureDirWithMode } from "./fs-utils.js";
 import type { AgentRunner } from "./agent/agent-runner.js";
-import { loadConfig, parseOriginList, defaultCorePath, SNAPSHOT_BACKENDS, type ServerConfig, type SnapshotBackendName } from "./config.js";
+import { loadConfig, parseOriginList, defaultCorePath, DEFAULT_CHAT_RUN_TIMEOUT_MS, MAX_CHAT_RUN_TIMEOUT_MS, SNAPSHOT_BACKENDS, type ServerConfig, type SnapshotBackendName } from "./config.js";
 import { MAX_SYNC_INTERVAL_MINUTES } from "./remote-sync-scheduler.js";
 import { DEFAULT_CORE_REQUEST_TIMEOUT_MS, DEFAULT_EXEC_TIMEOUT_MS, MAX_EXEC_TIMEOUT_MS } from "./exec-timeout.js";
 import type { CoreClientLike } from "./core-client.js";
@@ -247,6 +247,12 @@ function requireNoProxyList(value: SettingValue): void {
 function requireExecTimeoutMs(value: SettingValue): void {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > MAX_EXEC_TIMEOUT_MS) {
     throw new SettingsValidationError(`命令超时需为 0–${MAX_EXEC_TIMEOUT_MS} 的整数毫秒（0 = 不限）`);
+  }
+}
+
+function requireChatRunTimeoutMs(value: SettingValue): void {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > MAX_CHAT_RUN_TIMEOUT_MS) {
+    throw new SettingsValidationError(`Chat 运行超时需为 0–${MAX_CHAT_RUN_TIMEOUT_MS} 的整数毫秒（0 = 不限）`);
   }
 }
 
@@ -499,6 +505,7 @@ const FIELDS: FieldSpec[] = [
   { key: "compactionThresholdPercent", group: "context", label: "自动压缩水位（%）", type: "number", env: "OWC_COMPACTION_THRESHOLD_PERCENT", defaultValue: 85, restartRequired: false, fromEnv: envCompactionThresholdPercent, validate: requireCompactionThresholdPercent, description: "上下文占用达到该水位时自动压缩（50–100）；建议压缩水位为该值减 15 个百分点；100 表示关闭阈值型强制压缩（Provider 上下文溢出时仍会触发一次安全压缩）。核心安全网，不随 context-saver 扩展开关" },
   { key: "compactMaxTokens", group: "context", label: "压缩输出上限（tokens）", type: "number", env: "OWC_COMPACT_MAX_TOKENS", defaultValue: 65536, restartRequired: false, fromEnv: envCompactMaxTokens, validate: requireCompactMaxTokens, description: "上下文压缩时快速模型的输出上限（1024–256000）；思考型快速模型（fastModelThinking）需要较大余量，缺省 65536" },
   { key: "agentMaxTurns", group: "context", label: "单条消息最大轮次", type: "number", env: "OWC_AGENT_MAX_TURNS", defaultValue: 50, restartRequired: false, fromEnv: envNumber, validate: requireAgentMaxTurns, description: "每条用户消息允许的最大 agent 轮次，达到后当前任务以失败收尾；长任务可调大（1–1000）" },
+  { key: "chatRunTimeoutMs", group: "context", label: "Chat 单次运行超时 (ms)", type: "number", env: "OWC_CHAT_RUN_TIMEOUT_MS", defaultValue: DEFAULT_CHAT_RUN_TIMEOUT_MS, restartRequired: false, fromEnv: envNonNegativeInteger, validate: requireChatRunTimeoutMs, description: "Chat 模式单次运行的总时长兜底（0 = 不限）；默认 30 分钟，达到后中止当前 run 并保留已生成内容" },
   { key: "subAgentMaxTurns", group: "context", label: "子代理最大轮次", type: "number", env: "OWC_SUB_AGENT_MAX_TURNS", defaultValue: 100, restartRequired: false, fromEnv: envNumber, validate: requireSubAgentMaxTurns, description: "子代理（subagent / spawn_swarm / 手动启动）的默认最大轮次；subagent / spawn_swarm 可传 maxTurns 参数按次覆盖（1–1000）" },
   { key: "subAgentConcurrency", group: "context", label: "子代理并行数", type: "number", env: "OWC_SUB_AGENT_CONCURRENCY", defaultValue: 2, restartRequired: false, fromEnv: envNumber, validate: requireSubAgentConcurrency, description: "同一消息内多个 subagent 调用同时运行的数量上限（1–16，默认 2）：只限制并行数、不限制总执行数量——超出上限的调用排队依次执行。1 = 逐条串行；调大后（如 4）同一消息里的多个子代理可同时运行。spawn_swarm 成员并发由下一项单独控制" },
   { key: "spawnSwarmConcurrency", group: "context", label: "spawn_swarm 并发成员数", type: "number", env: "OWC_SPAWN_SWARM_CONCURRENCY", defaultValue: 4, restartRequired: false, fromEnv: envNumber, validate: requireSpawnSwarmConcurrency, description: "spawn_swarm 单次派发同时运行的成员数（2–16，默认 4）；成员总数上限仍为 16。spawn_swarm 是并行编排，低于 2 无法构成并行 swarm" },
@@ -739,6 +746,7 @@ export class SettingsService {
       dataDir: value("dataDir") as string,
       coreRequestTimeoutMs: value("coreRequestTimeoutMs") as number,
       execTimeoutMs: value("execTimeoutMs") as number,
+      chatRunTimeoutMs: value("chatRunTimeoutMs") as number,
       gcMaxBytes: value("gcMaxBytes") as number,
       usageLogCleanupMode: value("usageLogCleanupMode") as UsageLogCleanupMode,
       usageLogRetentionDays: value("usageLogRetentionDays") as number,

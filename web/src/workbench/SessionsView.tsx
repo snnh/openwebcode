@@ -6,7 +6,7 @@
  * 组织规则（分组/归档/排序）在 workbench/session-groups.ts（纯函数），这里只做交互与渲染；
  * 分组与归档状态存服务端会话 meta（PATCH /api/sessions/:id），跨浏览器一致。
  */
-import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { Session } from "../lib/contracts";
 import { api } from "../lib/api";
@@ -48,17 +48,32 @@ function attentionLabel(counts: AttentionCounts, t: (chinese: string, english: s
 /** 批量操作（多选模式下生效） */
 type BulkAction = "delete" | "archive" | "unarchive" | "pin" | "unpin";
 
-/** 单个会话的运行/待回答状态：独立订阅，避免任一 agent.state 重渲整张会话列表。 */
-function SessionStatus({ sessionId, counts, state }: {
+/**
+ * 单个会话的运行/待回答状态：独立订阅，避免任一 agent.state 重渲整张会话列表。
+ * 用一条原始值快照合并 attention + agentState，避免每行两个 useStore 订阅；
+ * 原始值比较稳定，store 其它字段变化不会触发该行重渲。
+ */
+function useLiveSessionStatus(sessionId: string): { counts?: AttentionCounts; state?: string } {
+  const snapshot = useStore(sessionStore, (store) => {
+    const counts = store.attention[sessionId];
+    return `${counts?.permissions ?? 0}\u0000${counts?.interactions ?? 0}\u0000${store.agentStates[sessionId] ?? ""}`;
+  });
+  const [permissions, interactions, state] = snapshot.split("\u0000");
+  const counts = permissions !== "0" || interactions !== "0"
+    ? { permissions: Number(permissions), interactions: Number(interactions) }
+    : undefined;
+  return { counts, state: state || undefined };
+}
+
+const SessionStatus = memo(function SessionStatus({ sessionId, counts, state }: {
   sessionId: string;
   counts?: AttentionCounts;
   state?: string;
 }): ReactElement {
   const { t } = useI18n();
-  const liveCounts = useStore(sessionStore, (store) => store.attention[sessionId]);
-  const liveState = useStore(sessionStore, (store) => store.agentStates[sessionId]);
-  const effectiveCounts = counts ?? liveCounts;
-  const effectiveState = state ?? liveState;
+  const live = useLiveSessionStatus(sessionId);
+  const effectiveCounts = counts ?? live.counts;
+  const effectiveState = state ?? live.state;
   if (!effectiveCounts) {
     return isBusyState(effectiveState)
       ? <span className="running-dot" role="status" aria-label={t("运行中", "Running")} title={t("运行中", "Running")} />
@@ -76,7 +91,7 @@ function SessionStatus({ sessionId, counts, state }: {
       )}
     </>
   );
-}
+});
 
 export function SessionsView({ sessions, currentId, agentStates: agentStatesProp, attention: attentionProp, onSelect }: SessionsViewProps): ReactElement {
   const { language, t } = useI18n();

@@ -4,6 +4,13 @@
 
 ## [Unreleased]
 
+### 修复
+
+- **退出登录与 Cookie 清理**：登出同时清除远程访问 `owc_access_token` 与 TOTP 票据 cookie，避免前端回到登录页后又被有效 token 自动带回已认证状态。
+- **Chat 读取与分页边界**：会话详情缺省只返回 meta（需要全量消息的调用方显式传 `?includeMessages=1`）；分支会话分页沿 `parentId` 读取活动链并缓存 id，不再每次分页整表投影旧分支；会话尾页的注入消息计数改为索引增量维护。
+- **Chat 运行超时**：新增可配置的 `chatRunTimeoutMs`（默认 30 分钟，0 = 不限）总时长兜底，超时中止 run 并保留已生成内容；设置页位于「上下文与运行」，环境变量 `OWC_CHAT_RUN_TIMEOUT_MS`。
+- **会话列表实时状态**：工作台会话行将 `attention` 与 `agentState` 合并为一条原始值快照订阅并 memo 状态组件，减少大列表订阅与无效重渲。
+
 ### 工程
 
 - **`@snnh/llm-api` 升级到 0.3.1**：依赖固定到 `bb5b0d4`。rawBody 请求迁移到 `RawBodyChatRequest`，保留 provider id 兼容映射；补充 `RATE_LIMITED`、`QUOTA_EXHAUSTED`、`INVALID_TOOL_ARGUMENTS` 错误映射，并继续以 `done.stopReason="error"` 表达截断流；截断的工具参数按流中断重试，额度耗尽单独归类为不可重试 `quota`。

@@ -9,6 +9,11 @@ import type { ProxyConfig, ProxyMode } from "./proxy.js";
 import type { UsageLogCleanupMode } from "./usage-log.js";
 import { DEFAULT_RUNTIME_MODE, isRuntimeMode, runtimeProfile, type RuntimeMode } from "./runtime-mode.js";
 
+/** Chat 单次运行总时长兜底（ms；0 = 关闭）；默认与命令软超时一致，避免 5 分钟误杀长任务。 */
+export const DEFAULT_CHAT_RUN_TIMEOUT_MS = 30 * 60_000;
+/** Chat 运行超时上限（ms）：24 小时，防止配置值溢出 setTimeout。 */
+export const MAX_CHAT_RUN_TIMEOUT_MS = 24 * 60 * 60_000;
+
 /** 可显式 pin 的快照后端名单（settings snapshotBackend 的非 auto 选项）；与探测链支持的后端保持一致。 */
 export const SNAPSHOT_BACKENDS = ["git-shadow", "btrfs", "zfs", "overlayfs", "refs"] as const;
 export type SnapshotBackendName = (typeof SNAPSHOT_BACKENDS)[number];
@@ -28,6 +33,8 @@ export interface ServerConfig {
   coreRequestTimeoutMs: number;
   /** 前台/后台 bash 命令的软超时（ms，0 = 不限）；与 core.exec.run / job.start 及持久 shell 共用。设置项 execTimeoutMs 热生效。 */
   execTimeoutMs: number;
+  /** Chat 单次运行总时长兜底（ms，0 = 不限）；设置项 chatRunTimeoutMs / OWC_CHAT_RUN_TIMEOUT_MS 热生效。 */
+  chatRunTimeoutMs: number;
   gcMaxBytes: number;
   /** usage-events.jsonl 清理模式（设置「服务信息」热生效）；off = 不清理。 */
   usageLogCleanupMode: UsageLogCleanupMode;
@@ -299,6 +306,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     dataDir: env.OWC_DATA_DIR ?? "../.openwebcode",
     coreRequestTimeoutMs: positiveInteger(env.OWC_CORE_REQUEST_TIMEOUT_MS, DEFAULT_CORE_REQUEST_TIMEOUT_MS),
     execTimeoutMs: boundedNonNegativeInteger(env.OWC_EXEC_TIMEOUT_MS, DEFAULT_EXEC_TIMEOUT_MS, MAX_EXEC_TIMEOUT_MS),
+    chatRunTimeoutMs: boundedNonNegativeInteger(env.OWC_CHAT_RUN_TIMEOUT_MS, DEFAULT_CHAT_RUN_TIMEOUT_MS, MAX_CHAT_RUN_TIMEOUT_MS),
     gcMaxBytes: positiveInteger(env.OWC_GC_MAX_BYTES, 2_147_483_648),
     usageLogCleanupMode: usageLogCleanupMode(env.OWC_USAGE_LOG_CLEANUP_MODE),
     usageLogRetentionDays: positiveInteger(env.OWC_USAGE_LOG_RETENTION_DAYS, 365),

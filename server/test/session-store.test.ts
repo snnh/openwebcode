@@ -554,5 +554,9 @@ describe("SessionStore.getTail 注入消息计数", () => {
     const tail = await store.getTail(session, 10);
     expect(tail?.messages).toHaveLength(2);
     expect(tail?.messageCount).toBe(1);
+    // 索引已建立后追加 inj 行：增量扫描维护计数，不退化为全量 key 遍历。
+    await appendFile(file, `${JSON.stringify({ id: "inj:mode:2", role: "user", content: [{ type: "text", text: "mode-2" }], createdAt: "2026-01-01T00:00:01.000Z" })}\n`, "utf8");
+    await store.appendMessage(session, "user", [{ type: "text", text: "visible-2" }]);
+    expect((await store.getTail(session, 10))?.messageCount).toBe(2);
   });
 });
