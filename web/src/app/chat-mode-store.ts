@@ -25,4 +25,15 @@ export const chatMode = {
       running: { ...previous.running, [sessionId]: running },
     }));
   },
+  /** 删除会话：清掉按会话键控的运行态/Python 状态，避免删除后条目常驻。 */
+  removeSession(sessionId: string): void {
+    chatModeStore.set((previous) => {
+      if (!(sessionId in previous.running) && !(sessionId in previous.pythonStatus)) return {};
+      const running = { ...previous.running };
+      const pythonStatus = { ...previous.pythonStatus };
+      delete running[sessionId];
+      delete pythonStatus[sessionId];
+      return { running, pythonStatus };
+    });
+  },
 };

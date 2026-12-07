@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { ReactElement } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { InteractionCard } from "../chat/cards/InteractionCard";
 import { PlanApprovalCard } from "../chat/cards/PlanApprovalCard";
@@ -53,6 +54,21 @@ describe("待回答卡收起态（手风琴非展开项）", () => {
     expect(screen.queryByText(/先改 A/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "编辑后批准" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "批准执行" })); expect(onRespond).toHaveBeenCalledWith({ decision: "approve" });
+  });
+  it("权限卡收起后重置「总是允许」二次确认态，重新展开不会停在危险确认文案", () => {
+    const permission: PendingPermission = { requestId: "perm-confirm", tool: "bash", input: { command: "ls" } };
+    const view = renderPermission(permission, false);
+    fireEvent.click(screen.getByRole("button", { name: "总是允许" }));
+    expect(screen.getByRole("button", { name: "确认总是允许？" })).toBeInTheDocument();
+    const renderAt = (collapsed: boolean): ReactElement => (
+      <ChatActionsContext.Provider value={chatActions}>
+        <PermissionCard permission={permission} onDone={() => undefined} collapsed={collapsed} onToggleCollapse={() => undefined} />
+      </ChatActionsContext.Provider>
+    );
+    view.rerender(renderAt(true));
+    view.rerender(renderAt(false));
+    expect(screen.getByRole("button", { name: "总是允许" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "确认总是允许？" })).toBeNull();
   });
 });
 

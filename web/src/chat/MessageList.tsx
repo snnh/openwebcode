@@ -178,12 +178,22 @@ export function MessageList({
     () => {
       const base = buildRenderItems(messages, { foldProcess: !running, ...(clearedLocal !== undefined ? { clearedLocal } : {}) });
       if (!compactions || compactions.length === 0) return insertProducedFiles(base, messages);
-      // 检查点定位与 clear 分隔线同口径：账本 uptoIndex 是全量历史绝对下标，减去页偏移换算窗口内下标；
-      // 运行中占位（uptoIndex<0）与超出已加载窗口的标记钳制到边界（最早加载消息之前 / 尾部）
-      const marks = compactions.map((marker) => ({
-        position: marker.uptoIndex < 0 ? messages.length : Math.min(Math.max(marker.uptoIndex - pageOffset, 0), messages.length),
-        marker,
-      }));
+      // 检查点定位与 clear 分隔线同口径：
+      // - 优先按 uptoMessageId 锚定（分页窗口/分支/inj: 注入消息都不会让位置漂移）；
+      //   锚点不在窗口内时按服务端 compactionIndexIn 语义放在顶部（不裁剪任何已加载消息）。
+      // - 旧账本无 id 时回退绝对值下标减页偏移，运行中占位（uptoIndex<0）落尾部。
+      const marks = compactions.map((marker) => {
+        let position: number;
+        if (marker.uptoIndex < 0) {
+          position = messages.length;
+        } else if (marker.uptoMessageId) {
+          const index = messages.findIndex((message) => message.id === marker.uptoMessageId);
+          position = index < 0 ? 0 : index + 1;
+        } else {
+          position = Math.min(Math.max(marker.uptoIndex - pageOffset, 0), messages.length);
+        }
+        return { position, marker };
+      });
       return insertProducedFiles(insertCompactionMarkers(base, marks, messages.length), messages);
     },
     [messages, running, clearedLocal, compactions, pageOffset],

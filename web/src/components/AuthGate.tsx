@@ -2,6 +2,7 @@ import { useEffect, type ReactElement, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, onUnauthorized } from "../lib/api";
 import type { AuthStatus } from "../lib/contracts";
+import { useI18n } from "../i18n";
 import { LoginPage } from "./LoginPage";
 
 export const AUTH_STATUS_QUERY_KEY = ["auth-status"] as const;
@@ -12,12 +13,38 @@ export const AUTH_STATUS_QUERY_KEY = ["auth-status"] as const;
  * 运行期任意 API 返回 401（如服务端重启后票据失效）也统一回落到登录页。
  */
 export function AuthGate({ children }: { children: ReactNode }): ReactElement {
+  const { t } = useI18n();
   const queryClient = useQueryClient();
   const status = useQuery({ queryKey: AUTH_STATUS_QUERY_KEY, queryFn: api.authStatus, retry: false, staleTime: 5 * 60_000 });
   useEffect(() => onUnauthorized(() => {
     queryClient.setQueryData<AuthStatus>(AUTH_STATUS_QUERY_KEY, (previous) =>
       previous ? { ...previous, authenticated: false } : previous);
   }), [queryClient]);
+  // 认证状态未确认前不挂载 App：避免先发起一批必然 401 的请求/WS 连接，
+  // 也让 access-token 被拒时显示可重试的错误页，而不是一个空工作台。
+  if (status.isPending) {
+    return (
+      <div className="login-page">
+        <div className="login-card" role="status" aria-live="polite">
+          <h1 className="login-title">OpenWebCode</h1>
+          <p className="login-subtitle">{t("正在验证登录状态…", "Checking sign-in status…")}</p>
+        </div>
+      </div>
+    );
+  }
+  if (status.isError && status.data === undefined) {
+    return (
+      <div className="login-page">
+        <div className="login-card" role="alert">
+          <h1 className="login-title">OpenWebCode</h1>
+          <p className="login-subtitle">{t("无法连接服务，请确认服务已启动并重试。", "Cannot reach the server. Make sure it is running and try again.")}</p>
+          <button className="btn primary login-submit" type="button" onClick={() => void status.refetch()}>
+            {t("重试", "Retry")}
+          </button>
+        </div>
+      </div>
+    );
+  }
   if (status.data?.totpEnabled && !status.data.authenticated) {
     return (
       <LoginPage

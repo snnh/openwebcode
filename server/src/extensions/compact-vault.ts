@@ -277,7 +277,7 @@ export class CompactVaultService {
     if (this.deps.hooks) {
       await this.deps.hooks.run("PostCompact", { sessionId, cwd: session.cwd, compact: { strategy: "overview", forced: false, changed: true, finalMode: "vault", uptoIndex } });
     }
-    return { changed: true, mode: "vault", uptoIndex, summary: indexText, createdAt: record.createdAt };
+    return { changed: true, mode: "vault", uptoIndex, ...(record.uptoMessageId ? { uptoMessageId: record.uptoMessageId } : {}), summary: indexText, createdAt: record.createdAt };
   }
 
   /**

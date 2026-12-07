@@ -17,6 +17,8 @@ export interface CompactResult {
   changed: boolean;
   mode: CompactionRecord["mode"];
   uptoIndex?: number;
+  /** 压缩边界锚点（最后一条被压缩消息 id）：UI 检查点行按 id 定位，分页/分支下不错位。 */
+  uptoMessageId?: string;
   summary?: string;
   /** 账本记录的创建时间（changed 时存在）：事件载荷与 UI 检查点行 key 复用同一值。 */
   createdAt?: string;
@@ -348,7 +350,7 @@ export class Compactor {
     if (this.deps.hooks) {
       await this.deps.hooks.run("PostCompact", { sessionId, cwd: session.cwd, compact: { strategy: mode, forced, changed: true, finalMode, uptoIndex } });
     }
-    return { changed: true, mode: finalMode, uptoIndex, summary, createdAt: record.createdAt };
+    return { changed: true, mode: finalMode, uptoIndex, ...(record.uptoMessageId ? { uptoMessageId: record.uptoMessageId } : {}), summary, createdAt: record.createdAt };
   }
 
   /** Fast-model usage is attributed to the selected real provider/model. */

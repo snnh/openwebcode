@@ -6,7 +6,9 @@ import { Icon, type IconName } from "../components/Icon";
 import { Overlay } from "../components/Overlay";
 import { ui } from "../app/ui-store";
 import { router } from "../app/router";
+import { chatMode } from "../app/chat-mode-store";
 import { api } from "../lib/api";
+import { streamBuffer } from "../chat/stream-buffer";
 import { MOBILE_BREAKPOINT, useMediaQuery } from "../hooks/use-media-query";
 import { ChatSessionList } from "./ChatSessionList";
 import { ChatMessageList } from "./ChatMessageList";
@@ -137,6 +139,10 @@ export function ChatModeView(): ReactElement {
 
   async function handleDeleted(id: string): Promise<void> {
     discardChatComposer(id);
+    // 删除会话同步清理按会话键控的临时状态，避免侧栏已消失但运行态/
+    // Python 徽标/流式缓冲仍占着该 id。
+    chatMode.removeSession(id);
+    streamBuffer.discard(id);
     if (activeSessionId === id) {
       setActiveSessionId(undefined);
       setFresh(false);

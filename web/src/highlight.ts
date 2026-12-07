@@ -58,9 +58,14 @@ function ensureLanguage(highlighter: HighlighterCore, lang: string): Promise<voi
   let pending = langPromises.get(lang);
   if (!pending) {
     const loader = LANG_LOADERS[lang];
-    pending = loader().then((mod) =>
-      highlighter.loadLanguage(mod.default as Parameters<HighlighterCore["loadLanguage"]>[0]),
-    );
+    pending = loader()
+      .then((mod) => highlighter.loadLanguage(mod.default as Parameters<HighlighterCore["loadLanguage"]>[0]))
+      // 网络抖动导致动态 import 失败时不要把 rejected Promise 永久缓存，
+      // 否则该语言在本次页面生命周期内再也无法高亮。
+      .catch((error: unknown) => {
+        langPromises.delete(lang);
+        throw error;
+      });
     langPromises.set(lang, pending);
   }
   return pending;

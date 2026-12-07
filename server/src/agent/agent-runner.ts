@@ -1039,7 +1039,7 @@ export class AgentRunner {
       compacted = await this.compactor!.compact(sessionId, "overview", { forced: true, protectFromMessageId, ...(overviewPrompt ? { promptOverrides: { overview: overviewPrompt } } : {}) });
     }
     if (compacted.changed) {
-      this.events.publish({ source: "agent", type: "context.compacted", sessionId, payload: { mode: compacted.mode, uptoIndex: compacted.uptoIndex ?? 0, forced: true, ...(compacted.createdAt ? { createdAt: compacted.createdAt } : {}), ...(reason ? { reason } : {}) } });
+      this.events.publish({ source: "agent", type: "context.compacted", sessionId, payload: { mode: compacted.mode, uptoIndex: compacted.uptoIndex ?? 0, ...(compacted.uptoMessageId ? { uptoMessageId: compacted.uptoMessageId } : {}), forced: true, ...(compacted.createdAt ? { createdAt: compacted.createdAt } : {}), ...(reason ? { reason } : {}) } });
     }
     return compacted;
   }

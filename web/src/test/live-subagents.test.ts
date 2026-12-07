@@ -48,5 +48,9 @@ describe("子代理运行生命周期（新批次清旧批 / clear 清空）", (
     live.applySubagentEvent(started("t4", "call-4")); live.removeSession("s1");
     const after = liveStore.get();
     expect(after.subagents.s1).toBeUndefined(); expect(after.hiddenSubagents.s1).toBeUndefined(); expect(after.spawnedThisRun.s1).toBeUndefined();
+    // swarm 合成轮状态也按会话清理，避免删除后残留
+    liveStore.set({ syntheses: { s1: { "call-1": { toolCallId: "call-1", status: "done" } } } });
+    live.removeSession("s1");
+    expect(liveStore.get().syntheses.s1).toBeUndefined();
   });
 });

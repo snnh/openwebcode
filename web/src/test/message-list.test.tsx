@@ -114,6 +114,17 @@ describe("MessageList 渲染", () => {
     expect(rows.map((row) => row.getAttribute("data-compaction-id"))).toEqual(["c1", "c2"]);
     expect(rows[0]!.nextElementSibling).toHaveAttribute("data-testid", "process-fold");
   });
+  it("压缩检查点优先按 uptoMessageId 定位：分页偏移/分支下标不一致时不插错位置", () => {
+    const session = sessionOf([msg("u1", "user", [text("问")]), msg("a1", "assistant", [text("答")]), msg("u2", "user", [text("追问")])]);
+    // uptoIndex 故意错位：真实边界是 a1，锚点 id 应优先
+    const compactions: CompactionMarker[] = [
+      { id: "c-anchor", uptoIndex: 0, uptoMessageId: "a1", mode: "overview", forced: false, createdAt: AT, status: "settled" },
+    ];
+    const { container } = render(<MessageList {...propsOf({ session, compactions })} />);
+    const row = container.querySelector('[data-compaction-id="c-anchor"]')!;
+    expect(row.previousElementSibling).toHaveAttribute("data-message-id", "a1");
+    expect(row.nextElementSibling).toHaveAttribute("data-message-id", "u2");
+  });
 });
 describe("轮次与过程段分组（纯函数）", () => {
   it("turnOf：user 开启一轮、其后 assistant/tool 归属该轮、首条 user 前为 0；isProcess 认 tool 与无正文 text 的 assistant", () => {

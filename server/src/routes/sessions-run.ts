@@ -52,6 +52,11 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
   const sessionMutationError = "A session operation is in progress（会话操作进行中，请稍后重试）";
   const mutationConflictMessage = (sessionId: string): string => isSessionMutationActive(sessionId) ? sessionMutationError : snapshotMutationError;
 
+  /** 手动压缩失败：除了 HTTP 400，也让其他客户端把“正在压缩”占位收敛为失败行。 */
+  const publishCompactFailure = (sessionId: string, error: unknown): void => {
+    events.publish({ source: "agent", type: "context.compact_failed", sessionId, payload: { message: errorMessage(error) } });
+  };
+
   // 上下文压缩（§7.4）：/compact（overview）、/compact tools（toolcalls），以及协议 REST 路由
   const runCompact = async (sessionId: string, mode: "toolcalls" | "overview") => {
     // compact-vault 官方扩展启用时，压缩走档案库路径（归档完整上下文 + 目录索引 + 按需召回）；
@@ -66,7 +71,7 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
         ...(Number.isSafeInteger(config.chunkSize) ? { chunkSize: config.chunkSize as number } : {}),
       });
       if (vaultResult.changed) {
-        events.publish({ source: "agent", type: "context.compacted", sessionId, payload: { mode: vaultResult.mode, uptoIndex: vaultResult.uptoIndex ?? 0, forced: false, ...(vaultResult.createdAt ? { createdAt: vaultResult.createdAt } : {}) } });
+        events.publish({ source: "agent", type: "context.compacted", sessionId, payload: { mode: vaultResult.mode, uptoIndex: vaultResult.uptoIndex ?? 0, ...(vaultResult.uptoMessageId ? { uptoMessageId: vaultResult.uptoMessageId } : {}), forced: false, ...(vaultResult.createdAt ? { createdAt: vaultResult.createdAt } : {}) } });
       }
       return vaultResult;
     }
@@ -89,7 +94,7 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
     }
     const result = await dependencies.compactor!.compact(sessionId, mode, promptOverrides ? { promptOverrides } : undefined);
     if (result.changed) {
-      events.publish({ source: "agent", type: "context.compacted", sessionId, payload: { mode: result.mode, uptoIndex: result.uptoIndex ?? 0, forced: false, ...(result.createdAt ? { createdAt: result.createdAt } : {}) } });
+      events.publish({ source: "agent", type: "context.compacted", sessionId, payload: { mode: result.mode, uptoIndex: result.uptoIndex ?? 0, ...(result.uptoMessageId ? { uptoMessageId: result.uptoMessageId } : {}), forced: false, ...(result.createdAt ? { createdAt: result.createdAt } : {}) } });
     }
     return result;
   };
@@ -120,6 +125,7 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
       try {
         return await runCompact(request.params.id, mode);
       } catch (error) {
+        publishCompactFailure(request.params.id, error);
         return reply.code(400).send({ error: errorMessage(error) });
       }
     } finally {
@@ -276,6 +282,7 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
             const result = await runCompact(request.params.id, compactCommand[1] ? "toolcalls" : "overview");
             return reply.code(200).send({ accepted: true, compacted: result.changed, result });
           } catch (error) {
+            publishCompactFailure(request.params.id, error);
             return reply.code(400).send({ error: errorMessage(error) });
           }
         } finally {

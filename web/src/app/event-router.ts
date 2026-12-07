@@ -94,6 +94,9 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
     if (event.type === "resync.required") {
       // 事件流为全局订阅：按事件所属会话刷新，默认回退当前会话。
       const targetId = event.sessionId ?? currentId;
+      // resync 表示事件历史出现缺口/服务端重启：本地流式缓冲可能对应已结束或
+      // 已不存在的 run，先清掉再以 REST/后续事件重建，避免永久停在“正在输出”。
+      if (targetId) deps.stream.clear(targetId);
       if (targetId === currentId) {
         // 本地即时权限卡清掉，由服务端待决列表（invalidate 后重取）重建
         sessionMeta.clearPermissions();
@@ -418,6 +421,14 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
     route,
     forgetSession(sessionId) {
       delete lastStates[sessionId];
+      // 删除会话时取消尚未执行的合并重取，并兑现等待者，避免 idle 收尾的
+      // detailRefresh Promise 永久悬挂在已删除会话上。
+      const pending = pendingRefetches.get(sessionId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        pendingRefetches.delete(sessionId);
+        for (const waiter of pending.waiters) waiter();
+      }
     },
   };
 }

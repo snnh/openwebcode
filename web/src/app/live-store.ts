@@ -258,7 +258,7 @@ export const live = {
       return;
     }
     if (event.type === "context.compacted") {
-      const payload = event.payload as { mode?: string; uptoIndex?: number; forced?: boolean; createdAt?: string };
+      const payload = event.payload as { mode?: string; uptoIndex?: number; uptoMessageId?: string; forced?: boolean; createdAt?: string };
       const createdAt = typeof payload.createdAt === "string" ? payload.createdAt : new Date().toISOString();
       liveStore.set((previous) => {
         const list = previous.compactions[sessionId] ?? [];
@@ -267,6 +267,7 @@ export const live = {
         const settled: CompactionMarker = {
           id: `compaction:${createdAt}`,
           uptoIndex: Number.isSafeInteger(payload.uptoIndex) ? payload.uptoIndex! : -1,
+          ...(typeof payload.uptoMessageId === "string" && payload.uptoMessageId ? { uptoMessageId: payload.uptoMessageId } : {}),
           mode: (payload.mode as CompactionMode | undefined) ?? running?.mode ?? "overview",
           forced: payload.forced === true || running?.forced === true,
           createdAt,
@@ -370,6 +371,7 @@ export const live = {
       subagents: removeKey(previous.subagents, sessionId),
       hiddenSubagents: removeKey(previous.hiddenSubagents, sessionId),
       spawnedThisRun: removeKey(previous.spawnedThisRun, sessionId),
+      syntheses: removeKey(previous.syntheses, sessionId),
       activities: removeKey(previous.activities, sessionId),
       compactions: removeKey(previous.compactions, sessionId),
     }));

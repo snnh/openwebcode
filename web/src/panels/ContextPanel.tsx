@@ -11,6 +11,7 @@ import { useStore } from "../app/store";
 import { sessionStore } from "../app/session-store";
 import { qk, useContextViewQuery, useExtensionsQuery, useModelsQuery, useServerSettingsQuery, useSessionQuery } from "../app/queries";
 import { ui } from "../app/ui-store";
+import { live } from "../app/live-store";
 import { useI18n } from "../i18n";
 import { messageSummary } from "./context-entry-summary";
 import { ContextSaverSections } from "./ContextSaverSections";
@@ -280,10 +281,15 @@ function CompactionSection({ sessionId, running, context }: {
     setCompacting(mode);
     api.compactContext(sessionId, mode).then((result) => {
       void queryClient.invalidateQueries({ queryKey: qk.context(sessionId) });
+      // changed=false 没有 context.compacted 事件；主动撤掉“正在压缩”占位，避免 spinner 永驻
+      live.clearRunningCompaction(sessionId);
       ui.notify(result.changed
         ? (mode === "toolcalls" ? t("工具调用已压缩", "Tool calls compacted") : t("已生成上下文概览", "Context overview generated"))
         : result.reason ?? t("无需压缩", "No compaction needed"));
-    }).catch((error: unknown) => ui.notify(error instanceof Error ? error.message : t("压缩失败", "Compaction failed"), "error")).finally(() => setCompacting(null));
+    }).catch((error: unknown) => {
+      live.clearRunningCompaction(sessionId);
+      ui.notify(error instanceof Error ? error.message : t("压缩失败", "Compaction failed"), "error");
+    }).finally(() => setCompacting(null));
   };
   return (
     <>

@@ -12,9 +12,9 @@ const contextView = (ledger: Partial<ContextView["ledger"]>): ContextView => ({ 
 afterEach(() => { liveStore.set({ subagents: {}, activities: {}, compactions: {} }); });
 describe("deriveRestoredCompactions", () => {
   it("优先 compactionHistory 逐条还原（带摘要/指令/替换量）；无账本或空账本返回空；clear 边界覆盖的过期记录不还原", () => {
-    const records = [record(3, { summary: "第一次", replacedTokens: 1200 }), record(8, { mode: "toolcalls", summary: "第二次", instructions: ["用中文"] })];
+    const records = [record(3, { summary: "第一次", replacedTokens: 1200, uptoMessageId: "t1" }), record(8, { mode: "toolcalls", summary: "第二次", instructions: ["用中文"] })];
     const markers = deriveRestoredCompactions(contextView({ compacted: records[1], compactionHistory: records }));
-    expect(markers[0]).toMatchObject({ id: "compaction:2026-08-01T00:00:00.000Z", uptoIndex: 3, summary: "第一次", replacedTokens: 1200, status: "settled" });
+    expect(markers[0]).toMatchObject({ id: "compaction:2026-08-01T00:00:00.000Z", uptoIndex: 3, uptoMessageId: "t1", summary: "第一次", replacedTokens: 1200, status: "settled" });
     expect(markers[1]).toMatchObject({ uptoIndex: 8, mode: "toolcalls", instructions: ["用中文"] });
     expect(deriveRestoredCompactions(undefined)).toEqual([]); expect(deriveRestoredCompactions(contextView({}))).toEqual([]);
     const cleared = deriveRestoredCompactions(contextView({
@@ -50,8 +50,8 @@ describe("live-store 压缩标记", () => {
   it("compacting → 运行中占位；compacted → 原位沉降（id 与账本一致）；无 running 时也落沉降标记（POST 先于 WS 的竞态兜底）", () => {
     live.applyCompactionEvent(event("context.compacting", { mode: "overview", forced: true }));
     expect(liveStore.get().compactions.s1).toMatchObject([{ id: "compaction:live", status: "running", forced: true, uptoIndex: -1 }]);
-    live.applyCompactionEvent(event("context.compacted", { mode: "overview", uptoIndex: 7, forced: true, createdAt: "2026-08-12T01:00:00.000Z" }));
-    expect(liveStore.get().compactions.s1).toMatchObject([{ id: "compaction:2026-08-12T01:00:00.000Z", status: "settled", uptoIndex: 7, forced: true }]);
+    live.applyCompactionEvent(event("context.compacted", { mode: "overview", uptoIndex: 7, uptoMessageId: "m7", forced: true, createdAt: "2026-08-12T01:00:00.000Z" }));
+    expect(liveStore.get().compactions.s1).toMatchObject([{ id: "compaction:2026-08-12T01:00:00.000Z", status: "settled", uptoIndex: 7, uptoMessageId: "m7", forced: true }]);
     liveStore.set({ compactions: {} });
     live.applyCompactionEvent(event("context.compacted", { mode: "toolcalls", uptoIndex: 4, createdAt: "2026-08-12T02:00:00.000Z" }));
     expect(liveStore.get().compactions.s1![0]).toMatchObject({ status: "settled", uptoIndex: 4 });

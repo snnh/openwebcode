@@ -42,6 +42,7 @@ export function ChatMessageList({ sessionId, reloadToken }: {
   const sessionRef = useRef(sessionId);
   const historyRequestRef = useRef(0);
   const previousSessionRef = useRef(sessionId);
+  const disconnectedRef = useRef(false);
   const prependPendingRef = useRef(false);
   const firstMessageId = messages[0]?.id;
   const previousFirstMessageRef = useRef(firstMessageId);
@@ -101,7 +102,8 @@ export function ChatMessageList({ sessionId, reloadToken }: {
   }, [sessionId]);
 
   useEffect(() => {
-    const sessionChanged = previousSessionRef.current !== sessionId;
+    const previousSessionId = previousSessionRef.current;
+    const sessionChanged = previousSessionId !== sessionId;
     previousSessionRef.current = sessionId;
     setError(undefined);
     setMaxTurns(false);
@@ -114,8 +116,9 @@ export function ChatMessageList({ sessionId, reloadToken }: {
       setHasMore(false);
       setLoadingMore(false);
       prependPendingRef.current = false;
-      // 只清上一个会话的残留流；同会话重拉时保留在途流式内容（避免清掉刚开始的输出）
-      streamBuffer.clear(sessionId);
+      // 只清上一个会话的残留流；同会话重拉时保留在途流式内容（避免清掉刚开始的输出）。
+      // 不能清 sessionId——那是刚选中的会话，可能正有 run 在输出。
+      streamBuffer.clear(previousSessionId);
     }
     void loadMessages(!sessionChanged);
     // 切换会话/自己发送后回到贴底跟随态
@@ -192,9 +195,18 @@ export function ChatMessageList({ sessionId, reloadToken }: {
       try {
         const data = JSON.parse(event.data as string) as ChatStreamEvent;
         if (data.type === "connected") {
-          setRunning(data.running ?? false);
-          chatMode.setRunning(sessionId, data.running ?? false);
+          const wasDisconnected = disconnectedRef.current;
+          disconnectedRef.current = false;
+          const isRunning = data.running ?? false;
+          setRunning(isRunning);
+          chatMode.setRunning(sessionId, isRunning);
           setDisconnected(false);
+          // 断线期间 run 可能已完成（done 帧丢失）：以服务端 running=false 为准，
+          // 冲刷本地流并从历史补齐最终回答；仅在本会话确有残留流时才拉取，避免首连重复请求。
+          if (!isRunning && (wasDisconnected || streamBuffer.blocksFor(sessionId).length > 0)) {
+            setToolActivity(undefined);
+            void settleStream();
+          }
         } else if (data.type === "started") {
           setError(undefined);
           setMaxTurns(false);
@@ -244,6 +256,7 @@ export function ChatMessageList({ sessionId, reloadToken }: {
 
     es.onerror = () => {
       // 不 close：EventSource 自动重连，connected 帧到达后恢复状态
+      disconnectedRef.current = true;
       setDisconnected(true);
     };
 

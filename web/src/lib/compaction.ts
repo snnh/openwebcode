@@ -14,6 +14,8 @@ export interface CompactionMarker {
   id: string;
   /** 活动路径下标：messages[0..uptoIndex) 被该次压缩取代；运行中占位为 -1（落尾部）。 */
   uptoIndex: number;
+  /** 边界锚点：压缩时刻最后一条被压缩消息 id；有值时 UI 优先按 id 定位。 */
+  uptoMessageId?: string;
   mode: CompactionMode;
   /** 自动触发（否则为手动 /compact 或面板按钮）。 */
   forced: boolean;
@@ -70,6 +72,7 @@ export function deriveRestoredCompactions(view: ContextView | undefined): Compac
     .map((record) => ({
       id: `compaction:${record.createdAt}`,
       uptoIndex: record.uptoIndex,
+      ...(record.uptoMessageId ? { uptoMessageId: record.uptoMessageId } : {}),
       mode: record.mode,
       // 历史记录无法区分手动/强制（账本不存该位），徽标只标模式
       forced: false,

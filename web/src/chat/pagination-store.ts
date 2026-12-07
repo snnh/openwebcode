@@ -109,6 +109,10 @@ function touch(sessionId: string): void {
   const index = recency.indexOf(sessionId);
   if (index >= 0) recency.splice(index, 1);
   recency.push(sessionId);
+  // 与分页缓存的 LRU 上限保持同口径：被 pruneSessionCaches 丢掉的会话不能
+  // 继续留在 recency 里，否则长期切换会话会让这个数组只增不减。
+  const limit = Math.max(1, webRuntimeProfile().webPageSessions);
+  if (recency.length > limit) recency.splice(0, recency.length - limit);
 }
 
 function patch(sessionId: string, partial: Partial<OlderMessagesState>): void {

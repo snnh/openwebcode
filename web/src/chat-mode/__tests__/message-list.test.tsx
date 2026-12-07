@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatMessageList } from "../ChatMessageList";
 import { api } from "../../lib/api";
+import { streamBuffer } from "../../chat/stream-buffer";
 import type { ChatMessage } from "../types";
 import { ui } from "../../app/ui-store";
 class MockEventSource {
@@ -71,6 +72,47 @@ describe("ChatMessageList", () => {
     expect((await view.findByText("正在思考")).closest("details")?.className).toContain("live");
     es.emit({ type: "done", runId: "r1", stopReason: "end_turn" });
     await waitFor(() => expect(view.container.querySelector("details.thinking.live")).toBeNull());
+  });
+  it("断线重连 running=false 时冲刷残留流并补齐断线期间完成的最终回答", async () => {
+    streamBuffer.clear("s1");
+    let body = DETAIL as unknown as { messages: ChatMessage[]; [key: string]: unknown };
+    stubFetch(() => ({ status: 200, body }));
+    const view = render(<ChatMessageList sessionId="s1" />);
+    await view.findByText("回答");
+    const es = MockEventSource.instances.find((instance) => instance.url.includes("/stream"))!;
+    // 断线前只收到半截流；服务端在断线期间完成 run，done 帧丢失
+    es.emit({ type: "connected", running: false });
+    es.emit({ type: "delta", runId: "r1", text: "半截" });
+    await view.findByText("半截");
+    es.onerror?.();
+    body = {
+      ...body,
+      messages: [
+        ...body.messages,
+        { id: "a2", role: "assistant", content: [{ type: "text", text: "断线后最终回答" }], createdAt: "2026-01-01T00:00:03Z" },
+      ],
+    };
+    es.emit({ type: "connected", running: false });
+    await view.findByText("断线后最终回答");
+    await waitFor(() => expect(streamBuffer.blocksFor("s1")).toHaveLength(0));
+    streamBuffer.clear("s1");
+  });
+  it("切换会话只清上一个会话的流，保留新会话的在途输出", async () => {
+    streamBuffer.clear("s1");
+    streamBuffer.clear("s2");
+    stubFetch(() => ({ status: 200, body: DETAIL }));
+    const view = render(<ChatMessageList sessionId="s1" />);
+    await view.findByText("回答");
+    const es = MockEventSource.instances.find((instance) => instance.url.includes("/stream"))!;
+    es.emit({ type: "connected", running: false });
+    es.emit({ type: "delta", runId: "r1", text: "旧会话流" });
+    await view.findByText("旧会话流");
+    streamBuffer.queueDelta("s2", "新会话在途");
+    streamBuffer.finish();
+    view.rerender(<ChatMessageList sessionId="s2" />);
+    await waitFor(() => expect(streamBuffer.blocksFor("s1")).toHaveLength(0));
+    expect(streamBuffer.blocksFor("s2").map((block) => block.parts.join(""))).toContain("新会话在途");
+    streamBuffer.clear("s2");
   });
 });
 

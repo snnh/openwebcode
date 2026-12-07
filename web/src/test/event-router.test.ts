@@ -32,10 +32,11 @@ const DIRTY_KEYS = ["scm-status", "scm-worktrees", "scm-diff", "files", "file-co
 describe("createEventRouter", () => {
   beforeEach(() => sessionStore.set({ agentStates: {}, watermarks: {}, usages: {}, runFailures: {}, problemsBadges: {}, pendingPermissions: [] }));
   it("resync.required：失效该会话全部查询、清权限卡并回调；无活跃 run 时清 busy 与运行中压缩占位，活跃 run 保留", async () => {
-    const { queryClient, deps, route } = setup("s1");
+    const { queryClient, deps, route, stream } = setup("s1");
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
     sessionMeta.upsertPermission({ requestId: "r1", tool: "bash", input: {} });
     route({ type: "resync.required", sessionId: "s1" });
+    expect(stream.clear).toHaveBeenCalledWith("s1");
     expect(sessionStore.get().pendingPermissions).toEqual([]); expect(deps.onResyncCurrent).toHaveBeenCalledWith("s1");
     const keys = invalidate.mock.calls.map((call) => JSON.stringify(call[0]?.queryKey));
     for (const expected of [qk.session("s1"), ["context", "s1"], ["checkpoints", "s1"], ["permissions", "s1"], qk.run("s1")]) expect(keys).toContain(JSON.stringify(expected));

@@ -24,11 +24,24 @@ export function PermissionCard({ permission, onDone, onError, collapsed = false,
   const allowOnceRef = useRef<HTMLButtonElement>(null);
   const titleId = `permission-title-${permission.requestId}`;
 
-  // 展开时把焦点移到主操作按钮，便于键盘/读屏用户立即响应（收起态不抢焦点）
+  // 展开时把焦点移到主操作按钮，便于键盘/读屏用户立即响应（收起态不抢焦点）；
+  // 收起时结束“总是允许”的二次确认态，避免再次展开后按钮仍停在危险确认文案。
   useEffect(() => {
-    if (!collapsed) allowOnceRef.current?.focus();
+    if (collapsed) {
+      if (confirmTimer.current) {
+        window.clearTimeout(confirmTimer.current);
+        confirmTimer.current = undefined;
+      }
+      setConfirmAlways(false);
+      setGlobalAlways(false);
+    } else {
+      allowOnceRef.current?.focus();
+    }
     return () => {
-      if (confirmTimer.current) window.clearTimeout(confirmTimer.current);
+      if (confirmTimer.current) {
+        window.clearTimeout(confirmTimer.current);
+        confirmTimer.current = undefined;
+      }
     };
   }, [collapsed]);
 
