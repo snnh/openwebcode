@@ -542,3 +542,17 @@ describe("pinned 消息缓存的累计兜底上限（多大会话并发 run 防 
     }
   });
 });
+
+describe("SessionStore.getTail 注入消息计数", () => {
+  it("messageCount 排除 inj: 注入行，供前端分页偏移使用", async () => {
+    const root = await tempRoot("owc-session-injection-count-");
+    const store = await storeAt(root);
+    const session = await newSession(store);
+    const file = messagesPathOf(root, session);
+    await appendFile(file, `${JSON.stringify({ id: "inj:mode", role: "user", content: [{ type: "text", text: "mode" }], createdAt: "2026-01-01T00:00:00.000Z" })}\n`, "utf8");
+    await store.appendMessage(session, "user", [{ type: "text", text: "visible" }]);
+    const tail = await store.getTail(session, 10);
+    expect(tail?.messages).toHaveLength(2);
+    expect(tail?.messageCount).toBe(1);
+  });
+});

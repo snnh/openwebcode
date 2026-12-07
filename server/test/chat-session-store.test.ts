@@ -75,6 +75,23 @@ describe("chat 会话存储：活动分支投影与分页", () => {
     expect([firstPage.messages, firstPage.hasMore]).toEqual([active, false]);
     expect(await store.getActiveMessagesPage(session.id, 4, firstAnswer.id)).toEqual({ messages: [], hasMore: false });
   });
+
+  it("未分支的新会话分页直接走线性尾部；checkout 后标记 branched 并回退活动路径", async () => {
+    const store = await storeAt();
+    const session = await store.create({ provider: "stub", model: "stub" });
+    for (let index = 0; index < 5; index += 1) {
+      await store.appendMessage(session.id, "user", [{ type: "text", text: `消息 ${index}` }]);
+    }
+    const tail = await store.getActiveMessagesPage(session.id, 2);
+    expect(tail.messages.map((message) => message.content[0]?.type === "text" ? message.content[0].text : "")).toEqual(["消息 3", "消息 4"]);
+    expect(tail.hasMore).toBe(true);
+    const before = await store.getActiveMessagesPage(session.id, 2, tail.messages[0]!.id);
+    expect(before.messages).toHaveLength(2);
+    expect((await store.get(session.id))?.branched).toBe(false);
+
+    await store.checkout(session.id, tail.messages[0]!.id);
+    expect((await store.get(session.id))?.branched).toBe(true);
+  });
 });
 
 describe("chat 会话整表缓存记账", () => {

@@ -62,8 +62,12 @@
 .sessions-head-actions .icon-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
 .sessions-view > header.searching { gap: 4px; }
 /* 会话行只让出「状态 + 置顶 + 更多」的空间；待回答角标出现时再增加一档。 */
+/* 大列表轻量虚拟化：视口外的会话行跳过布局/绘制，保留约一行高度占位。 */
+.sessions-view .session-item { content-visibility: auto; contain-intrinsic-size: auto 42px; }
 .sessions-view .session-link { padding: 6px 66px 6px var(--sp-8); }
 .sessions-view .session-item.has-attention .session-link { padding-right: 100px; }
+/* 生产路径不传 attention 映射；有角标时用 :has 让标题让位（与 has-attention 同口径）。 */
+.sessions-view .session-item:has(.attention-badge) .session-link { padding-right: 100px; }
 .session-rename {
   flex: 1;
   min-width: 0;
@@ -469,5 +473,6 @@
   /* 放大后的两个行内操作约占 80px，标题让位，避免钻到按钮下面。 */
   .sessions-view .session-link { padding-right: 84px; }
   .sessions-view .session-item.has-attention .session-link { padding-right: 118px; }
+  .sessions-view .session-item:has(.attention-badge) .session-link { padding-right: 118px; }
   .session-group-actions .icon-btn { width: 32px; height: 32px; }
 }

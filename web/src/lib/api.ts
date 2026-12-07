@@ -1,4 +1,4 @@
-import type { AgentListResponse, AgentRun, BackgroundTaskInfo, CatalogSyncStatus, Checkpoint, CompletePathResponse, ContextView, CostReport, CronJobInfo, ExtensionInfo, FileEntry, ManagedWorkspaceCapability, ManagedWorkspaceSyncPreview, ManagedWorkspaceSyncResult, MessageAttachment, MessagesPage, ModelProfile, PendingPermission, PermissionMode, PresetDetail, PresetSummary, PricingDocument, ProviderConcurrencyStats, ProviderConnectionTestResult, ProviderProfilesView, SandboxCapabilities, SandboxMode, SandboxNetwork, Session, SessionDetail, SessionSandboxStatus, SettingsView, SettingValue, SkillInfo, SnapshotCapabilityInfo, StartSubagentResponse, SubagentTranscript, SyncResult, TodoItem, WebCapability } from "./contracts";
+import type { AgentListResponse, AgentRun, BackgroundTaskInfo, CatalogSyncStatus, Checkpoint, CompletePathResponse, ContextView, CostReport, ExtensionInfo, FileEntry, ManagedWorkspaceCapability, MessageAttachment, MessagesPage, ModelProfile, PendingPermission, PermissionMode, PresetDetail, PresetSummary, PricingDocument, ProviderConcurrencyStats, ProviderConnectionTestResult, ProviderProfilesView, SandboxCapabilities, SandboxMode, SandboxNetwork, Session, SessionDetail, SessionSandboxStatus, SettingsView, SettingValue, SkillInfo, SnapshotCapabilityInfo, StartSubagentResponse, SubagentTranscript, SyncResult, TodoItem, WebCapability } from "./contracts";
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string, readonly code?: string) {
@@ -97,9 +97,6 @@ export const api = {
   sandboxCapabilities: () => request<SandboxCapabilities>("/api/sandbox/capabilities"),
   sessionSandboxStatus: (sessionId: string) => request<SessionSandboxStatus>(`/api/sessions/${encodeURIComponent(sessionId)}/sandbox-status`),
   managedWorkspaceCapability: () => request<ManagedWorkspaceCapability>("/api/managed-workspace/capability"),
-  workspaceSyncPreview: (id: string) => request<ManagedWorkspaceSyncPreview>(`/api/sessions/${encodeURIComponent(id)}/workspace/sync-preview`),
-  syncWorkspace: (id: string, body: { confirm: true; previewFingerprint: string; overwriteConflicts?: boolean }) =>
-    request<ManagedWorkspaceSyncResult>(`/api/sessions/${encodeURIComponent(id)}/workspace/sync`, { method: "POST", body: JSON.stringify(body) }),
   deleteSession: (id: string) => request<void>(`/api/sessions/${id}`, { method: "DELETE" }),
   // 会话显示属性：title ≤120 字符（空串清除覆盖回落派生标题），pinned 控制列表置顶
   patchSession: (id: string, body: { title?: string; pinned?: boolean; group?: string; archived?: boolean }) =>
@@ -116,7 +113,6 @@ export const api = {
   retryMessage: (id: string, messageId: string, body: { editedContent?: string }) =>
     request<{ ok: boolean }>(`/api/sessions/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/retry`, { method: "POST", body: JSON.stringify(body) }),
   queue: (id: string) => request<import("./contracts").QueueItem[]>(`/api/sessions/${id}/queue`),
-  updateQueue: (id: string, itemId: string, body: { content?: string; kind?: "steer" | "follow_up" }) => request<import("./contracts").QueueItem>(`/api/sessions/${id}/queue/${itemId}`, { method: "PATCH", body: JSON.stringify(body) }),
   removeQueue: (id: string, itemId: string) => request<void>(`/api/sessions/${id}/queue/${itemId}`, { method: "DELETE" }),
   respondInteraction: (id: string, requestId: string, answer: unknown) => request<import("./contracts").InteractionRequest>(`/api/sessions/${id}/interactions/${requestId}/respond`, { method: "POST", body: JSON.stringify({ answer }) }),
   uploadPdf: async (sessionId: string, file: File): Promise<{ path: string }> => {
@@ -145,11 +141,6 @@ export const api = {
     request<{ accepted: boolean }>(`/api/sessions/${id}/permissions/respond`, { method: "POST", body: JSON.stringify(body) }),
   pendingPermissions: (id: string) => request<PendingPermission[]>(`/api/sessions/${id}/permissions`),
   todos: (id: string) => request<TodoItem[]>(`/api/sessions/${id}/todos`),
-  cronJobs: (id: string) => request<CronJobInfo[]>(`/api/sessions/${id}/cron`),
-  createCronJob: (id: string, body: { cron: string; prompt: string; recurring: boolean }) =>
-    request<CronJobInfo>(`/api/sessions/${id}/cron`, { method: "POST", body: JSON.stringify(body) }),
-  deleteCronJob: (id: string, jobId: string) =>
-    request<void>(`/api/sessions/${id}/cron/${jobId}`, { method: "DELETE" }),
   updateSession: (id: string, body: Record<string, unknown>) =>
     request<Session>(`/api/sessions/${id}/config`, { method: "PUT", body: JSON.stringify(body) }),
   context: (id: string) => request<ContextView>(`/api/sessions/${id}/context`),

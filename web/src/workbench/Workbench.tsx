@@ -36,9 +36,8 @@ export function Workbench({ sessions, agentState, onShowChat, main }: WorkbenchP
   const isCompact = useMediaQuery(COMPACT_SIDEBAR_BREAKPOINT);
   const layoutState = useStore(layoutStore, (state) => state);
   const currentId = useStore(uiStore, (state) => state.sessionId);
-  const agentStates = useStore(sessionStore, (state) => state.agentStates);
-  // 待回答计数（哪个会话在等你操作）：会话项角标用
-  const attention = useStore(sessionStore, (state) => state.attention);
+  // 运行态/待回答计数下沉到 SessionsView：避免任意会话的 agent.state 事件
+  // 重渲整个工作台外壳与主区。problemsBadges 仍需要在这里驱动活动栏角标。
   const problemsBadges = useStore(sessionStore, (state) => state.problemsBadges);
   const notifications = useStore(uiStore, (state) => state.notifications);
 
@@ -110,7 +109,7 @@ export function Workbench({ sessions, agentState, onShowChat, main }: WorkbenchP
   };
 
   const sidebarContent = (
-    <SidebarViews sessions={sessions} currentId={currentId} agentStates={agentStates} attention={attention} onSelectSession={selectSession} />
+    <SidebarViews sessions={sessions} currentId={currentId} onSelectSession={selectSession} />
   );
 
 

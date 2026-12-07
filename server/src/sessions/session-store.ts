@@ -10,7 +10,7 @@ import { activePathMessages } from "./session-tree.js";
 import { defaultSandboxPolicy } from "./default-sandbox.js";
 import { readMessagesTail, readMessagesBefore, readAllMessages, readMessagesAfter, readMessagesHead, checkRecoveryTail, invalidateMessageIndex, readLastRecordRange, sweepIdleMessageIndexes, DEFAULT_PAGE_SIZE } from "./message-reader.js";
 import { isCacheEntryIdle } from "../cache-policy.js";
-import { deriveTitleFromMessages, serializeByKey, titleFromContent } from "./store-utils.js";
+import { deriveTitleFromMessages, mapWithConcurrency, serializeByKey, titleFromContent } from "./store-utils.js";
 import type { BindLinkSpec, ChatMessage, FallbackModelEntry, ManagedWorkspaceMeta, MessageContent, MessageRole, MessagesPage, PermissionMode, SandboxMode, SandboxNetwork, SessionDetail, SessionMeta } from "./types.js";
 import { cacheLimits, PINNED_MESSAGES_TOTAL_BYTES } from "../cache-limits.js";
 
@@ -206,19 +206,18 @@ export class SessionStore {
   async list(): Promise<SessionMeta[]> {
     await this.initialize();
     const entries = await readdir(this.root, { withFileTypes: true });
-    const sessions = await Promise.all(
-      entries.filter((entry) => entry.isDirectory()).map(async (entry) => {
-        try {
-          const meta = await this.readMeta(entry.name);
-          // 0.5.0 Phase 2: only check tail corruption for list() — full scan deferred to get()
-          // 尾行检查只读文件尾部窗口，不为列表建全量字节索引（分页路径才需要索引）
-          const { recovery } = await checkRecoveryTail(this.messagesPath(entry.name));
-          return { ...meta, ...(recovery ? { recovery } : {}) };
-        } catch {
-          return undefined;
-        }
-      }),
-    );
+    const directories = entries.filter((entry) => entry.isDirectory());
+    const sessions = await mapWithConcurrency(directories, 32, async (entry) => {
+      try {
+        const meta = await this.readMeta(entry.name);
+        // 0.5.0 Phase 2: only check tail corruption for list() — full scan deferred to get()
+        // 尾行检查只读文件尾部窗口，不为列表建全量字节索引（分页路径才需要索引）
+        const { recovery } = await checkRecoveryTail(this.messagesPath(entry.name));
+        return { ...meta, ...(recovery ? { recovery } : {}) };
+      } catch {
+        return undefined;
+      }
+    });
     return sessions
       .filter((session): session is SessionMeta => session !== undefined)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -413,12 +412,12 @@ export class SessionStore {
       if (isMissing(error)) return undefined;
       throw error;
     }
-    const page = await readMessagesTail<ChatMessage>(this.messagesPath(id), limit);
+    const page = await readMessagesTail<ChatMessage>(this.messagesPath(id), limit, { countInjections: true });
     return {
       ...meta,
       ...(page.recovery ? { recovery: page.recovery } : {}),
       messages: page.messages,
-      messageCount: page.totalLines,
+      messageCount: Math.max(0, page.totalLines - (page.injectionCount ?? 0)),
       hasMoreMessages: page.hasMore,
     };
   }

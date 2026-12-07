@@ -1,6 +1,6 @@
 import { useEffect, type ReactElement, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, onUnauthorized } from "../lib/api";
+import { ApiError, api, onUnauthorized } from "../lib/api";
 import type { AuthStatus } from "../lib/contracts";
 import { useI18n } from "../i18n";
 import { LoginPage } from "./LoginPage";
@@ -33,11 +33,16 @@ export function AuthGate({ children }: { children: ReactNode }): ReactElement {
     );
   }
   if (status.isError && status.data === undefined) {
+    const unauthorized = status.error instanceof ApiError && status.error.status === 401;
     return (
       <div className="login-page">
         <div className="login-card" role="alert">
           <h1 className="login-title">OpenWebCode</h1>
-          <p className="login-subtitle">{t("无法连接服务，请确认服务已启动并重试。", "Cannot reach the server. Make sure it is running and try again.")}</p>
+          <p className="login-subtitle">
+            {unauthorized
+              ? t("访问令牌无效或已过期，请使用带有效访问令牌的链接重新打开。", "The access token is invalid or expired. Reopen the app with a valid access-token link.")
+              : t("无法连接服务，请确认服务已启动并重试。", "Cannot reach the server. Make sure it is running and try again.")}
+          </p>
           <button className="btn primary login-submit" type="button" onClick={() => void status.refetch()}>
             {t("重试", "Retry")}
           </button>

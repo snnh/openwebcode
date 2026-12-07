@@ -16,6 +16,8 @@ export interface ChatSessionMeta {
   cwd?: string;
   activeLeafId?: string;
   rootId?: string;
+  /** false=从未 checkout/retry，消息文件是单条线性路径，可按行分页；旧会话缺省走全量分支解析。 */
+  branched?: boolean;
   share?: ChatShare;
 }
 

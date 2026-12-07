@@ -17,6 +17,8 @@ export interface ChatSessionMeta {
   cwd?: string;
   activeLeafId?: string;
   rootId?: string;
+  /** 服务端分页优化标记：false 表示从未 checkout/retry，线性历史。 */
+  branched?: boolean;
   share?: ChatShare;
 }
 

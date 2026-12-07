@@ -13,6 +13,8 @@ import { api } from "../lib/api";
 import { isBusyState } from "../lib/agent-state";
 import { qk } from "../app/queries";
 import { ui } from "../app/ui-store";
+import { useStore } from "../app/store";
+import { sessionStore } from "../app/session-store";
 import {
   filterSessions, groupNames, groupSessions, readCollapsedGroups,
   SESSION_GROUPS_COLLAPSED_KEY, splitArchived,
@@ -28,10 +30,10 @@ interface SessionsViewProps {
   /** undefined 表示仍在加载 */
   sessions?: Session[] | undefined;
   currentId?: string | undefined;
-  /** 按会话键控的 agent 运行态（session-store.agentStates） */
-  agentStates: Record<string, string>;
+  /** 测试/嵌入可显式注入；生产缺省订阅 session-store，避免工作台外壳随运行态重渲。 */
+  agentStates?: Record<string, string>;
   /** 按会话键控的待回答计数（session-store.attention）：别的会话在等你回答时也给提示 */
-  attention: Record<string, AttentionCounts>;
+  attention?: Record<string, AttentionCounts>;
   onSelect(id: string): void;
 }
 
@@ -46,7 +48,37 @@ function attentionLabel(counts: AttentionCounts, t: (chinese: string, english: s
 /** 批量操作（多选模式下生效） */
 type BulkAction = "delete" | "archive" | "unarchive" | "pin" | "unpin";
 
-export function SessionsView({ sessions, currentId, agentStates, attention, onSelect }: SessionsViewProps): ReactElement {
+/** 单个会话的运行/待回答状态：独立订阅，避免任一 agent.state 重渲整张会话列表。 */
+function SessionStatus({ sessionId, counts, state }: {
+  sessionId: string;
+  counts?: AttentionCounts;
+  state?: string;
+}): ReactElement {
+  const { t } = useI18n();
+  const liveCounts = useStore(sessionStore, (store) => store.attention[sessionId]);
+  const liveState = useStore(sessionStore, (store) => store.agentStates[sessionId]);
+  const effectiveCounts = counts ?? liveCounts;
+  const effectiveState = state ?? liveState;
+  if (!effectiveCounts) {
+    return isBusyState(effectiveState)
+      ? <span className="running-dot" role="status" aria-label={t("运行中", "Running")} title={t("运行中", "Running")} />
+      : <></>;
+  }
+  const label = attentionLabel(effectiveCounts, t);
+  return (
+    <>
+      <span className="attention-badge" role="status" title={t(`等待你操作：${label}`, `Waiting for you: ${label}`)}>
+        <Icon name="circle-filled" size={9} />
+        {effectiveCounts.permissions + effectiveCounts.interactions}
+      </span>
+      {isBusyState(effectiveState) && (
+        <span className="running-dot" role="status" aria-label={t("运行中", "Running")} title={t("运行中", "Running")} />
+      )}
+    </>
+  );
+}
+
+export function SessionsView({ sessions, currentId, agentStates: agentStatesProp, attention: attentionProp, onSelect }: SessionsViewProps): ReactElement {
   const { language, t } = useI18n();
   const { theme, toggleTheme } = useTheme();
   const queryClient = useQueryClient();
@@ -234,8 +266,9 @@ export function SessionsView({ sessions, currentId, agentStates, attention, onSe
     if (action === "archive") {
       // 归档只对「已停下」的会话生效：运行中的会被服务端 409 拒绝，这里先在客户端跳过并说明，
       // 免得选中一整批（含正在跑的）时弹出一串同样的错误
-      const running = ids.filter((id) => isBusyState(agentStates[id]));
-      const rest = ids.filter((id) => !isBusyState(agentStates[id]));
+      const states = agentStatesProp ?? sessionStore.get().agentStates;
+      const running = ids.filter((id) => isBusyState(states[id]));
+      const rest = ids.filter((id) => !isBusyState(states[id]));
       if (running.length > 0) {
         ui.notify(t(`已跳过 ${running.length} 个仍在运行的会话（先停止再归档）`, `Skipped ${running.length} running session(s) — stop them before archiving`));
       }
@@ -288,7 +321,7 @@ export function SessionsView({ sessions, currentId, agentStates, attention, onSe
 
   /** 单个会话项（分组区、未分组区、已归档区共用；archived 区多一个「恢复」动作） */
   const renderSession = (session: Session, options: { archived?: boolean } = {}): ReactElement => (
-    <div key={session.id} className={`session-item${session.id === currentId ? " active" : ""}${multiSelect ? " selecting" : ""}${attention[session.id] ? " has-attention" : ""}`}>
+    <div key={session.id} className={`session-item${session.id === currentId ? " active" : ""}${multiSelect ? " selecting" : ""}${attentionProp?.[session.id] ? " has-attention" : ""}`}>
       {multiSelect && (
         <input
           type="checkbox"
@@ -326,24 +359,7 @@ export function SessionsView({ sessions, currentId, agentStates, attention, onSe
           {!multiSelect && (
             <div className="session-actions">
               {/* 待回答角标优先于「运行中」圆点：等你操作比「它在忙」更需要被看见 */}
-              {(() => {
-                const counts = attention[session.id];
-                if (!counts) {
-                  return isBusyState(agentStates[session.id])
-                    ? <span className="running-dot" role="status" aria-label={t("运行中", "Running")} title={t("运行中", "Running")} />
-                    : null;
-                }
-                const label = attentionLabel(counts, t);
-                return (
-                  <span className="attention-badge" role="status" title={t(`等待你操作：${label}`, `Waiting for you: ${label}`)}>
-                    <Icon name="circle-filled" size={9} />
-                    {counts.permissions + counts.interactions}
-                  </span>
-                );
-              })()}
-              {attention[session.id] && isBusyState(agentStates[session.id]) && (
-                <span className="running-dot" role="status" aria-label={t("运行中", "Running")} title={t("运行中", "Running")} />
-              )}
+              <SessionStatus sessionId={session.id} counts={attentionProp?.[session.id]} state={agentStatesProp?.[session.id]} />
               <button
                 className={`session-pin${session.pinned ? " active" : ""}`}
                 aria-label={session.pinned ? t(`取消置顶 ${session.title}`, `Unpin ${session.title}`) : t(`置顶 ${session.title}`, `Pin ${session.title}`)}

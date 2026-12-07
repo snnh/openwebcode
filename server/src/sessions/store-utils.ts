@@ -52,3 +52,27 @@ export function serializeByKey<T>(chains: Map<string, Promise<void>>, key: strin
   });
   return run;
 }
+
+/**
+ * 有界并发 map：列表扫描用固定数量 worker，避免会话数大时同时打开上千个文件
+ * （低 fd 上限容器会直接 EMFILE）。结果保持输入顺序。
+ */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    while (true) {
+      const index = next;
+      next += 1;
+      if (index >= items.length) return;
+      results[index] = await fn(items[index]!);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}

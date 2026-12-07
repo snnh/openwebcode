@@ -74,7 +74,7 @@ export interface Session {
 
 export interface SessionDetail extends Session {
   messages: ChatMessage[];
-  /** Total message count in messages.jsonl (may exceed messages.length when paginated) */
+  /** UI-visible message count (excludes inj: context injections; may exceed messages.length when paginated). */
   messageCount?: number;
   /** Whether older messages exist beyond the returned page */
   hasMoreMessages?: boolean;

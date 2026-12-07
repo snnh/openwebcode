@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthGate } from "../components/AuthGate";
 import { I18nProvider } from "../i18n";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import type { AuthStatus } from "../lib/contracts";
 
 const authenticated: AuthStatus = { totpEnabled: false, authenticated: true, terminalAvailable: false, gateReasons: [] };
@@ -28,6 +28,13 @@ describe("AuthGate 启动状态", () => {
     vi.spyOn(api, "authStatus").mockReturnValue(new Promise<AuthStatus>(() => undefined));
     renderGate();
     expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.queryByText("APP")).toBeNull();
+  });
+
+  it("访问令牌 401 时给出明确的令牌失效提示", async () => {
+    vi.spyOn(api, "authStatus").mockRejectedValue(new ApiError(401, "unauthorized"));
+    renderGate();
+    expect(await screen.findByText(/访问令牌无效|access token is invalid/i)).toBeInTheDocument();
     expect(screen.queryByText("APP")).toBeNull();
   });
 

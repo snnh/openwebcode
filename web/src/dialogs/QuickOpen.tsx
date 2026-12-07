@@ -34,6 +34,7 @@ export function QuickOpen({ open, sessionId, onOpenFile, onOpenInEditor, onClose
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<string[]>([]);
   const [indexStatus, setIndexStatus] = useState<string>();
+  const [rebuilding, setRebuilding] = useState(false);
   const [failed, setFailed] = useState(false);
   const [active, setActive] = useState(0);
   const requestSeq = useRef(0);
@@ -44,6 +45,7 @@ export function QuickOpen({ open, sessionId, onOpenFile, onOpenInEditor, onClose
       setQuery("");
       setItems([]);
       setIndexStatus(undefined);
+      setRebuilding(false);
       setFailed(false);
       setActive(0);
     }
@@ -71,6 +73,19 @@ export function QuickOpen({ open, sessionId, onOpenFile, onOpenInEditor, onClose
   }, [open, sessionId, query]);
 
   if (!open) return null;
+
+  const rebuildIndex = async (): Promise<void> => {
+    if (!sessionId || rebuilding) return;
+    setRebuilding(true);
+    try {
+      await api.rebuildIndex(sessionId);
+      setIndexStatus("building");
+    } catch {
+      setFailed(true);
+    } finally {
+      setRebuilding(false);
+    }
+  };
 
   // 服务端已按 q 过滤；客户端再做一次模糊排序，保证相关性顺序稳定
   const ranked = filterAndRank(query, items, (path) => path);
@@ -100,7 +115,15 @@ export function QuickOpen({ open, sessionId, onOpenFile, onOpenInEditor, onClose
         aria-activedescendant={ranked[active] ? `quick-open-option-${active}` : undefined}
       />
       {indexStatus === "unavailable" && (
-        <p className="wb-overlay-hint">{t("索引不可用，使用实时文件搜索", "Index unavailable; using live file search")}</p>
+        <p className="wb-overlay-hint">
+          {t("索引不可用，使用实时文件搜索", "Index unavailable; using live file search")}
+          <button type="button" className="btn small" disabled={rebuilding} onClick={() => void rebuildIndex()}>
+            {rebuilding ? t("启动中…", "Starting…") : t("重建索引", "Rebuild index")}
+          </button>
+        </p>
+      )}
+      {indexStatus === "building" && (
+        <p className="wb-overlay-hint">{t("索引重建已启动，稍后重新搜索即可使用", "Index rebuild started; search again once it finishes")}</p>
       )}
       {onOpenInEditor && (
         <p className="wb-overlay-hint">{t("Enter 打开只读视图，Ctrl/Cmd+Enter 在编辑器中打开", "Enter opens the read-only view; Ctrl/Cmd+Enter opens in the editor")}</p>

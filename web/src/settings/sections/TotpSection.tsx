@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactElement } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import qrcode from "qrcode-generator";
 import { api, ApiError } from "../../lib/api";
-import type { TotpSetupResponse } from "../../lib/contracts";
+import type { AuthStatus, TotpSetupResponse } from "../../lib/contracts";
 import { writeClipboard } from "../../lib/clipboard";
 import { useI18n } from "../../i18n";
 import { AUTH_STATUS_QUERY_KEY } from "../../components/AuthGate";
@@ -44,6 +44,16 @@ export function TotpSection(): ReactElement {
     mutationFn: (value: string) => api.totpDisable(value),
     onSuccess: () => { setStage("idle"); setCode(""); setError(undefined); refresh(); },
     onError: mutationError(t("禁用失败，请稍后重试。", "Could not disable TOTP. Please try again later.")),
+  });
+  const logout = useMutation({
+    mutationFn: api.logout,
+    onSuccess: () => {
+      // 立即把 AuthGate 切回登录页；服务端票据已撤销，后续请求不会继续带有效凭据。
+      queryClient.setQueryData<AuthStatus>(AUTH_STATUS_QUERY_KEY, (previous) =>
+        previous ? { ...previous, authenticated: false } : previous);
+      void queryClient.invalidateQueries();
+    },
+    onError: (cause) => setError(cause instanceof Error ? cause.message : t("退出登录失败", "Sign out failed")),
   });
 
   // QR 用 qrcode-generator 前端渲染（SVG 字符串，内容是本地 otpauth URI）
@@ -116,7 +126,12 @@ export function TotpSection(): ReactElement {
       {enabled && stage === "idle" && (
         <>
           <p className="settings-note">{t("两步验证已启用：打开 Web 界面需要输入动态码或恢复码。", "Two-factor authentication is enabled: opening the web UI requires a verification or recovery code.")}</p>
-          <p><button className="btn" onClick={() => { setStage("disable"); setCode(""); setError(undefined); }}>{t("禁用两步验证…", "Disable two-factor authentication…")}</button></p>
+          <p>
+            <button className="btn" disabled={logout.isPending} onClick={() => logout.mutate()}>
+              {logout.isPending ? t("退出中…", "Signing out…") : t("退出登录", "Sign out")}
+            </button>
+            <button className="btn" onClick={() => { setStage("disable"); setCode(""); setError(undefined); }}>{t("禁用两步验证…", "Disable two-factor authentication…")}</button>
+          </p>
         </>
       )}
       {stage === "disable" && (

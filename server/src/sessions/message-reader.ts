@@ -16,6 +16,8 @@ interface MessagePage<T> {
   messages: T[];
   hasMore: boolean;
   totalLines: number;
+  /** 仅按需统计：总行数中 id 以 inj: 开头的上下文注入消息数（UI 不可见）。 */
+  injectionCount?: number;
   recovery?: { state: "recovered" | "needs_repair"; message: string } | undefined;
 }
 
@@ -42,14 +44,23 @@ interface MessageFileIndex {
 
 const indexes = new Map<string, MessageFileIndex>();
 
-export async function readMessagesTail<T>(filePath: string, limit: number = DEFAULT_PAGE_SIZE): Promise<MessagePage<T>> {
+export async function readMessagesTail<T>(
+  filePath: string,
+  limit: number = DEFAULT_PAGE_SIZE,
+  options?: { countInjections?: boolean },
+): Promise<MessagePage<T>> {
   try {
     const index = await getIndex(filePath);
-    if (index.lines.length === 0) return { messages: [], hasMore: false, totalLines: 0 };
+    if (index.lines.length === 0) return { messages: [], hasMore: false, totalLines: 0, ...(options?.countInjections ? { injectionCount: 0 } : {}) };
     const refs = index.lines.slice(Math.max(0, index.lines.length - limit));
     const lines = await readLines(filePath, refs);
     const { messages, recovery } = parsePage<T>(lines, true);
-    return { messages, hasMore: index.lines.length > limit, totalLines: index.lines.length, recovery };
+    let injectionCount: number | undefined;
+    if (options?.countInjections) {
+      injectionCount = 0;
+      for (const id of index.byId.keys()) if (id.startsWith("inj:")) injectionCount += 1;
+    }
+    return { messages, hasMore: index.lines.length > limit, totalLines: index.lines.length, ...(injectionCount === undefined ? {} : { injectionCount }), recovery };
   } catch (error) {
     if (!isEnoent(error)) throw error;
     return { messages: [], hasMore: false, totalLines: 0, recovery: { state: "needs_repair", message: "messages.jsonl is missing" } };
@@ -296,8 +307,9 @@ interface RecoveryTailCacheEntry {
 }
 
 const recoveryTails = new Map<string, RecoveryTailCacheEntry>();
-/** 跟索引缓存同一纪律的 LRU 上限：列表扫描涉及全部会话，按「比索引多一档」保留。 */
-const MAX_CACHED_RECOVERY_TAILS = 256;
+/** 跟索引缓存同一纪律的 LRU 上限：列表扫描涉及全部会话，按「比索引多一档」保留。
+ *  2048 条只缓存尾部指纹（每条约百余字节），覆盖常见会话规模，避免每次列表重开文件。 */
+const MAX_CACHED_RECOVERY_TAILS = 2048;
 
 function rememberRecoveryTail(filePath: string, entry: RecoveryTailCacheEntry): void {
   recoveryTails.delete(filePath);
@@ -600,7 +612,9 @@ function parsePage<T>(lines: string[], detectRecovery: boolean): { messages: T[]
 }
 
 function extractId(line: string): string | undefined {
-  return /"id"\s*:\s*"([0-9a-f-]{36})"/.exec(line)?.[1];
+  // 常规消息是 UUID；上下文注入消息以 inj: 前缀标识（如 inj:date:... / inj:plan:full:...），
+  // 也收入 byId，尾部注入计数与 beforeId 定位才能看到它们。
+  return /"id"\s*:\s*"((?:inj:[^"\\]+)|(?:[0-9a-f-]{36}))"/.exec(line)?.[1];
 }
 
 /**

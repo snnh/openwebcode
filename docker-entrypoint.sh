@@ -13,7 +13,17 @@ DATA_DIR="${OWC_DATA_DIR:-/data}"
 
 if [ "$(id -u)" = "0" ]; then
     mkdir -p "$DATA_DIR"
-    chown -R node:node "$DATA_DIR"
+    # 命名卷首次挂载通常是 root 属主，需要递归修正；日常重启已在 node 属主时
+    # 跳过整棵数据树的 chown -R（大会话/artifacts 目录会显著拖慢启动）。
+    needs_chown=0
+    if [ "$(stat -c %u "$DATA_DIR" 2>/dev/null || echo 0)" != "1000" ]; then
+        needs_chown=1
+    elif find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -user node -print -quit 2>/dev/null | grep -q .; then
+        needs_chown=1
+    fi
+    if [ "$needs_chown" = "1" ]; then
+        chown -R node:node "$DATA_DIR"
+    fi
     if [ -n "${OWC_WORKSPACE:-}" ] && [ -d "$OWC_WORKSPACE" ]; then
         chown node:node "$OWC_WORKSPACE" 2>/dev/null || true
     fi

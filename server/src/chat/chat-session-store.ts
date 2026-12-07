@@ -5,8 +5,8 @@ import { writeUtf8Atomically } from "../atomic-file.js";
 import { chmodPrivate, ensureDirWithMode, isMissing } from "../fs-utils.js";
 import { monotonicTimestamp } from "../monotonic-clock.js";
 import { activePathMessages } from "../sessions/session-tree.js";
-import { deriveTitleFromMessages, serializeByKey, titleFromContent } from "../sessions/store-utils.js";
-import { readAllMessages, readMessagesHead, sweepIdleMessageIndexes } from "../sessions/message-reader.js";
+import { deriveTitleFromMessages, mapWithConcurrency, serializeByKey, titleFromContent } from "../sessions/store-utils.js";
+import { readAllMessages, readMessagesBefore, readMessagesHead, readMessagesTail, sweepIdleMessageIndexes } from "../sessions/message-reader.js";
 import { isCacheEntryIdle } from "../cache-policy.js";
 import type { ChatMessage, MessageContent } from "../sessions/types.js";
 import type { ChatSessionMeta, ChatShare } from "./chat-types.js";
@@ -70,15 +70,14 @@ export class ChatSessionStore {
   async list(): Promise<ChatSessionMeta[]> {
     await this.initialize();
     const entries = await readdir(this.root, { withFileTypes: true });
-    const sessions = await Promise.all(
-      entries.filter((entry) => entry.isDirectory()).map(async (entry) => {
-        try {
-          return await this.readMeta(entry.name);
-        } catch {
-          return undefined;
-        }
-      }),
-    );
+    const directories = entries.filter((entry) => entry.isDirectory());
+    const sessions = await mapWithConcurrency(directories, 32, async (entry) => {
+      try {
+        return await this.readMeta(entry.name);
+      } catch {
+        return undefined;
+      }
+    });
     return sessions
       .filter((session): session is ChatSessionMeta => session !== undefined)
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -118,6 +117,7 @@ export class ChatSessionStore {
       ...(init.sandboxEnabled !== undefined ? { sandboxEnabled: init.sandboxEnabled } : {}),
       ...(init.temperature !== undefined ? { temperature: init.temperature } : {}),
       ...(init.cwd ? { cwd: path.resolve(init.cwd) } : {}),
+      branched: false,
     };
     await ensureDirWithMode(this.sessionPath(meta.id), 0o700);
     await this.writeMeta(meta);
@@ -196,6 +196,16 @@ export class ChatSessionStore {
 
   /** 活动分支的尾部/向前分页；beforeId 不在当前分支时返回空页，避免跨分支串联。 */
   async getActiveMessagesPage(id: string, limit: number, beforeId?: string): Promise<{ messages: ChatMessage[]; hasMore: boolean }> {
+    const meta = await this.readMeta(id);
+    // 新建会话在首次 checkout/retry 之前是单条线性路径：直接走字节索引分页，
+    // 不再为了取一页而解析整份 messages.jsonl。分支会话（含旧会话缺标记）走全量活动路径。
+    if (meta.branched === false) {
+      const file = this.messagesPath(id);
+      const page = beforeId === undefined
+        ? await readMessagesTail<ChatMessage>(file, limit)
+        : await readMessagesBefore<ChatMessage>(file, beforeId, limit);
+      return { messages: page.messages, hasMore: page.hasMore };
+    }
     const messages = await this.getActiveMessages(id);
     const end = beforeId === undefined ? messages.length : messages.findIndex((message) => message.id === beforeId);
     if (end < 0) return { messages: [], hasMore: false };
@@ -253,6 +263,7 @@ export class ChatSessionStore {
     if (!messages.some((message) => message.id === messageId)) throw new Error("Message not found");
     const meta = await this.readMeta(id);
     meta.activeLeafId = messageId;
+    meta.branched = true;
     meta.updatedAt = new Date().toISOString();
     await this.writeMeta(meta);
     return meta;
@@ -270,6 +281,7 @@ export class ChatSessionStore {
     const meta = await this.readMeta(id);
     if (target.parentId) meta.activeLeafId = target.parentId;
     else delete meta.activeLeafId;
+    meta.branched = true;
     meta.updatedAt = new Date().toISOString();
     await this.writeMeta(meta);
     return meta;

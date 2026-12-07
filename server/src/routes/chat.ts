@@ -9,7 +9,6 @@ import { hashSharePassword, verifySharePassword } from "../chat/share-password.j
 import type { MessageContent } from "../sessions/types.js";
 import type { ChatAssistant, ChatConfig, ChatImageInput, ChatRunner, ChatSessionMeta, ChatShare } from "../chat/index.js";
 import { CHAT_IMAGE_MAX_BYTES, CHAT_INLINE_IMAGE_MAX_BYTES, extForMediaType, mediaTypeForFile, resolveSessionPath } from "../chat/index.js";
-import { withTimeout } from "../http-utils.js";
 import { CHAT_IMAGE_BODY_LIMIT } from "./route-context.js";
 import type { RouteContext } from "./route-context.js";
 
@@ -27,13 +26,68 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
   const chatRunner = dependencies.chatRunner;
   const chatAssistants = dependencies.chatAssistants;
   const chatUnavailable = () => ({ error: "Chat mode not available" });
-  // chat SSE：每会话一组活跃 text/event-stream 连接，runner 文本增量/工具事件经此广播
-  const chatStreamClients = new Map<string, Set<ServerResponse>>();
+  // chat SSE：每会话一组活跃 text/event-stream 连接，runner 文本增量/工具事件经此广播。
+  // 每个客户端带一个有界发送队列：慢客户端 write=false 时先排队，超过上限直接断开，
+  // 避免 Node 的 ServerResponse 内部缓冲无界增长拖垮进程。
+  interface ChatStreamClient {
+    response: ServerResponse;
+    queue: string[];
+    queuedBytes: number;
+    draining: boolean;
+    closed: boolean;
+  }
+  const chatStreamClients = new Map<string, Set<ChatStreamClient>>();
+  const MAX_CHAT_STREAM_QUEUE_BYTES = 2 * 1024 * 1024;
+  const closeChatStreamClient = (client: ChatStreamClient): void => {
+    if (client.closed) return;
+    client.closed = true;
+    client.queue = [];
+    client.queuedBytes = 0;
+    client.response.destroy();
+  };
+  const drainChatStreamQueue = (client: ChatStreamClient): void => {
+    while (!client.closed && client.queue.length > 0) {
+      const queued = client.queue.shift()!;
+      client.queuedBytes -= Buffer.byteLength(queued, "utf8");
+      try {
+        if (!client.response.write(queued)) {
+          armChatStreamDrain(client);
+          return;
+        }
+      } catch {
+        closeChatStreamClient(client);
+        return;
+      }
+    }
+  };
+  const armChatStreamDrain = (client: ChatStreamClient): void => {
+    if (client.closed || client.draining) return;
+    client.draining = true;
+    client.response.once("drain", () => {
+      client.draining = false;
+      drainChatStreamQueue(client);
+    });
+  };
+  const writeChatStreamFrame = (client: ChatStreamClient, frame: string): void => {
+    if (client.closed || client.response.destroyed || client.response.writableEnded) return;
+    if (client.draining) {
+      const bytes = Buffer.byteLength(frame, "utf8");
+      client.queue.push(frame);
+      client.queuedBytes += bytes;
+      if (client.queuedBytes > MAX_CHAT_STREAM_QUEUE_BYTES) closeChatStreamClient(client);
+      return;
+    }
+    try {
+      if (!client.response.write(frame)) armChatStreamDrain(client);
+    } catch {
+      closeChatStreamClient(client);
+    }
+  };
   const chatStreamSend = (sessionId: string, event: Record<string, unknown>): void => {
     const clients = chatStreamClients.get(sessionId);
     if (!clients) return;
     const frame = `data: ${JSON.stringify(event)}\n\n`;
-    for (const client of clients) client.write(frame);
+    for (const client of clients) writeChatStreamFrame(client, frame);
   };
 
   /** 出站序列化：剥离 share.passwordHash，以 hasPassword 布尔代替（store 内落盘数据不变）。 */
@@ -120,7 +174,9 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
     const runParams: Parameters<ChatRunner["runChatMessage"]>[0] & ChatRunOptionalEvents = {
       sessionId,
       meta: params.meta,
-      signal: withTimeout(undefined, 300_000),
+      // 不设总时长上限：长工具/长回答不应在 5 分钟被静默当成用户停止；
+      // provider 流空闲超时仍由流式客户端按设置执行，用户可随时调用 /stop。
+      signal: new AbortController().signal,
       ...(params.images && params.images.length > 0 ? { images: params.images } : {}),
       onStarted: () => chatStreamSend(sessionId, { type: "started", runId }),
       onDelta: (text) => chatStreamSend(sessionId, { type: "delta", runId, text }),
@@ -417,13 +473,15 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
       clients = new Set();
       chatStreamClients.set(sessionId, clients);
     }
-    clients.add(reply.raw);
-    const keepAlive = setInterval(() => {
-      reply.raw.write(`: keepalive\n\n`);
-    }, 15_000);
+    const client: ChatStreamClient = { response: reply.raw, queue: [], queuedBytes: 0, draining: false, closed: false };
+    clients.add(client);
+    const keepAlive = setInterval(() => writeChatStreamFrame(client, ": keepalive\n\n"), 15_000);
     request.raw.on("close", () => {
       clearInterval(keepAlive);
-      clients.delete(reply.raw);
+      client.closed = true;
+      client.queue = [];
+      client.queuedBytes = 0;
+      clients.delete(client);
       if (clients.size === 0) chatStreamClients.delete(sessionId);
     });
   });
