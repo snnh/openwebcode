@@ -156,6 +156,18 @@ export function sanitizeRequestUrl(value: string): string {
   return `${value.slice(0, separator)}?${params.toString()}`;
 }
 
+/**
+ * 请求是否属于 `/api/**`。鉴权/安全头/CSP 的分支都靠这个判断，**必须看匹配到的路由**
+ * 而不是原始 URL：Fastify 的路由匹配按百分号解码后的段进行，而 `request.url` 保持原样，
+ * 于是 `/%61pi/sessions`（%61 = "a"）既能命中 `/api/sessions` 路由、又不会以 `/api/` 开头，
+ * 曾让鉴权钩子整段跳过（未授权可读写任意 API）。这里取「匹配路由 + 原始前缀」的并集，
+ * 两侧任一像 API 就按 API 处理，编码变体与未注册路径都不会漏。
+ */
+function isApiRequest(request: { url: string; routeOptions?: { url?: string | undefined } | undefined }): boolean {
+  if (typeof request.routeOptions?.url === "string" && request.routeOptions.url.startsWith("/api/")) return true;
+  return (request.url.split("?", 1)[0] ?? "").startsWith("/api/");
+}
+
 export async function buildServer(dependencies: ServerDependencies): Promise<FastifyInstance> {
   const { core, sessions, agent, events, providers, pricing, exchangeRates } = dependencies;
   const platform = dependencies.platform ?? process.platform;
@@ -253,7 +265,7 @@ export async function buildServer(dependencies: ServerDependencies): Promise<Fas
   });
   if (auth) {
     app.addHook("onRequest", async (request, reply) => {
-      if (!request.url.startsWith("/api/")) {
+      if (!isApiRequest(request)) {
         // A remote browser can bootstrap an HttpOnly, same-site cookie by
         // opening `/?token=...`; redirect before serving the app so the token
         // never reaches application JavaScript, page history, or subrequests.
@@ -283,7 +295,7 @@ export async function buildServer(dependencies: ServerDependencies): Promise<Fas
   // 由 /api/events 路由守卫以 1008 关闭（与既有 origin/token 拒绝一致）。
   app.addHook("onRequest", async (request, reply) => {
     if (!totpGateEnabled()) return;
-    if (!request.url.startsWith("/api/")) return;
+    if (!isApiRequest(request)) return;
     const upgrade = Array.isArray(request.headers.upgrade) ? request.headers.upgrade[0] : request.headers.upgrade;
     if (upgrade?.toLowerCase() === "websocket") return;
     const pathname = request.url.split("?", 1)[0] ?? "";
@@ -330,7 +342,7 @@ export async function buildServer(dependencies: ServerDependencies): Promise<Fas
     // style-src 'unsafe-inline'：React 组件/Monaco 会写内联 style。WS 走同源 connect-src。
     // 仅作用于非 /api 响应（JSON API 无渲染面，叠加 CSP 无意义）。
     app.addHook("onSend", async (request, reply) => {
-      if (request.url.startsWith("/api/")) return;
+      if (isApiRequest(request)) return;
       reply.header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; script-src 'self' 'unsafe-inline'");
       reply.header("X-Content-Type-Options", "nosniff");
       // 点击劫持防线（frame-ancestors 的老浏览器副本）；页面不做嵌入。
@@ -628,7 +640,7 @@ export async function buildServer(dependencies: ServerDependencies): Promise<Fas
   // 仅在 webDist 已注册静态托管时生效，其余一律 404 JSON。
   app.setNotFoundHandler((request, reply) => {
     if (request.method === "GET"
-      && !request.url.startsWith("/api/")
+      && !isApiRequest(request)
       && request.headers.accept?.includes("text/html")
       && dependencies.webDist
       && existsSync(dependencies.webDist)) {

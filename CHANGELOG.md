@@ -4,6 +4,12 @@
 
 ## [Unreleased]
 
+### 安全
+
+- **API 鉴权前缀绕过（重要）**：`/api/**` 的鉴权、TOTP 与安全响应头原先都按原始 `request.url` 判断是否以 `/api/` 开头，而路由匹配走百分号解码后的段——`/%61pi/sessions`（`%61` = `a`）既能命中业务路由又跳过全部门禁，未授权即可读写任意 API（含设置写入、远程同步触发）。现改为「匹配到的路由模板 + 原始前缀」并集判断（`isApiRequest`），编码路径与正常路径同权校验；未注册的 `/api/*` 也先返回 401，不再暴露路由是否存在。影响所有启用 token/TOTP 的部署（含默认 docker-compose）；回环无认证模式不受影响。
+- **远程目录/价目同步的 SSRF 防护**：`catalogSyncUrl` / `pricingSyncUrl` 改为走联网抓取同一套出站网关（字面量块表 + DNS 复查 + 逐跳重定向复验），`localhost`、回环/私网/链路本地/云元数据地址在发请求前即被拒绝；网关实现从 `web-tools.ts` 抽到 `net-guard.ts` 供两处复用。
+- **目录浏览的符号链接逃逸**：`/api/browse` 的根目录约束改在 `realpath` 之后比较，`$HOME/link -> /etc` 这类目录符号链接不再能列出根外内容。
+
 ### 修复
 
 - **快捷键 when 条件过期**：快捷键分发与命令面板的 when 上下文改为按键/打开时实时求值，修复进页面后 Ctrl+P、Ctrl+Shift+G 要先在输入框打字才生效，以及运行中 Esc 中断、对话框开合相关条件失灵的问题；Ctrl+F 会话内搜索改为全局键位（输入框聚焦时也生效，并屏蔽浏览器原生查找）。
@@ -17,6 +23,7 @@
 - **Chat 读取与分页边界**：会话详情缺省只返回 meta（需要全量消息的调用方显式传 `?includeMessages=1`）；分支会话分页沿 `parentId` 读取活动链并缓存 id，不再每次分页整表投影旧分支；会话尾页的注入消息计数改为索引增量维护。
 - **Chat 运行超时**：新增可配置的 `chatRunTimeoutMs`（默认 30 分钟，0 = 不限）总时长兜底，超时中止 run 并保留已生成内容；设置页位于「上下文与运行」，环境变量 `OWC_CHAT_RUN_TIMEOUT_MS`。
 - **会话列表实时状态**：工作台会话行将 `attention` 与 `agentState` 合并为一条原始值快照订阅并 memo 状态组件，减少大列表订阅与无效重渲。
+- **服务端重启后网页不再实时更新**：事件流全局 `seq` 每次启动从 0 重来，而客户端的会话级高水位只在页面生命周期内累加，重启后新事件全被当重复丢弃。现在收到 `resync.required` 时把全局游标对齐到服务端 `latestSeq` 并清空会话游标，重连既不触发二次 resync 也不重复回放。
 - **面板与时间线**：底部面板拖拽柄静止态是一条游离短线，改为默认不可见、悬停/聚焦时整条上缘亮起（与侧栏宽度拖拽柄一致）并补 `title` 提示；时间线与检查点改用相对时间（绝对时间进 `title`，保留 `<time>` 机器可读时间），行不再被长日期挤到换行。
 - **禁用主按钮对比度**：`.btn.primary` 禁用态不再走全局 0.55 透明度，改为中性底 + 三级文本，文字对比度从 2.5–4.4:1 提升到 5.1–5.8:1（亮/暗 × 默认/彩色强调色），与「发送」按钮的禁用态保持同一套写法。
 - **主按钮焦点环**：填充按钮的焦点环改用中性色，不再与按钮底色同色叠成「加粗了一圈边框」。
@@ -24,6 +31,8 @@
 
 ### 工程
 
+- **浮空 Promise**：`agent-runner` 中 29 处未等待的 `this.state(...)` 显式加 `void`，避免后续重构把「当前靠内部 catch 兜住」的状态写盘失败变成未处理拒绝（Node 24 会直接退出进程）。
+- **技术债清理**：抽出 `net-guard.ts` 后 `web-tools.ts` 只再导出；删除 `perf-sampler` 的无引用导出 `isSamplerActive` 与 `.perf-legend`/`.perf-section`/`.subagent-tab-hint`/`.chat-mode-placeholder` 等无引用 CSS；`web/knip.json` 不再忽略 `perf-sampler.ts`（该忽略项掩盖了上面的死导出）。
 - **设计 token 守卫**：新增 `web/scripts/check-tokens.mjs` 并接入 `npm run build`，拦截未定义的 `var(--x)` 与 token 文件外的 CSS 裸色值；清理 `--bg-hover`/`--radius-m`/`--mono-font`/`--success`/`--accent-strong` 等旧 token 与裸色值，子代理状态色与二维码底色移入 token 层。
 - **`GET /api/sessions/:id/run`**：无 run 时返回 200 `null`（原 404），打开会话不再在控制台留报错；web 契约、事件路由与 `contracts-check` 同步。
 - **`@snnh/llm-api` 升级到 0.3.1**：依赖固定到 `bb5b0d4`。rawBody 请求迁移到 `RawBodyChatRequest`，保留 provider id 兼容映射；补充 `RATE_LIMITED`、`QUOTA_EXHAUSTED`、`INVALID_TOOL_ARGUMENTS` 错误映射，并继续以 `done.stopReason="error"` 表达截断流；截断的工具参数按流中断重试，额度耗尽单独归类为不可重试 `quota`。

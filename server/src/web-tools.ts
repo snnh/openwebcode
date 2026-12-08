@@ -1,8 +1,10 @@
-import { lookup as dnsLookup } from "node:dns/promises";
-import { isIP } from "node:net";
 import type { WebProviderProfile } from "./provider-profiles.js";
 import { fetchFollowingRedirects, readJsonLimited, readTextLimited, withTimeout } from "./http-utils.js";
+import { assertSafeWebUrl } from "./net-guard.js";
 import { getUserAgent } from "./user-agent.js";
+
+// 兼容旧入口：SSRF 网关实现已移到 net-guard.ts（同步类入口共用）
+export { assertPublicHostname, assertSafeWebUrl, type LookupAll } from "./net-guard.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_BYTES = 2 * 1024 * 1024;
@@ -35,120 +37,6 @@ export interface SearchProvider {
 export interface WebFetchProvider {
   name: string;
   fetchUrl(url: string, options?: { signal?: AbortSignal }): Promise<WebFetchResult>;
-}
-
-function parseIpv4(hostname: string): [number, number, number, number] | undefined {
-  const octets = hostname.split(".").map(Number);
-  if (octets.length !== 4 || octets.some((value) => !Number.isInteger(value) || value < 0 || value > 255)) return undefined;
-  return octets as [number, number, number, number];
-}
-
-/** Block private, loopback, link-local, benchmark, documentation, multicast and other non-public IPv4 ranges. */
-function blockedIpv4(hostname: string): boolean {
-  const octets = parseIpv4(hostname);
-  if (!octets) return false;
-  const [a, b, c] = octets;
-  return a === 0 || a === 10 || a === 127 || a >= 224 ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 0 && (c === 0 || c === 2)) ||
-    (a === 192 && b === 88 && c === 99) ||
-    (a === 192 && b === 168) ||
-    (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
-    (a === 203 && b === 0 && c === 113);
-}
-
-function parseIpv6Side(value: string): number[] | undefined {
-  if (!value) return [];
-  const words: number[] = [];
-  for (const part of value.split(":")) {
-    if (!/^[0-9a-f]{1,4}$/i.test(part)) return undefined;
-    words.push(Number.parseInt(part, 16));
-  }
-  return words;
-}
-
-/** Parse enough of an IPv6 literal to identify IPv4-mapped and special-use ranges. */
-function parseIpv6(hostname: string): number[] | undefined {
-  let value = hostname.replace(/^\[|\]$/g, "").toLowerCase();
-  if (value.includes(".")) {
-    const separator = value.lastIndexOf(":");
-    if (separator === -1) return undefined;
-    const tail = parseIpv4(value.slice(separator + 1));
-    if (!tail) return undefined;
-    const [a, b, c, d] = tail;
-    value = `${value.slice(0, separator)}:${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
-  }
-  const halves = value.split("::");
-  if (halves.length > 2) return undefined;
-  const head = parseIpv6Side(halves[0]!);
-  const tail = parseIpv6Side(halves[1] ?? "");
-  if (!head || !tail) return undefined;
-  if (halves.length === 1) return head.length === 8 ? head : undefined;
-  const missing = 8 - head.length - tail.length;
-  return missing < 1 ? undefined : [...head, ...Array<number>(missing).fill(0), ...tail];
-}
-
-function blockedIpv6(hostname: string): boolean {
-  const words = parseIpv6(hostname);
-  if (!words) return false;
-  const first = words[0]!;
-  const firstFiveZero = words.slice(0, 5).every((word) => word === 0);
-  const firstSixZero = firstFiveZero && words[5] === 0;
-  // IPv4-compatible (::a.b.c.d) and IPv4-mapped (::ffff:a.b.c.d) literals
-  // must inherit the IPv4 deny list; otherwise ::ffff:127.0.0.1 bypasses it.
-  if (firstSixZero || (firstFiveZero && words[5] === 0xffff)) {
-    const ipv4 = `${words[6]! >>> 8}.${words[6]! & 0xff}.${words[7]! >>> 8}.${words[7]! & 0xff}`;
-    if (blockedIpv4(ipv4)) return true;
-  }
-  // :: is unspecified, ::1 is loopback.
-  if (words.every((word) => word === 0) || (words.slice(0, 7).every((word) => word === 0) && words[7] === 1)) return true;
-  // fc00::/7 unique local; fe80::/10 link-local; fec0::/10 deprecated site-local;
-  // ff00::/8 multicast. Also reject discard, benchmark and documentation ranges.
-  return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80 ||
-    (first & 0xffc0) === 0xfec0 || (first & 0xff00) === 0xff00 ||
-    (first === 0x0100 && words[1] === 0 && words[2] === 0 && words[3] === 0) ||
-    (first === 0x2001 && (words[1] === 0x0002 || words[1] === 0x0db8));
-}
-
-export function assertSafeWebUrl(value: string): URL {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new Error(`Invalid URL: ${value}`);
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Only http and https URLs are supported");
-  const hostname = url.hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
-  if (hostname === "localhost" || hostname.endsWith(".localhost")) throw new Error("Local network URLs are not allowed");
-  const kind = isIP(hostname);
-  if ((kind === 4 && blockedIpv4(hostname)) || (kind === 6 && blockedIpv6(hostname))) {
-    throw new Error("Local or private network URLs are not allowed");
-  }
-  return url;
-}
-
-/** dns.lookup({all:true}) 的可注入形态：测试用 stub 避免真实 DNS。 */
-export type LookupAll = (hostname: string) => Promise<Array<{ address: string; family: number }>>;
-
-const defaultLookup: LookupAll = (hostname) => dnsLookup(hostname, { all: true });
-
-/**
- * 对非 IP 字面量的域名做 DNS 解析，逐地址套用与 assertSafeWebUrl 相同的私网/回环块表，
- * 挡住「域名解析结果就是内网地址」的 SSRF（含 DNS 重绑定到内网的情形）。
- * TOCTOU 残余：解析完成到 TCP 连接建立之间记录仍可能再变，彻底闭环需要在连接层
- * 校验对端 IP；此处先兜住解析期即可判定的内网结果。
- */
-export async function assertPublicHostname(url: URL, lookup: LookupAll = defaultLookup): Promise<void> {
-  const hostname = url.hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
-  if (isIP(hostname)) return; // IP 字面量已由 assertSafeWebUrl 筛查
-  const addresses = await lookup(hostname);
-  for (const { address, family } of addresses) {
-    if ((family === 4 && blockedIpv4(address)) || (family === 6 && blockedIpv6(address))) {
-      throw new Error("Local or private network URLs are not allowed");
-    }
-  }
 }
 
 function decodeEntities(value: string): string {

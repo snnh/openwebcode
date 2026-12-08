@@ -3,7 +3,8 @@ import path from "node:path";
 import { writeUtf8Atomically } from "../atomic-file.js";
 import { isMissing } from "../fs-utils.js";
 import { getUserAgent } from "../user-agent.js";
-import { withTimeout } from "../http-utils.js";
+import { fetchFollowingRedirects, withTimeout } from "../http-utils.js";
+import { assertPublicHostname, assertSafeWebUrl, type LookupAll } from "../net-guard.js";
 import defaultCatalog from "./default-model-pricing.json" with { type: "json" };
 import type { Currency, ModelPricing } from "../context/model-profile.js";
 
@@ -35,6 +36,8 @@ interface PricingSyncOptions {
   fetchImpl?: typeof fetch;
   /** Request deadline in milliseconds. Defaults to 15 seconds. */
   timeoutMs?: number;
+  /** DNS 解析注入（测试用）；缺省走真实 dns.lookup。 */
+  lookupImpl?: LookupAll;
 }
 
 interface CompiledEntry extends PricingEntry {
@@ -100,9 +103,18 @@ export class PricingCatalog {
   async syncFromUrl(url: string, options: PricingSyncOptions = {}): Promise<SyncResult> {
     return this.serial(async () => {
       try {
-        const response = await (options.fetchImpl ?? globalThis.fetch)(url, {
+        // 价目同步 URL 来自设置页/环境变量，可被改成任意地址：与 web_fetch 共用同一套
+        // SSRF 网关（字面量块表 + DNS 复查 + 逐跳复验），避免服务端被当成内网探针。
+        const { response } = await fetchFollowingRedirects({
+          fetchImpl: options.fetchImpl ?? globalThis.fetch,
+          start: assertSafeWebUrl(url),
           signal: withTimeout(undefined, options.timeoutMs ?? 15_000),
           headers: { "User-Agent": getUserAgent() },
+          maxRedirects: 3,
+          validate: async (target) => {
+            assertSafeWebUrl(target.href);
+            await assertPublicHostname(target, options.lookupImpl);
+          },
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
 

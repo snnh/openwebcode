@@ -2,7 +2,8 @@ import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeUtf8Atomically } from "../atomic-file.js";
 import { getUserAgent } from "../user-agent.js";
-import { withTimeout } from "../http-utils.js";
+import { fetchFollowingRedirects, withTimeout } from "../http-utils.js";
+import { assertPublicHostname, assertSafeWebUrl, type LookupAll } from "../net-guard.js";
 import { normalizeGeminiBaseURL } from "../providers/gemini-request.js";
 import { lookupModelMetadata, type ModelMetadata } from "./model-metadata.js";
 import {
@@ -65,6 +66,8 @@ interface ModelRegistryOptions {
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
   onUpdated?: () => void;
+  /** DNS 解析注入（测试用）；缺省走真实 dns.lookup。 */
+  lookupImpl?: LookupAll;
 }
 
 interface SnapshotFile {
@@ -503,7 +506,19 @@ export class ModelRegistry {
   }
 
   private async fetchRemoteCatalogJson(url: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<unknown> {
-    const response = await fetchImpl(url, { headers: { "User-Agent": getUserAgent() }, signal: withTimeout(undefined, timeoutMs) });
+    // 目录同步 URL 可由设置页/环境变量指定：与 web_fetch 同一套 SSRF 网关
+    // （字面量块表 + DNS 复查 + 逐跳复验），否则服务端会变成内网探针。
+    const { response } = await fetchFollowingRedirects({
+      fetchImpl,
+      start: assertSafeWebUrl(url),
+      signal: withTimeout(undefined, timeoutMs),
+      headers: { "User-Agent": getUserAgent() },
+      maxRedirects: 3,
+      validate: async (target) => {
+        assertSafeWebUrl(target.href);
+        await assertPublicHostname(target, this.options.lookupImpl);
+      },
+    });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
   }

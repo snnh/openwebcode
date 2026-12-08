@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { readdir } from "node:fs/promises";
+import { readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { DEFAULT_EXEC_TIMEOUT_MS } from "../exec-timeout.js";
 import type { FastifyInstance } from "fastify";
@@ -123,9 +123,18 @@ export function registerMiscRoutes(app: FastifyInstance, ctx: RouteContext): voi
     if (!raw) return reply.code(400).send({ error: "missing 'path' query parameter" });
     const target = path.resolve(raw);
 
-    // 安全校验：target 必须是某个 browseRoot 自身或其子路径
+    // 安全校验：target 必须是某个 browseRoot 自身或其子路径。
+    // 单纯比较字符串会被目录符号链接穿过（`$HOME/link -> /etc` 的文本前缀在根内），
+    // 因此先把两侧都 realpath 到真实路径再比较；根不可解析时回退其配置值。
     const isWithinRoot = (p: string, root: string): boolean => p === root || p.startsWith(root + path.sep);
-    const root = browseRoots.find((r) => isWithinRoot(target, r));
+    const realpathOf = async (value: string): Promise<string | undefined> => {
+      try { return await realpath(value); } catch { return undefined; }
+    };
+    const resolvedTarget = await realpathOf(target);
+    if (!resolvedTarget) return reply.code(404).send({ error: "path not found" });
+    const resolvedRoots: string[] = [];
+    for (const root of browseRoots) resolvedRoots.push((await realpathOf(root)) ?? root);
+    const root = resolvedRoots.find((candidate) => isWithinRoot(resolvedTarget, candidate));
     if (!root) return reply.code(403).send({ error: "path is outside of browse roots" });
 
     let entries: import("node:fs").Dirent[];
@@ -140,7 +149,8 @@ export function registerMiscRoutes(app: FastifyInstance, ctx: RouteContext): voi
 
     // parent：上一级路径（仅在仍在某 browseRoot 内时返回，否则 null 防越界上溯）
     const parentDir = path.dirname(target);
-    const parent = browseRoots.some((r) => isWithinRoot(parentDir, r)) && parentDir !== target ? parentDir : null;
+    const resolvedParent = await realpathOf(parentDir);
+    const parent = resolvedParent && resolvedParent !== resolvedTarget && resolvedRoots.some((r) => isWithinRoot(resolvedParent, r)) ? parentDir : null;
 
     // 列表项：目录在前、文件在后；跳过隐藏文件（. 开头）减少噪声
     const items = entries

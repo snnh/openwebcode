@@ -92,6 +92,14 @@ export function createEventSocket(options: EventSocketOptions, env: EventSocketE
         return;
       }
       if (disposed) return;
+      if (event.type === "resync.required") {
+        // 服务端重启后全局 seq 从 0 重来：客户端的会话级高水位仍停在旧值，后续真实事件
+        // 会全部命中 `sessionSeq <= previous` 被当重复丢掉（页面静默不再更新）。这里把
+        // 全局游标对齐到服务端当前 latestSeq（= event.seq）、清空会话游标，让事件重新生效。
+        // 对齐而不是归零：重连时 after=latestSeq 不会再触发一次 resync 或整段回放。
+        globalSeq = typeof event.seq === "number" ? event.seq : 0;
+        sessionSeq.clear();
+      }
       if (event.eventId) {
         if (seenEventIds.has(event.eventId)) return;
         seenEventIds.add(event.eventId);

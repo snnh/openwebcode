@@ -144,6 +144,16 @@ describe("createEventSocket", () => {
     expect(FakeSocket.instances).toHaveLength(2);
     FakeSocket.instances[1]!.serverClose(); vi.advanceTimersByTime(200);
     FakeSocket.instances[2]!.serverOpen(); expect(states).toEqual([true, false]);
+    // 服务端重启后 seq 从 0 重来：未对齐的会话事件会被旧高水位当重复丢弃（复现），
+    // 收到 resync.required 后对齐全局 seq 并清空会话游标，同样的事件必须重新生效。
+    const live = FakeSocket.instances[2]!;
+    onEvent.mockClear();
+    live.serverSend({ eventId: "stale", seq: 1, sessionId: "s1", sessionSeq: 1 });
+    expect(onEvent).not.toHaveBeenCalled();
+    live.serverSend({ type: "resync.required", seq: 0 });
+    live.serverSend({ eventId: "fresh", seq: 1, sessionId: "s1", sessionSeq: 1 });
+    expect(onEvent).toHaveBeenCalledTimes(2);
+    expect(onEvent.mock.calls[1]![0]).toMatchObject({ eventId: "fresh", sessionSeq: 1 });
     socket.close();
     onEvent.mockClear();
     FakeSocket.instances[2]!.serverSend({ seq: 1 }); FakeSocket.instances[2]!.serverClose();

@@ -2133,7 +2133,7 @@ export class AgentRunner {
         // advancing_turn 排入 runWrites 链，REST getRun 的等待语义才成立。
         await this.flushRunState(sessionId);
         await this.runControl.applySteering(sessionId);
-        this.state(sessionId, "thinking", true);
+        void this.state(sessionId, "thinking", true);
       }
       throw new Error(`Agent exceeded ${maxTurns} turns`);
     } catch (error) {
@@ -3183,11 +3183,11 @@ export class AgentRunner {
       const homeC = slash(os.homedir());
       const insideHome = absC === homeC || absC.startsWith(`${homeC}/`);
       if (!insideHome && !rules.some((rule) => matchesRule(rule, tool, { path: abs }))) {
-        this.state(sessionId, "waiting_permission");
+        void this.state(sessionId, "waiting_permission");
         // Notification 钩子：权限待批（与下方权限引擎审批路径同一挂点）
         await this.runNotificationHook("Notification", { sessionId, cwd: session.cwd, tool, input: { ...input, path: abs }, notification: { kind: "permission", summary: summarizeToolInput(tool, { ...input, path: abs }) } });
         const result = await this.permissions.request(sessionId, tool, { ...input, path: abs }, signal, { alwaysManual: true, shell: shellFlavor });
-        this.state(sessionId, "tool_running");
+        void this.state(sessionId, "tool_running");
         if (!result.allowed) return { allowed: false, reason: `访问 HOME 外路径未获允许：${abs}${result.reason ? `（${result.reason}）` : ""}` };
         return { allowed: true };
       }
@@ -3227,11 +3227,11 @@ export class AgentRunner {
         if (freshDecision.outcome === "allow") return { allowed: true };
       }
     }
-    this.state(sessionId, "waiting_permission");
+    void this.state(sessionId, "waiting_permission");
     // Notification 钩子：权限待批（仅通知不阻断，桌面通知/IM 机器人等外接提醒的挂点）
     await this.runNotificationHook("Notification", { sessionId, cwd: session.cwd, tool, input, notification: { kind: "permission", summary: summarizeToolInput(tool, input) } });
     const result = await this.permissions.request(sessionId, tool, input, signal, { shell: shellFlavor });
-    this.state(sessionId, "tool_running");
+    void this.state(sessionId, "tool_running");
     return { allowed: result.allowed, ...(result.reason ? { reason: result.reason } : {}) };
   }
 
@@ -3339,7 +3339,7 @@ export class AgentRunner {
     call: (cwd: string) => Promise<{ content: string; isError?: boolean }>,
   ): Promise<MessageContent & { type: "tool_result" }> {
     this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-    this.state(sessionId, "tool_running");
+    void this.state(sessionId, "tool_running");
     try {
       const session = await this.sessions.getMeta(sessionId);
       if (!session) throw new Error("Session not found");
@@ -3389,7 +3389,7 @@ export class AgentRunner {
     }
     if (name === "web_fetch" || name === "web_search") {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       try {
         signal.throwIfAborted();
         let value: unknown;
@@ -3417,7 +3417,7 @@ export class AgentRunner {
     }
     if (name === "load_skill") {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       try {
         const session = await this.sessions.getMeta(sessionId);
         if (!session) throw new Error("Session not found");
@@ -3435,7 +3435,7 @@ export class AgentRunner {
     }
     if (isSubagentToolName(name)) {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       // catch 分支需引用（子代理启动后失败补发 subagent.finished），声明在 try 之外
       let taskId = "";
       // SubagentStop 钩子在 catch 也需引用（cwd/agent 类型），与 taskId 同步声明
@@ -3552,7 +3552,7 @@ export class AgentRunner {
     }
     if (name === "spawn_swarm") {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       // catch 分支需引用（中断/整体失败仍回报已启动项的 taskId 与逐项终态），声明在 try 之外
       interface SwarmTaskStatus { taskId: string; index: number; status: "done" | "failed"; error?: string; role?: string; model?: string }
       const subagentTaskIds: string[] = [];
@@ -3800,7 +3800,7 @@ export class AgentRunner {
     }
     if (name === "todo_write") {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       try {
         if (!Array.isArray(input.items)) throw new Error("todo_write requires an items array");
         const items = input.items.map((raw): TodoItem => {
@@ -3828,7 +3828,7 @@ export class AgentRunner {
     }
     if (name === "remember") {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       try {
         const session = await this.sessions.getMeta(sessionId);
         if (!session) throw new Error("Session not found");
@@ -3854,7 +3854,7 @@ export class AgentRunner {
     }
     if (name === "cron_create" || name === "cron_list" || name === "cron_delete") {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       try {
         if (!this.cronScheduler) throw new Error("Cron scheduler is not enabled");
         let payload: unknown;
@@ -3885,7 +3885,7 @@ export class AgentRunner {
     }
     if (name === "ask_user") {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       try {
         const questions = parseAskUserQuestions(input);
         const runId = this.runs.get(sessionId)?.id ?? "";
@@ -3904,9 +3904,9 @@ export class AgentRunner {
             // 选择题自动附加「其他」选项：UI 渲染「其他」+ 自定义文本输入框，回答以 other:<文本> 表示
             ...(spec.type === "single_select" || spec.type === "multi_select" ? { allowOther: true } : {}),
           });
-          this.state(sessionId, "waiting_permission");
+          void this.state(sessionId, "waiting_permission");
           const outcome = await this.runControl.waitForInteractionAnswer(sessionId, interaction.id, signal);
-          this.state(sessionId, "tool_running");
+          void this.state(sessionId, "tool_running");
           if (outcome.cancelled) {
             this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId, result: { cancelled: true } } });
             return { type: "tool_result", toolCallId, content: JSON.stringify({ cancelled: true }), isError: false };
@@ -3923,7 +3923,7 @@ export class AgentRunner {
     }
     if (name === "exit_plan_mode") {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       try {
         const plan = typeof input.plan === "string" ? input.plan.trim() : "";
         if (!plan) throw new Error("exit_plan_mode requires a non-empty plan");
@@ -3938,9 +3938,9 @@ export class AgentRunner {
           title: "计划批准",
           prompt: plan,
         });
-        this.state(sessionId, "waiting_permission");
+        void this.state(sessionId, "waiting_permission");
         const outcome = await this.runControl.waitForInteractionAnswer(sessionId, interaction.id, signal);
-        this.state(sessionId, "tool_running");
+        void this.state(sessionId, "tool_running");
         if (outcome.cancelled) {
           this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId, result: { cancelled: true } } });
           return { type: "tool_result", toolCallId, content: JSON.stringify({ cancelled: true }), isError: false };
@@ -3980,7 +3980,7 @@ export class AgentRunner {
     }
     if (name === "repo_map") {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       try {
         const session = await this.sessions.getMeta(sessionId);
         if (!session) throw new Error("Session not found");
@@ -4007,7 +4007,7 @@ export class AgentRunner {
     }
     if (name === "test_runner") {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       try {
         const session = await this.sessions.getMeta(sessionId);
         if (!session) throw new Error("Session not found");
@@ -4037,7 +4037,7 @@ export class AgentRunner {
     }
     if (name === "git_status" || name === "git_diff" || name === "git_commit" || name === "git_worktree_create" || name === "git_worktree_remove" || name === "git_worktree_merge") {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       try {
         const session = await this.sessions.getMeta(sessionId);
         if (!session) throw new Error("Session not found");
@@ -4115,7 +4115,7 @@ export class AgentRunner {
     }
     if (name === "code_search") {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       try {
         const session = await this.sessions.getMeta(sessionId);
         if (!session) throw new Error("Session not found");
@@ -4143,7 +4143,7 @@ export class AgentRunner {
     }
     if (name === "read_media") {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       try {
         const { result, eventResult } = await this.executeReadMedia(sessionId, toolCallId, input, mediaCapability, signal);
         // 事件只带元数据（媒体本体随持久化 tool_result 走，不进 WS 帧）
@@ -4157,7 +4157,7 @@ export class AgentRunner {
     }
     if (FILE_TOOLS.some((tool) => tool.name === name)) {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       try {
         const session = await this.sessions.getMeta(sessionId);
         if (!session) throw new Error("Session not found");
@@ -4173,7 +4173,7 @@ export class AgentRunner {
     }
     if (name === "task_output") {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       try {
         const taskId = String(input.taskId ?? "");
         if (!taskId) throw new Error("task_output requires a non-empty taskId");
@@ -4214,7 +4214,7 @@ export class AgentRunner {
     }
     if (name === "task_stop") {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       try {
         const taskId = String(input.taskId ?? "");
         if (!taskId) throw new Error("task_stop requires a non-empty taskId");
@@ -4239,7 +4239,7 @@ export class AgentRunner {
     // 后台 bash：独立 core 进程，不阻塞主循环
     if (input.run_in_background) {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
       try {
         if (!this.backgroundTasks) throw new Error("后台任务未启用");
         const session = await this.sessions.getMeta(sessionId);
@@ -4293,7 +4293,7 @@ export class AgentRunner {
     this.executions.set(execId, execution);
     if (!quiet) {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name: "bash", input: { cmd }, execId } });
-      this.state(sessionId, "tool_running");
+      void this.state(sessionId, "tool_running");
     }
     try {
       const session = await this.sessions.getMeta(sessionId);

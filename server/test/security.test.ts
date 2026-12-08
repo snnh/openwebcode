@@ -7,6 +7,7 @@ import WebSocket from "ws";
 import type { FastifyInstance } from "fastify";
 import { buildAccessUrls, listLanAddresses, regenerateAccessToken, resolveAccessToken } from "../src/access-token.js";
 import type { AgentRunner } from "../src/agent/agent-runner.js";
+import type { TotpAuthService } from "../src/auth-totp.js";
 import { buildServer, sanitizeRequestUrl } from "../src/app.js";
 import { loadConfig } from "../src/config.js";
 import type { CoreClient } from "../src/core-client.js";
@@ -30,7 +31,7 @@ function connectWebSocket(url: string, headers: Record<string, string>): Promise
 }
 
 /** 无托管/无扩展的最小 app（可选注入 auth/remoteAccess 覆盖）。 */
-async function securityApp(overrides: Partial<Pick<Parameters<typeof buildServer>[0], "auth" | "remoteAccess">> = {}) {
+async function securityApp(overrides: Partial<Pick<Parameters<typeof buildServer>[0], "auth" | "remoteAccess" | "totp">> = {}) {
   const root = await tempRoot("owc-security-");
   const sessions = new SessionStore(path.join(root, "sessions"));
   await sessions.initialize();
@@ -72,6 +73,48 @@ describe("remote listener security", () => {
         : [String(response.headers["set-cookie"])];
       expect(setCookie.join("\n")).toContain("owc_access_token=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0");
       expect(setCookie.join("\n")).toContain("owc_totp_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0");
+    } finally {
+      await app.close();
+    }
+  });
+
+  // 回归：鉴权钩子曾按原始 request.url 判断 /api/ 前缀，而路由匹配按解码后的段进行，
+  // `/%61pi/sessions`（%61 = "a"）既能命中业务路由又绕过鉴权。
+  it("百分号编码的 /api 前缀不能绕过 token 门禁；带凭证照常可用、未知 API 仍是 JSON 404", async () => {
+    const token = "e".repeat(32);
+    const { app } = await securityApp({ auth: { accessToken: token, allowedOrigins: [] } });
+    try {
+      for (const url of ["/%61pi/health", "/a%70i/health", "/api/%68ealth", "/%61pi/sessions", "/%61pi/sessions?limit=1"]) {
+        expect((await app.inject({ method: "GET", url })).statusCode, url).toBe(401);
+      }
+      for (const url of ["/%61pi/health", "/api/%68ealth"]) {
+        const response = await app.inject({ method: "GET", url, headers: { authorization: `Bearer ${token}` } });
+        expect(response.statusCode, url).toBe(200);
+        expect(response.json()).toEqual({ status: "ok" });
+      }
+      // 写方法同样不能漏（编码路径必须 401，而不是穿透到 handler 再被当成 400）
+      expect((await app.inject({ method: "POST", url: "/%61pi/sessions", payload: {} })).statusCode).toBe(401);
+      // 未注册的 /api 路径同样先过门禁（401 先于 404：不向匿名调用方暴露路由是否存在），
+      // 带凭证才拿到 JSON 404，且 accept: text/html 也不落 SPA 回退。
+      const anonymous = await app.inject({ method: "GET", url: "/api/no-such-route", headers: { accept: "text/html" } });
+      expect(anonymous.statusCode).toBe(401);
+      const missing = await app.inject({ method: "GET", url: "/api/no-such-route", headers: { accept: "text/html", authorization: `Bearer ${token}` } });
+      expect(missing.statusCode).toBe(404);
+      expect(String(missing.headers["content-type"])).toContain("application/json");
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("TOTP 门禁同样按匹配到的路由判断：编码前缀不放行，登录入口仍匿名可达", async () => {
+    const { app } = await securityApp({ totp: { enabled: () => true, validateTicket: () => false } as unknown as TotpAuthService });
+    try {
+      // /api/health 按设计免 TOTP（探活），所以用 /api/sessions 验证门禁本身
+      for (const url of ["/api/sessions", "/%61pi/sessions"]) {
+        expect((await app.inject({ method: "GET", url })).statusCode, url).toBe(401);
+      }
+      // /api/auth/* 是登录入口，门禁不得误伤
+      expect((await app.inject({ method: "GET", url: "/api/auth/status" })).statusCode).not.toBe(401);
     } finally {
       await app.close();
     }

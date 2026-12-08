@@ -287,8 +287,6 @@
   color: var(--text-3);
   font-size: var(--text-2xs);
 }
-.perf-section { display: flex; flex-direction: column; gap: 6px; }
-.perf-section h3 { margin: 0; font-size: var(--text-xs); font-weight: var(--fw-600); color: var(--text-2); text-transform: uppercase; letter-spacing: 0.03em; }
 .perf-grid { display: grid; grid-template-columns: auto 1fr auto 1fr; gap: 4px 10px; align-items: baseline; font-size: var(--text-s); }
 .perf-total { display: flex; align-items: baseline; gap: 10px; margin-bottom: 6px; }
 .perf-total .perf-value { font-size: var(--text-l); font-weight: var(--fw-600); }
@@ -298,11 +296,6 @@
 .perf-stage-bar { display: flex; height: 14px; border-radius: 3px; overflow: hidden; background: var(--surface-inset); flex: 1; min-width: 80px; }
 .perf-seg { height: 100%; transition: width 0.2s ease; }
 .perf-records { display: flex; flex-direction: column; gap: 6px; }
-.perf-legend { display: flex; gap: 12px; font-size: var(--text-2xs); color: var(--text-3); }
-.perf-legend-item { display: inline-flex; align-items: center; gap: 4px; }
-.perf-legend-item.ctx { color: var(--accent); }
-.perf-legend-item.llm { color: var(--ok); }
-.perf-legend-item.tool { color: var(--amber); }
 .perf-record-row { display: flex; align-items: center; gap: 8px; font-size: var(--text-xs); }
 .perf-record-meta { white-space: nowrap; color: var(--text-2); min-width: 100px; font-family: var(--font-mono); font-size: var(--text-2xs); }
 .perf-record-detail { white-space: nowrap; color: var(--text-3); font-size: var(--text-2xs); font-family: var(--font-mono); }

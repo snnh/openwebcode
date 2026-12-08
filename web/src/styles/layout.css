@@ -868,17 +868,6 @@
   }
 }
 
-/* 聊天模式占位页（Phase 4，Phase 5 由 ChatModeView 替换） */
-.chat-mode-placeholder {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-12);
-  height: 100vh;
-  color: var(--text-3);
-}
-
 /* ================= 窄桌面（769–1100px）覆盖式侧栏 ================= */
 /* 常驻 280px 侧栏会让 769px 主区只剩 441px：顶栏折三行、面板标签大面积被截。
    此区间保留 48px 活动栏，侧栏改为默认收起、点击活动栏图标覆盖展开，不写桌面偏好。 */

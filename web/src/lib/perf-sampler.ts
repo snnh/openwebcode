@@ -68,8 +68,3 @@ export function getFpsStats(): FpsStats {
     sampleCount: active.intervals.length,
   };
 }
-
-/** 采样器是否正在运行。 */
-export function isSamplerActive(): boolean {
-  return active !== null;
-}
