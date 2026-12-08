@@ -43,6 +43,10 @@ export function InteractionCard({ item, onRespond, collapsed = false, onToggleCo
           </button>
         ) : <strong className="pending-title">{item.title}</strong>}
         <span className="pending-flag">{t("待回答", "Waiting")}</span>
+        {/* 收起态：单行 + 「回答」（点击展开），不再渲染禁用的提交按钮 */}
+        {collapsed && onToggleCollapse && (
+          <button type="button" className="btn small pending-answer" onClick={onToggleCollapse}>{t("回答", "Answer")}</button>
+        )}
       </div>
       {!collapsed && (
         <div className="pending-body">
@@ -89,12 +93,14 @@ export function InteractionCard({ item, onRespond, collapsed = false, onToggleCo
           )}
         </div>
       )}
-      <div className="interaction-actions">
-        <button className="btn small" onClick={submit} disabled={disabled}>
-          {item.kind === "confirm" ? t("确认", "Confirm") : t("提交回答", "Submit answer")}
-        </button>
-        {item.kind === "confirm" && <button className="btn small" onClick={() => onRespond(false)}>{t("取消", "Cancel")}</button>}
-      </div>
+      {!collapsed && (
+        <div className="interaction-actions">
+          <button className="btn small" onClick={submit} disabled={disabled}>
+            {item.kind === "confirm" ? t("确认", "Confirm") : t("提交回答", "Submit answer")}
+          </button>
+          {item.kind === "confirm" && <button className="btn small" onClick={() => onRespond(false)}>{t("取消", "Cancel")}</button>}
+        </div>
+      )}
     </section>
   );
 }

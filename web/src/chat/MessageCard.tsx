@@ -11,6 +11,7 @@ import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { useI18n } from "../i18n";
 import { useChatActions, type MessageCardProps } from "./types";
+import type { ToolResultIndex } from "./message-groups";
 import { groupCallsFromBlocks, ToolCallGroupRow, ToolCallListGroup } from "./ToolCallGroups";
 import { SubagentRunCard, SubagentTranscriptDetails } from "./SubagentRunCard";
 
@@ -91,9 +92,9 @@ function ToolResultCard({ block, sessionId }: { block: MessageContent; sessionId
 }
 
 /** 单块渲染：text/thinking/image 原位；tool_call 区分 spawn 专用卡与普通调用行；tool_result 孤立结果卡 */
-function ContentBlock({ block, toolResults, liveSubagents }: {
+function ContentBlock({ block, toolIndex, liveSubagents }: {
   block: MessageContent;
-  toolResults: Record<string, boolean>;
+  toolIndex: ToolResultIndex;
   liveSubagents?: LiveSubagentRun[] | undefined;
 }): ReactElement | null {
   const { t } = useI18n();
@@ -109,10 +110,12 @@ function ContentBlock({ block, toolResults, liveSubagents }: {
         const live = liveSubagents?.filter((run) => run.toolCallId === block.id);
         return <SubagentRunCard name={block.name} input={block.input} sessionId={sessionId} toolCallId={block.id} {...(live ? { live } : {})} />;
       }
-      const call = groupCallsFromBlocks([block], toolResults, running)[0];
+      const call = groupCallsFromBlocks([block], toolIndex, running)[0];
       return call ? <ToolCallGroupRow call={call} /> : null;
     }
     case "tool_result":
+      // 已配对的结果由调用行内联渲染（展开区），这里不再重复成「执行结果」行
+      if (block.toolCallId && toolIndex.paired.has(block.toolCallId)) return null;
       return <ToolResultCard block={block} sessionId={sessionId} />;
     case "image":
       return <img className="message-image" src={`data:${block.mediaType ?? "image/png"};base64,${block.data ?? ""}`} alt={t("用户上传的图片", "User-uploaded image")} />;
@@ -152,7 +155,7 @@ function coalesceAssistantText(content: MessageContent[]): MessageContent[] {
 
 const ROLE_LABELS: Record<string, [string, string]> = { user: ["你", "You"], assistant: ["OpenWebCode", "OpenWebCode"], tool: ["工具", "Tool"] };
 
-function MessageCard({ message, turn, toolResults, liveSubagents, shellCmd }: MessageCardProps): ReactElement {
+function MessageCard({ message, turn, toolIndex, liveSubagents, shellCmd }: MessageCardProps): ReactElement {
   const { t, locale } = useI18n();
   const actions = useChatActions();
   const { sessionId, running, contentLens } = actions;
@@ -304,8 +307,8 @@ function MessageCard({ message, turn, toolResults, liveSubagents, shellCmd }: Me
     <article className={`message ${message.role} turn-${turn % 2 === 0 ? "even" : "odd"}`} ref={articleRef} data-message-id={message.id}>
       {message.role !== "user" && metaLabel}
       {groupContentBlocks(content).map((group, index) => group.kind === "tool-group"
-        ? <ToolCallListGroup key={index} calls={groupCallsFromBlocks(group.blocks, toolResults, running)} />
-        : <ContentBlock key={index} block={group.block} toolResults={toolResults} liveSubagents={liveSubagents} />)}
+        ? <ToolCallListGroup key={index} calls={groupCallsFromBlocks(group.blocks, toolIndex, running)} />
+        : <ContentBlock key={index} block={group.block} toolIndex={toolIndex} liveSubagents={liveSubagents} />)}
       {translation && <details className="content-lens-result" open><summary>{t("译文", "Translation")}</summary><Markdown>{translation}</Markdown></details>}
       {explanation && <details className="content-lens-result" open><summary>{t("解析：", "Explanation: ")}{explanation.selection}</summary><Markdown>{explanation.text}</Markdown></details>}
       {shellCmd !== undefined && (
@@ -344,8 +347,8 @@ function sameContent(previous: MessageContent[], next: MessageContent[]): boolea
 export const MemoMessageCard = memo(MessageCard, (previous, next) =>
   previous.turn === next.turn
   && previous.shellCmd === next.shellCmd
-  // 配对表由消息列表用 useMemo 维护，引用变化即内容变化
-  && previous.toolResults === next.toolResults
+  // 工具结果索引由消息列表用 useMemo 维护，引用变化即内容变化
+  && previous.toolIndex === next.toolIndex
   // 实时子代理状态字段有限且不含函数，JSON 比较足够（仅含本消息相关条目，通常为空）
   && JSON.stringify(previous.liveSubagents ?? null) === JSON.stringify(next.liveSubagents ?? null)
   && previous.message.id === next.message.id

@@ -32,6 +32,10 @@ export function PlanApprovalCard({ item, onRespond, collapsed = false, onToggleC
           </button>
         ) : <strong className="pending-title">{item.title}</strong>}
         <span className="pending-flag">{t("待批准", "Needs approval")}</span>
+        {/* 收起态：单行 + 「查看」（先看计划再决定，不在收起态直接批准） */}
+        {collapsed && onToggleCollapse && (
+          <button type="button" className="btn small pending-answer" onClick={onToggleCollapse}>{t("查看", "Review")}</button>
+        )}
       </div>
       {!collapsed && (
         <div className="pending-body">
@@ -48,24 +52,23 @@ export function PlanApprovalCard({ item, onRespond, collapsed = false, onToggleC
           )}
         </div>
       )}
-      <div className="interaction-actions">
-        {collapsed && (
-          <button className="btn small" onClick={() => respond({ decision: "approve" })}>{t("批准执行", "Approve and run")}</button>
-        )}
-        {!collapsed && mode === "view" && <>
-          <button className="btn small" onClick={() => respond({ decision: "approve" })}>{t("批准执行", "Approve and run")}</button>
-          <button className="btn small" onClick={() => setMode("edit")}>{t("编辑后批准", "Edit and approve")}</button>
-          <button className="btn small" onClick={() => setMode("reject")}>{t("拒绝", "Reject")}</button>
-        </>}
-        {!collapsed && mode === "edit" && <>
-          <button className="btn small" onClick={() => respond({ decision: "edit", plan: draft })} disabled={!draft.trim()}>{t("提交修改并批准", "Submit edits and approve")}</button>
-          <button className="btn small" onClick={() => { setDraft(item.prompt); setMode("view"); }}>{t("取消", "Cancel")}</button>
-        </>}
-        {!collapsed && mode === "reject" && <>
-          <button className="btn small" onClick={() => respond({ decision: "reject", feedback: feedback.trim() })}>{t("确认拒绝", "Confirm rejection")}</button>
-          <button className="btn small" onClick={() => { setFeedback(""); setMode("view"); }}>{t("取消", "Cancel")}</button>
-        </>}
-      </div>
+      {!collapsed && (
+        <div className="interaction-actions">
+          {mode === "view" && <>
+            <button className="btn small" onClick={() => respond({ decision: "approve" })}>{t("批准执行", "Approve and run")}</button>
+            <button className="btn small" onClick={() => setMode("edit")}>{t("编辑后批准", "Edit and approve")}</button>
+            <button className="btn small" onClick={() => setMode("reject")}>{t("拒绝", "Reject")}</button>
+          </>}
+          {mode === "edit" && <>
+            <button className="btn small" onClick={() => respond({ decision: "edit", plan: draft })} disabled={!draft.trim()}>{t("提交修改并批准", "Submit edits and approve")}</button>
+            <button className="btn small" onClick={() => { setDraft(item.prompt); setMode("view"); }}>{t("取消", "Cancel")}</button>
+          </>}
+          {mode === "reject" && <>
+            <button className="btn small" onClick={() => respond({ decision: "reject", feedback: feedback.trim() })}>{t("确认拒绝", "Confirm rejection")}</button>
+            <button className="btn small" onClick={() => { setFeedback(""); setMode("view"); }}>{t("取消", "Cancel")}</button>
+          </>}
+        </div>
+      )}
     </section>
   );
 }

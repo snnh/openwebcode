@@ -406,8 +406,8 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
   app.get<{ Params: { id: string } }>("/api/sessions/:id/run", async (request, reply) => {
     if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
     const run = await agent.getRun(request.params.id);
-    if (!run) return reply.code(404).send({ error: "No run has been recorded for this session" });
-    return run;
+    // 无 run 是常态（会话尚未跑过 / 已归档）：返回 200 null，避免每次打开会话都在控制台留一条 404
+    return run ?? null;
   });
 
   app.get<{ Params: { id: string } }>("/api/sessions/:id/permissions", async (request, reply) => {

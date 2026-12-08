@@ -28,6 +28,17 @@ export function splitArchived(sessions: Session[]): { active: Session[]; archive
   return { active, archived };
 }
 
+/**
+ * 置顶分区：置顶会话单独成区（恒在最前），其余会话按原分组规则走。
+ * 分组名列表（groupNames）仍基于全量会话，避免「组内全部置顶」时分组从移动菜单里消失。
+ */
+export function splitPinned(sessions: Session[]): { pinned: Session[]; rest: Session[] } {
+  const pinned: Session[] = [];
+  const rest: Session[] = [];
+  for (const session of sessions) (session.pinned === true ? pinned : rest).push(session);
+  return { pinned, rest };
+}
+
 /** 已有分组名（去重，按最近活动降序） */
 export function groupNames(sessions: Session[]): string[] {
   return groupSessions(sessions).groups.map((group) => group.name!);

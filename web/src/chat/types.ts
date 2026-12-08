@@ -7,6 +7,7 @@ import type {
 import type { ContextWindowInfo } from "../lib/context-window";
 import type { StreamBlock } from "./stream-buffer";
 import type { CompactionMarker } from "../lib/compaction";
+import type { ToolResultIndex } from "./message-groups";
 import type { LiveActivityInfo } from "../app/live-store";
 import type { DiffSpec } from "../components/editor/DiffPane";
 import type { PendingPermission } from "../app/session-store";
@@ -54,8 +55,8 @@ export interface MessageCardProps {
   message: ChatMessage;
   /** 轮次编号（user 消息开启一轮），驱动轮次深浅底色 turn-even/odd */
   turn: number;
-  /** 全会话工具结果配对表：toolCallId → isError */
-  toolResults: Record<string, boolean>;
+  /** 全会话工具结果索引（跨消息配对：状态、内联结果块、已配对集合） */
+  toolIndex: ToolResultIndex;
   /** 该消息 spawn 的实时子代理运行（无则 undefined） */
   liveSubagents?: LiveSubagentRun[];
   /** shell 快捷命令（`!cmd`）结果卡的原始命令文本：由列表按序配对前一条 user 消息得出，有才渲染「发给 agent」按钮 */
@@ -65,6 +66,8 @@ export interface MessageCardProps {
 /** 过程消息连续段的折叠组（会话空闲时；原生 <details> 语义，内容常驻 DOM 可被搜索） */
 export interface ProcessFoldProps {
   toolCalls: number;
+  /** 段内未配对的孤立结果数（配对结果已并入调用行） */
+  results: number;
   failed: boolean;
   children: ReactNode;
 }

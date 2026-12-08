@@ -107,13 +107,29 @@ export const pendingCards = {
  *
  * 移动端（mobile=true）：窄屏没有「上下文并排看」的空间，兜底下限更小。
  */
+/** 对话区（消息列表 / 子代理线程）保底高度：待回答区再大也不能把它挤到 0 */
+const PENDING_CONVERSATION_FLOOR = 200;
+const PENDING_CONVERSATION_FLOOR_MOBILE = 160;
+/** 待回答区最小可用高度（空间极小时仍保证卡头与操作行可滚到） */
+const PENDING_MIN = 120;
+const PENDING_MIN_MOBILE = 168;
+
+/**
+ * 待回答区高度上限：
+ * - 空间充足（≥ 2 × 保底）时最多占一半，对话区保住保底高度——做权限决定时看得到上下文；
+ * - 空间不足（软键盘弹出等）时让出保底，仍不低于最小可用高度；
+ * - 极端矮屏下与旧行为一致：不小于最小可用高度（容器自身可滚，Composer 不被挤出去）。
+ */
 export function pendingZoneMaxHeight(options: PendingZoneMaxHeightInput): number {
   const { workbenchHeight, viewportHeight, chromeHeight = 0, mobile = false } = options;
   // chrome 未能量到（首帧/异常布局）时用保守预留，避免把 Composer 挤出可视区
   const chrome = chromeHeight > 0 ? chromeHeight : (mobile ? PENDING_CHROME_FALLBACK_MOBILE : PENDING_CHROME_FALLBACK);
   // 软键盘弹出时 window.innerHeight 不缩小，会话区高度可能大于真实可视高度：取小兜底
-  const usable = Math.min(workbenchHeight, viewportHeight) - chrome;
-  return Math.max(mobile ? 168 : 120, usable);
+  const usable = Math.max(0, Math.min(workbenchHeight, viewportHeight) - chrome);
+  const floor = mobile ? PENDING_CONVERSATION_FLOOR_MOBILE : PENDING_CONVERSATION_FLOOR;
+  const minPending = mobile ? PENDING_MIN_MOBILE : PENDING_MIN;
+  const limit = usable >= floor * 2 ? Math.floor(usable * 0.5) : Math.max(usable - floor, minPending);
+  return Math.max(minPending, Math.min(usable, limit));
 }
 
 export interface PendingZoneMaxHeightInput {

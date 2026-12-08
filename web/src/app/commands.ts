@@ -28,6 +28,17 @@ export interface Command {
 /** when 求值所需的上下文快照，由调用方（App/测试）提供 */
 export type WhenContext = Record<string, boolean>;
 
+/**
+ * 上下文来源：静态快照，或「用时求值」的 getter。
+ * getter 形态用于按键/打开面板时实时读取各 store——快照形态会在会话选中、运行态变化、
+ * 对话框开合后过期，导致 when 条件失真（快捷键静默失效）。
+ */
+export type WhenContextSource = WhenContext | (() => WhenContext);
+
+export function resolveWhenContext(source: WhenContextSource): WhenContext {
+  return typeof source === "function" ? source() : source;
+}
+
 function evaluateWhen(when: string | undefined, context: WhenContext): boolean {
   if (!when) return true;
   for (const clause of when.split(/\s+/)) {
@@ -132,21 +143,23 @@ interface DispatchResult {
  * 组件已 preventDefault 的事件（如 Composer 的 mod+p 循环模型）不再分发——
  * window 冒泡阶段能看到 defaultPrevented，避免一键双触发。
  */
-function dispatchKeybinding(
+export function dispatchKeybinding(
   event: Pick<KeyboardEvent, "key" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey" | "target" | "defaultPrevented">,
   keybindings: readonly Keybinding[],
-  context: WhenContext,
+  context: WhenContextSource,
 ): DispatchResult | undefined {
   if (event.defaultPrevented) return undefined;
   const combo = comboFromEvent(event);
   if (!combo) return undefined;
   const editable = isEditableTarget(event.target ?? null);
+  // 每次按键实时求值：快照由调用方按需提供（getter），不在渲染期固化
+  const resolved = resolveWhenContext(context);
   for (const binding of keybindings) {
     if (binding.key !== combo) continue;
     if (editable && !binding.global) return undefined;
-    if (!evaluateWhen(binding.when, context)) continue;
+    if (!evaluateWhen(binding.when, resolved)) continue;
     const command = getCommand(binding.command);
-    if (!command || !evaluateWhen(command.when, context)) continue;
+    if (!command || !evaluateWhen(command.when, resolved)) continue;
     command.handler();
     return { command: binding.command, handled: true };
   }
@@ -171,7 +184,9 @@ export const DEFAULT_KEYBINDINGS: readonly Keybinding[] = [
   { command: "workbench.action.keyboardShortcuts", key: "shift+?" },
   { command: "workbench.action.cycleZone", key: "f6", global: true },
   // 会话内搜索：非 global——输入框/可编辑聚焦（Composer、Monaco、搜索条自身）不抢，浏览器/编辑器原生查找照常
-  { command: "workbench.action.findInConversation", key: "mod+f", when: "sessionActive !dialogOpen" },
+  // 会话内搜索：global——Composer 是默认焦点，非 global 会让 Ctrl+F 落空并打开浏览器原生查找；
+  // 对话框打开时仍不抢（when 里的 !dialogOpen）
+  { command: "workbench.action.findInConversation", key: "mod+f", global: true, when: "sessionActive !dialogOpen" },
   // 编辑器分栏：global 使 Monaco 聚焦时同样生效
   { command: "workbench.action.saveEditorFile", key: "mod+s", global: true, when: "editorOpen" },
   { command: "workbench.action.toggleEditorSplit", key: "mod+\\", global: true, when: "editorOpen" },
@@ -201,8 +216,8 @@ export function mergeKeybindings(defaults: readonly Keybinding[], overrides: Rec
  * 全局键盘分发 hook：window keydown → keybindings 匹配 → 命令执行。
  * 输入框聚焦时不抢键（标记 global 的应用级键位除外）；when 上下文每次按键实时求值。
  */
-export function useGlobalKeybindings(context: WhenContext, keybindings: readonly Keybinding[] = DEFAULT_KEYBINDINGS): void {
-  // 上下文存 ref，避免每次渲染重绑监听器；按键时取最新快照
+export function useGlobalKeybindings(context: WhenContextSource, keybindings: readonly Keybinding[] = DEFAULT_KEYBINDINGS): void {
+  // 上下文来源存 ref，避免每次渲染重绑监听器；按键时取最新来源（getter 在此刻求值）
   const contextRef = useRef(context);
   contextRef.current = context;
 
@@ -344,7 +359,7 @@ export function registerBuiltinCommands(getActions: () => CommandActions): () =>
 // ===== REST 动作覆盖审计（验收项） =====
 // ===== F6 区域轮换 =====
 
-const ZONE_ORDER = ["activity", "sidebar", "main", "bottom"] as const;
+const ZONE_ORDER = ["activity", "sidebar", "main", "pending", "bottom"] as const;
 
 function focusZone(root: ParentNode, zone: string): void {
   const element = root.querySelector<HTMLElement>(`[data-wb-zone="${zone}"]`);
@@ -355,7 +370,7 @@ function focusZone(root: ParentNode, zone: string): void {
   (focusable ?? element).focus();
 }
 
-/** 在 activity → sidebar → main → bottom 间轮换焦点；不可见区域跳过 */
+/** 在 activity → sidebar → main → pending（待回答区）→ bottom 间轮换焦点；不可见区域跳过 */
 export function cycleZone(): void {
   const root = document;
   const active = document.activeElement;

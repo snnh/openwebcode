@@ -34,12 +34,13 @@ describe("mergeCompactionMarkers / insertCompactionMarkers", () => {
     expect(merged.map((item) => item.id)).toEqual(["compaction:b", "compaction:2026-08-01T00:00:00.000Z", "compaction:live"]);
     expect(merged[1]!.summary).toBe("摘要"); expect(merged[2]!.status).toBe("running");
     const messages = [message("u1", "user"), message("a1", "assistant", ""), message("t1", "tool"), message("u2", "user"), message("a2", "assistant")];
+    // 段内只有无正文 assistant 与 tool 消息、没有工具调用也没有未配对结果：不再套折叠组（逐条渲染）
     const base = buildRenderItems(messages, { foldProcess: true });
-    expect(base.map((item) => item.kind)).toEqual(["message", "fold", "message", "message"]);
+    expect(base.map((item) => item.kind)).toEqual(["message", "message", "message", "message", "message"]);
     const items = insertCompactionMarkers(base, [
       { position: 0, marker: marker({ id: "c0" }) }, { position: 2, marker: marker({ id: "c2" }) }, { position: 5, marker: marker({ id: "c5" }) },
     ], messages.length);
-    expect(items.map((item) => item.kind)).toEqual(["compaction", "message", "compaction", "fold", "message", "message", "compaction"]);
+    expect(items.map((item) => item.kind)).toEqual(["compaction", "message", "message", "compaction", "message", "message", "message", "compaction"]);
     const sameSpot = insertCompactionMarkers(base, [{ position: 1, marker: marker({ id: "first" }) }, { position: 1, marker: marker({ id: "second" }) }], messages.length);
     const ids = sameSpot.filter((item): item is RenderItem & { kind: "compaction" } => item.kind === "compaction").map((item) => item.marker.id);
     expect(ids).toEqual(["first", "second"]); expect(insertCompactionMarkers(base, [], messages.length)).toBe(base);

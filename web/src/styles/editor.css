@@ -114,17 +114,8 @@
   background: var(--surface-card);
   border-bottom: 1px solid var(--border);
 }
-/* 状态色定义在行容器上：标签条与「全部」下拉（在横向滚动容器之外，避免菜单被裁）共用 */
-.subagent-tabs-row {
-  --subagent-running: #7d9dbd;
-  --subagent-done: #82a58c;
-  --subagent-failed: #b08080;
-}
-[data-theme="dark"] .subagent-tabs-row {
-  --subagent-running: #89aac6;
-  --subagent-done: #8db89b;
-  --subagent-failed: #bd9292;
-}
+/* 子代理状态色取自 token 层（--subagent-running/done/failed，定义在 tokens-color.css，:root 继承即可）；
+   标签条与「全部」下拉（在横向滚动容器之外，避免菜单被裁）共用同一组变量 */
 .subagent-tab-main {
   flex: none;
   display: inline-flex;

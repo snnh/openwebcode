@@ -21,6 +21,42 @@ export function diffSpecForTool(name: string, input?: Record<string, unknown>): 
   return undefined;
 }
 
+/**
+ * 工具入参的可读描述（展开区用）：已知工具按各自语义拼成一行/一段文本，
+ * 未知工具返回 undefined，回退 pretty JSON。
+ * - read_file：`path:offset–end`（offset/limit 缺省时只给 path）
+ * - bash：完整命令
+ * - write_file / edit_file：路径（改动内容走「在 diff 中打开」）
+ * - glob / grep：`pattern`（有 path 时前置目录）
+ * - web_fetch / web_search：url / query
+ */
+export function describeToolInput(name: string, input?: Record<string, unknown>): string | undefined {
+  if (!input) return undefined;
+  const str = (key: string): string | undefined => (typeof input[key] === "string" && (input[key] as string).trim() ? input[key] as string : undefined);
+  const num = (key: string): number | undefined => (typeof input[key] === "number" && Number.isFinite(input[key] as number) ? input[key] as number : undefined);
+  if (name === "read_file") {
+    const path = str("path");
+    if (!path) return undefined;
+    const offset = num("offset");
+    const limit = num("limit");
+    if (offset === undefined && limit === undefined) return path;
+    const start = offset ?? 1;
+    const end = limit === undefined ? undefined : start + Math.max(limit, 1) - 1;
+    return end === undefined ? `${path}:${start}…` : `${path}:${start}–${end}`;
+  }
+  if (name === "bash") return str("command");
+  if (name === "write_file" || name === "edit_file") return str("path");
+  if (name === "glob" || name === "grep") {
+    const pattern = str("pattern");
+    if (!pattern) return undefined;
+    const path = str("path");
+    return path ? `${path} · ${pattern}` : pattern;
+  }
+  if (name === "web_fetch") return str("url");
+  if (name === "web_search") return str("query");
+  return undefined;
+}
+
 /** 尝试将工具结果 JSON 解析为可读格式；解析失败返回 undefined 回退原始文本。 */
 export function formatToolContent(content: string): { summary: string; body: string } | undefined {
   try {

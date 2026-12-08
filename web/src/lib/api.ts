@@ -91,7 +91,7 @@ export const api = {
   rebuildIndex: (sessionId: string) => request<{ accepted: boolean; jobId: string }>("/api/workspaces/index/rebuild", { method: "POST", body: JSON.stringify({ sessionId }) }),
   session: (id: string, limit?: number) => request<SessionDetail>(`/api/sessions/${id}${limit ? `?limit=${limit}` : ""}`),
   messagesPage: (id: string, before: string, limit?: number) => request<MessagesPage>(`/api/sessions/${id}/messages?before=${encodeURIComponent(before)}${limit ? `&limit=${limit}` : ""}`),
-  run: (id: string) => request<AgentRun>(`/api/sessions/${id}/run`),
+  run: (id: string) => request<AgentRun | null>(`/api/sessions/${id}/run`),
   createSession: (body: { cwd?: string; kind?: "local"; provider: string; model: string; title?: string; agentMode?: "plan" | "code" | "goal"; permissionMode?: PermissionMode; sandboxMode?: SandboxMode; sshCredentials?: boolean; gitCredentials?: boolean; network?: SandboxNetwork; setupScript?: string; workspaceMode?: "managed"; bindLinks?: { virtPath: string; backingPath: string; readOnly?: boolean }[]; toolsAllow?: string[]; toolsDeny?: string[]; fallbackModels?: { provider: string; model: string }[] }) =>
     request<Session>("/api/sessions", { method: "POST", body: JSON.stringify(body) }),
   sandboxCapabilities: () => request<SandboxCapabilities>("/api/sandbox/capabilities"),

@@ -13,20 +13,9 @@ import { LiveActivityBar } from "./cards/LiveActivityBar";
 import { ConversationSearchBar, findMatches, highlightArticle, unwrapSearchMarks } from "./search";
 import { CONVERSATION_SEARCH_EVENT, type MessageListProps } from "./types";
 import { createScrollFollower, type ScrollFollower } from "./scroll-controller";
-import { buildRenderItems, insertCompactionMarkers, insertProducedFiles, turnOf } from "./message-groups";
+import { buildRenderItems, buildToolResultIndex, insertCompactionMarkers, insertProducedFiles, isFullyPairedToolMessage, turnOf } from "./message-groups";
 import { CompactionRow } from "./cards/CompactionRow";
 import { ProducedFilesRow } from "./cards/ProducedFilesRow";
-
-/** 全会话工具结果配对表：toolCallId → isError（工具调用行的状态图标数据源） */
-function buildToolResultStatus(messages: ChatMessage[]): Record<string, boolean> {
-  const map: Record<string, boolean> = {};
-  for (const message of messages) {
-    for (const block of message.content) {
-      if (block.type === "tool_result" && block.toolCallId) map[block.toolCallId] = Boolean(block.isError);
-    }
-  }
-  return map;
-}
 
 /** 提取消息内 subagent/spawn_swarm（含历史旧名 spawn_task）工具调用关联的实时子代理运行（无则 undefined，保持 memo 稳定） */
 function liveRunsForMessage(message: ChatMessage, liveSubagents: Record<string, LiveSubagentRun>): LiveSubagentRun[] | undefined {
@@ -159,6 +148,8 @@ export function MessageList({
 
   // ===== 分组与配对表 =====
   const turns = useMemo(() => turnOf(messages), [messages]);
+  // 全会话工具结果索引：跨消息把 tool_result 并入调用行（结果在独立 tool 消息里）
+  const toolIndex = useMemo(() => buildToolResultIndex(messages), [messages]);
   // clear 分隔线定位：
   // - 优先按 uptoMessageId 锚定（/clear 时刻最后一条活动路径消息）：在窗口内 findIndex+1 即
   //   分隔线位置（其后的消息属于「清空之后」），与分页偏移无关、不受分支/retry 离路径消息
@@ -176,7 +167,7 @@ export function MessageList({
     : undefined;
   const items = useMemo(
     () => {
-      const base = buildRenderItems(messages, { foldProcess: !running, ...(clearedLocal !== undefined ? { clearedLocal } : {}) });
+      const base = buildRenderItems(messages, { foldProcess: !running, toolIndex, ...(clearedLocal !== undefined ? { clearedLocal } : {}) });
       if (!compactions || compactions.length === 0) return insertProducedFiles(base, messages);
       // 检查点定位与 clear 分隔线同口径：
       // - 优先按 uptoMessageId 锚定（分页窗口/分支/inj: 注入消息都不会让位置漂移）；
@@ -196,9 +187,8 @@ export function MessageList({
       });
       return insertProducedFiles(insertCompactionMarkers(base, marks, messages.length), messages);
     },
-    [messages, running, clearedLocal, compactions, pageOffset],
+    [messages, running, clearedLocal, compactions, pageOffset, toolIndex],
   );
-  const toolResults = useMemo(() => buildToolResultStatus(messages), [messages]);
 
   // ===== 会话内搜索（Ctrl+F）：状态留在本层 =====
   const [searchOpen, setSearchOpen] = useState(false);
@@ -289,6 +279,10 @@ export function MessageList({
 
   const renderMessage = (index: number, showDivider: boolean): ReactNode => {
     const message = messages[index]!;
+    // 全部结果已配对到调用行的 tool 消息：不渲染卡片（只保留可能落在该位置的 clear 分隔线）
+    if (isFullyPairedToolMessage(message, toolIndex)) {
+      return <Fragment key={message.id}>{showDivider && clearedLocal === index ? divider : null}</Fragment>;
+    }
     const liveRuns = liveRunsForMessage(message, liveSubagents);
     // shell 快捷命令的结果卡（user `!cmd` + tool_result 配对）附「发给 agent」按钮：命令文本取自前一条 user 消息
     const shellCmd = message.role === "tool" ? shellCommandOf(messages[index - 1]) : undefined;
@@ -298,7 +292,7 @@ export function MessageList({
         <MemoMessageCard
           message={message}
           turn={turns[index] ?? 0}
-          toolResults={toolResults}
+          toolIndex={toolIndex}
           {...(liveRuns ? { liveSubagents: liveRuns } : {})}
           {...(shellCmd !== undefined ? { shellCmd } : {})}
         />
@@ -334,7 +328,7 @@ export function MessageList({
           return (
             <Fragment key={`fold-${startId}`}>
               {clearedLocal === item.start && divider}
-              <ProcessFold toolCalls={item.toolCalls} failed={item.failed}>
+              <ProcessFold toolCalls={item.toolCalls} results={item.results} failed={item.failed}>
                 {children}
               </ProcessFold>
             </Fragment>

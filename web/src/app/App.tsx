@@ -39,7 +39,7 @@ import { readRuntimeMode, setWebRuntimeMode, webRuntimeProfile } from "../lib/ru
 import { pruneSessionQueries } from "./query-budget";
 import { clearComposerState, useComposerSendable } from "../composer/drafts";
 import { chatBridge } from "./chat-bridge";
-import { registerBuiltinCommands, useGlobalKeybindings, buildWhenContext, mergeKeybindings, DEFAULT_KEYBINDINGS, cycleZone, type CommandActions } from "./commands";
+import { registerBuiltinCommands, useGlobalKeybindings, buildWhenContext, mergeKeybindings, DEFAULT_KEYBINDINGS, cycleZone, type CommandActions, type WhenContext } from "./commands";
 import { CommandPalette } from "../dialogs/CommandPalette";
 import { EmptyState } from "../components/EmptyState";
 import { NewSessionDialog, type NewSessionValues } from "../components/NewSessionDialog";
@@ -119,10 +119,11 @@ export function App(): ReactElement {
   const isCompact = useMediaQuery(COMPACT_SIDEBAR_BREAKPOINT);
   const importInput = useRef<HTMLInputElement>(null);
 
-  const whenContext = useMemo(() => buildWhenContext({
-    composerSendable,
-    multipleSessions: (sessions.data?.length ?? 0) > 1,
-  }), [composerSendable, sessions.data]);
+  // when 上下文按需求值：快捷键分发与命令面板打开时各读一次实时 store。
+  // 渲染期固化快照会在会话选中、运行态变化、对话框开合后过期（Ctrl+P / Ctrl+F / Esc 中断静默失效）。
+  const whenExtrasRef = useRef({ composerSendable, multipleSessions: (sessions.data?.length ?? 0) > 1 });
+  whenExtrasRef.current = { composerSendable, multipleSessions: (sessions.data?.length ?? 0) > 1 };
+  const whenContext = useCallback((): WhenContext => buildWhenContext(whenExtrasRef.current), []);
 
   const stepSession = useCallback((delta: number): void => {
     const list = sessions.data ?? [];
@@ -400,7 +401,7 @@ export function App(): ReactElement {
   };
   const mainBody = sessionId ? (
     <div className="wb-main-split">
-      <ChatView sessionId={sessionId} currentRun={agentRun.data} subagentTabs={subagentTabs} terminalTabs={terminalTabs} onOpenNavMenu={openNavMenu} />
+      <ChatView sessionId={sessionId} currentRun={agentRun.data ?? undefined} subagentTabs={subagentTabs} terminalTabs={terminalTabs} onOpenNavMenu={openNavMenu} />
       {aux.editor && (
         <Suspense fallback={null}>
           <EditorPane

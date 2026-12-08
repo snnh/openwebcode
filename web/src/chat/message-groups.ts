@@ -1,5 +1,51 @@
 import type { ChatMessage, MessageContent } from "../lib/contracts";
 import type { CompactionMarker } from "../lib/compaction";
+import { isSubagentToolCallName } from "../lib/subagent-runs";
+
+/**
+ * 全会话工具结果索引（消息列表 useMemo 维护，引用稳定）：跨消息配对的数据源。
+ * 持久化历史里 tool_result 在独立的 tool 消息中，调用与结果分属两条消息；
+ * 没有这张表时结果只能渲染成孤立的「执行结果」行。
+ */
+export interface ToolResultIndex {
+  /** toolCallId → isError：调用行状态图标的数据源 */
+  status: Record<string, boolean>;
+  /** toolCallId → 结果块：调用行内联结果（展开区） */
+  blocks: Record<string, MessageContent>;
+  /** 已配对的 toolCallId（存在对应 tool_call 块）：其结果不再单独渲染 */
+  paired: Set<string>;
+}
+
+const EMPTY_INDEX: ToolResultIndex = { status: {}, blocks: {}, paired: new Set<string>() };
+
+/**
+ * 建立工具结果索引。subagent/spawn_swarm 调用由专用卡片渲染（不内联结果），
+ * 其结果块保留原形态，不进配对表。
+ */
+export function buildToolResultIndex(messages: ChatMessage[]): ToolResultIndex {
+  const status: Record<string, boolean> = {};
+  const blocks: Record<string, MessageContent> = {};
+  const callIds = new Set<string>();
+  for (const message of messages) {
+    for (const block of message.content) {
+      if (block.type === "tool_call") {
+        if (block.id && !isSubagentToolCallName(block.name)) callIds.add(block.id);
+      } else if (block.type === "tool_result" && block.toolCallId) {
+        status[block.toolCallId] = Boolean(block.isError);
+        blocks[block.toolCallId] = block;
+      }
+    }
+  }
+  const paired = new Set<string>();
+  for (const id of callIds) if (id in blocks) paired.add(id);
+  return { status, blocks, paired };
+}
+
+/** tool 消息的全部结果块都已配对到调用行：该消息不再渲染任何内容（只保留可能的 clear 分隔线） */
+export function isFullyPairedToolMessage(message: ChatMessage, index: ToolResultIndex): boolean {
+  if (message.role !== "tool" || message.content.length === 0) return false;
+  return message.content.every((block) => block.type === "tool_result" && Boolean(block.toolCallId) && index.paired.has(block.toolCallId!));
+}
 
 /**
  * 消息分组纯函数（移植旧 ExecutionTrack 的轮次/过程段逻辑）：
@@ -30,6 +76,8 @@ export type RenderItem =
       /** 段内末条消息下标（不含） */
       end: number;
       toolCalls: number;
+      /** 段内未配对的孤立结果数（配对结果已并入调用行，不计入） */
+      results: number;
       failed: boolean;
     }
   | {
@@ -67,11 +115,33 @@ export function isProcess(messages: ChatMessage[]): boolean[] {
   });
 }
 
+/** 折叠段统计：调用数、未配对结果数、失败标记、可渲染消息数 */
+function foldStats(messages: ChatMessage[], start: number, end: number, toolIndex: ToolResultIndex): { toolCalls: number; results: number; failed: boolean; renderable: number } {
+  const stats = { toolCalls: 0, results: 0, failed: false, renderable: 0 };
+  for (let i = start; i < end; i += 1) {
+    const message = messages[i]!;
+    if (!isFullyPairedToolMessage(message, toolIndex)) stats.renderable += 1;
+    for (const block of message.content) {
+      if (block.type === "tool_call") {
+        stats.toolCalls += 1;
+        // 失败判定按配对结果：结果可能落在另一条消息（甚至另一个折叠段）里
+        if (block.id && toolIndex.status[block.id]) stats.failed = true;
+      } else if (block.type === "tool_result") {
+        if (block.toolCallId && toolIndex.paired.has(block.toolCallId)) continue;
+        stats.results += 1;
+        if (block.isError) stats.failed = true;
+      }
+    }
+  }
+  return stats;
+}
+
 export function buildRenderItems(
   messages: ChatMessage[],
-  opts: { foldProcess: boolean; clearedLocal?: number },
+  opts: { foldProcess: boolean; clearedLocal?: number; toolIndex?: ToolResultIndex },
 ): RenderItem[] {
   const process = isProcess(messages);
+  const toolIndex = opts.toolIndex ?? EMPTY_INDEX;
   const items: RenderItem[] = [];
   for (let index = 0; index < messages.length; ) {
     if (!opts.foldProcess || !process[index]) {
@@ -82,15 +152,14 @@ export function buildRenderItems(
     // 连续过程消息段 → 单个折叠组（原生 <details> 由调用方渲染，内容常驻 DOM 可被搜索）
     let end = index + 1;
     while (end < messages.length && process[end]) end += 1;
-    let toolCalls = 0;
-    let failed = false;
-    for (let i = index; i < end; i += 1) {
-      for (const block of messages[i]!.content) {
-        if (block.type === "tool_call") toolCalls += 1;
-        if (block.type === "tool_result" && block.isError) failed = true;
-      }
+    const { toolCalls, results, failed, renderable } = foldStats(messages, index, end, toolIndex);
+    if (renderable === 0 || (toolCalls === 0 && results === 0)) {
+      // 全部结果已配对（无可渲染内容），或段内只有思考：不再套一层折叠组，逐条按普通消息渲染
+      //（思考块自身已是折叠 details；clear 分隔线位置不受影响）
+      for (let i = index; i < end; i += 1) items.push({ kind: "message", index: i, showDivider: true });
+    } else {
+      items.push({ kind: "fold", start: index, end, toolCalls, results, failed });
     }
-    items.push({ kind: "fold", start: index, end, toolCalls, failed });
     index = end;
   }
   return items;

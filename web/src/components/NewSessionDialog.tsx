@@ -204,7 +204,16 @@ export function NewSessionDialog({ open, providers, models, defaults, busy = fal
         }}
       >
         <h2>{t("新建会话", "New session")}</h2>
-        <div className="session-dialog-body">
+        {noProviders && (
+          <div className="session-dialog-empty" role="status">
+            <p className="session-dialog-empty-title">{t("还没有可用的 Provider", "No provider available yet")}</p>
+            <p className="muted-empty">{t("先在 设置 → 模型目录 配置 Provider 与 API Key，然后回来创建会话。", "Configure a provider and API key under Settings → Models first, then come back to create a session.")}</p>
+            {onOpenSettings && (
+              <button type="button" className="btn primary" onClick={() => onOpenSettings("models")}>{t("前往配置", "Configure now")}</button>
+            )}
+          </div>
+        )}
+        <fieldset className="session-dialog-body" disabled={noProviders}>
         <label className="settings-field">
           <span>{t("工作区模式", "Workspace mode")}</span>
           <select className="input" value={workspaceMode} onChange={(event) => setWorkspaceMode(event.target.value as "direct" | "managed")}>
@@ -253,9 +262,6 @@ export function NewSessionDialog({ open, providers, models, defaults, busy = fal
             placeholder={fallbackTitle || t("默认为目录名", "Defaults to directory name")}
           />
         </label>
-        {noProviders && (
-          <p className="muted-empty dialog-hint">{t("还没有可用的 Provider，请先在 设置 → 模型目录 配置 Provider 和 API Key", "No providers are available. Configure a provider and API key under Settings → Models first.")}{onOpenSettings && <>{" "}<button type="button" className="dialog-hint-link" onClick={() => onOpenSettings("models")}>{t("前往配置 →", "Configure →")}</button></>}</p>
-        )}
         <label className="settings-field">
           <span>{t("模型", "Model")}</span>
           <select className="input" value={selection} disabled={noProviders || noModels} onChange={(event) => {
@@ -464,7 +470,7 @@ export function NewSessionDialog({ open, providers, models, defaults, busy = fal
             placeholder={t("逗号分隔内置工具名，如 bash,write_file；在白名单结果上再剔除", "Comma-separated built-in tool names, e.g. bash,write_file; removed on top of the allowlist")}
           />
         </label>
-        </div>
+        </fieldset>
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={onClose}>{t("取消", "Cancel")}</button>
           <button type="submit" className="btn primary" disabled={busy || noProviders || noModels || !cwd.trim() || !model}>{busy ? t("创建中…", "Creating…") : t("创建", "Create")}</button>

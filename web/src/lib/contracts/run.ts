@@ -1,6 +1,6 @@
 export type AgentRunState = "accepted" | "starting" | "snapshotting" | "preparing_context" | "streaming" | "executing_tools" | "waiting_permission" | "advancing_turn" | "settling" | "budget_paused" | "completed" | "failed" | "aborted";
 
-/** Durable server-side run snapshot returned by GET /api/sessions/:id/run. */
+/** Durable server-side run snapshot returned by GET /api/sessions/:id/run（无 run 时为 null）。 */
 export interface AgentRun {
   id: string;
   sessionId: string;

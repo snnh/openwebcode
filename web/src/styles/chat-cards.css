@@ -286,10 +286,17 @@
   line-height: var(--lh-normal);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 320px;
   overflow-y: auto;
 }
+/* 长结果默认限高 320px 内滚，「展开全部」后放开 */
+.tool-row-body pre.limited { max-height: 320px; }
 .tool-row-body .tool-diff-open { margin-bottom: 8px; }
+/* 参数区：可读化文本直接排版；回退的 JSON 代码块去掉边框与底色（行内不再套一层容器） */
+.tool-row-args-label { margin: 8px 0 2px; font-size: var(--text-2xs); color: var(--text-3); }
+.tool-args-readable { color: var(--text-2); }
+.tool-row-body .code-block { margin: 0; border: 0; background: transparent; border-radius: 0; }
+.tool-row-body .code-block pre { padding: 0; }
+.tool-row-body .code-copy-btn { top: -2px; }
 .tool-row-empty { margin: 0; font-size: var(--text-xs); color: var(--text-3); }
 /* 流式工具参数增量原文（实时放出，尚未构成合法 JSON） */
 .tool-stream-args {
@@ -321,7 +328,7 @@
   gap: 2px;
 }
 .tool-group-body .tool-row { margin: 0; background: transparent; }
-.tool-group-row-result { margin-top: 8px; }
+.tool-group-row-result { margin-top: 0; }
 .tool-group-row-result-label { margin: 0 0 4px; font-size: var(--text-xs); color: var(--text-3); }
 .tool-group-row-result-label.error { color: var(--danger); }
 
@@ -373,7 +380,7 @@
 .subagent-run-role { font-size: var(--text-2xs); line-height: var(--lh-tight); padding: 0 5px; border-radius: var(--radius-s); border: 1px solid var(--border); color: var(--text-3); flex: 0 0 auto; }
 .subagent-run-role[data-role="premium"] { color: var(--accent); border-color: var(--accent); }
 .subagent-run-role[data-role="balanced"] { color: var(--text-2); }
-.subagent-run-role[data-role="fast"] { color: var(--success, #2da44e); border-color: var(--success, #2da44e); }
+.subagent-run-role[data-role="fast"] { color: var(--ok); border-color: var(--ok); }
 .subagent-run-role[data-role="cheap"] { color: var(--text-3); border-style: dashed; }
 .subagent-run-model { font-size: var(--text-2xs); color: var(--text-3); flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* swarm 合成轮「汇总」行 */
@@ -485,11 +492,16 @@
   border: 1px solid var(--amber-border);
   color: var(--amber);
 }
-/* 收起态：卡收成一行摘要 + 主操作（对应手风琴「只展开一张」） */
-.pending-block.collapsed { padding-top: 9px; padding-bottom: 9px; }
-.pending-block.collapsed .pending-head { margin-bottom: 0; }
-.pending-block.collapsed .interaction-actions,
-.pending-block.collapsed .permission-actions { margin-top: 6px; }
+/* 收起态：卡收成单行（标题 + 主操作，对应手风琴「只展开一张」）；操作按钮并入卡头行 */
+.pending-block.collapsed { padding-top: 6px; padding-bottom: 6px; }
+.pending-block.collapsed .pending-head { margin-bottom: 0; min-height: 30px; }
+.pending-block.collapsed .pending-flag { display: none; }
+.pending-block.collapsed .pending-title { font-size: var(--text-s); }
+.pending-block.collapsed .pending-head h2 { margin: 0; font-size: var(--text-s); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 收起态的操作按钮并入卡头行：去掉展开态的 sticky 行内边距与上边距，保持单行 */
+.pending-zone .permission-actions.compact,
+.permission-actions.compact { position: static; flex: none; margin: 0 0 0 auto; padding: 0; gap: 6px; }
+.pending-answer { flex: none; margin-left: auto; }
 /* 运行队列（无回答语义，不参与手风琴）：高度同样交给容器，不自限高 */
 .steering-queue { overflow: visible; }
 
@@ -561,19 +573,16 @@
 }
 
 /* ================= 实时活动条（文档流内占位，不覆盖消息） ================= */
+/* 实时活动条：无边框的轻量状态行（带框时像一个禁用的输入框），与消息内容靠字色与缩进区分 */
 .live-activity {
   display: flex;
   align-items: center;
   gap: var(--sp-8);
   max-width: min(100%, var(--content-max));
   margin: var(--sp-4) 0 22px;
-  padding: 7px var(--sp-12);
-  background: var(--surface-card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-1);
+  padding: 2px 0 2px var(--sp-12);
   font-size: var(--text-xs);
-  color: var(--text-2);
+  color: var(--text-3);
 }
 .live-activity-spinner {
   flex: none;
@@ -584,7 +593,7 @@
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
 }
-.live-activity-label { white-space: nowrap; }
+.live-activity-label { white-space: nowrap; color: var(--text-2); }
 .live-activity-elapsed { color: var(--text-3); font-family: var(--font-mono); font-size: var(--text-2xs); line-height: normal; }
 .live-activity-tool {
   max-width: 40%;

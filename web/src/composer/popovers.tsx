@@ -4,6 +4,7 @@ import { Icon } from "../components/Icon";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { ModelCapabilityBadges } from "../components/ModelCapabilityBadges";
 import { useI18n } from "../i18n";
+import { shortModelName } from "../lib/model-name";
 
 /**
  * Composer 底栏的配置上弹层：权限模式（ask/acceptEdits/review/yolo）、
@@ -316,15 +317,20 @@ export function ModelMenu({ current, selectableModels, selectionUnavailable, eff
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={t("模型与思考程度", "Model and thinking")}
+        {...(current.model ? { title: `${current.provider}/${current.model}` } : {})}
         onClick={() => setOpen((v) => !v)}
       >
         <span className="model-menu-btn-label">
           {/* 只显模型名（provider 前缀在底部状态栏有完整展示）；思考程度文本始终完整显示，
               空间不足时被收缩省略的是模型名（model-menu-btn-name） */}
           <span className="model-menu-btn-name">
-            {(current.model || t("未选择模型", "No model")).includes("/")
-              ? (current.model || "").split("/").pop()
-              : current.model || t("未选择模型", "No model")}
+            {/* 桌面显示去掉 provider 前缀的模型 id；窄屏（≤768px）换短名，避免截成「claude-son…」 */}
+            <span className="model-name-full">
+              {(current.model || t("未选择模型", "No model")).includes("/")
+                ? (current.model || "").split("/").pop()
+                : current.model || t("未选择模型", "No model")}
+            </span>
+            <span className="model-name-short">{current.model ? shortModelName(current.model, 16) : t("未选择模型", "No model")}</span>
           </span>
           {thinkingBadge ? <span className="model-menu-btn-thinking"> · {t(...thinkingBadge)}</span> : null}
         </span>

@@ -17,7 +17,7 @@ import { useStore } from "../app/store";
 import { sessionStore } from "../app/session-store";
 import {
   filterSessions, groupNames, groupSessions, readCollapsedGroups,
-  SESSION_GROUPS_COLLAPSED_KEY, splitArchived,
+  SESSION_GROUPS_COLLAPSED_KEY, splitArchived, splitPinned,
 } from "./session-groups";
 import type { AttentionCounts } from "../app/session-store";
 import { useSessionDefaults } from "../app/prefs-store";
@@ -25,6 +25,8 @@ import { useTheme } from "../theme";
 import { Icon } from "../components/Icon";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { useI18n } from "../i18n";
+import { formatRelativeTime } from "../lib/format";
+import { shortModelName } from "../lib/model-name";
 
 interface SessionsViewProps {
   /** undefined 表示仍在加载 */
@@ -94,7 +96,7 @@ const SessionStatus = memo(function SessionStatus({ sessionId, counts, state }: 
 });
 
 export function SessionsView({ sessions, currentId, agentStates: agentStatesProp, attention: attentionProp, onSelect }: SessionsViewProps): ReactElement {
-  const { language, t } = useI18n();
+  const { language, locale, t } = useI18n();
   const { theme, toggleTheme } = useTheme();
   const queryClient = useQueryClient();
   const defaults = useSessionDefaults();
@@ -180,7 +182,9 @@ export function SessionsView({ sessions, currentId, agentStates: agentStatesProp
 
   const matched = useMemo(() => filterSessions(sessions ?? [], filter), [sessions, filter]);
   const { active, archived } = useMemo(() => splitArchived(matched), [matched]);
-  const { groups, ungrouped } = useMemo(() => groupSessions(active), [active]);
+  // 置顶会话单独成区（恒在最前），其余按手工分组规则
+  const { pinned, rest } = useMemo(() => splitPinned(active), [active]);
+  const { groups, ungrouped } = useMemo(() => groupSessions(rest), [rest]);
   const knownGroups = useMemo(() => groupNames(sessions ?? []), [sessions]);
   const allVisibleIds = useMemo(() => active.map((session) => session.id), [active]);
 
@@ -369,7 +373,11 @@ export function SessionsView({ sessions, currentId, agentStates: agentStatesProp
             title={session.title}
           >
             <span className="session-title">{session.title}</span>
-            <span className="session-meta">{session.provider} · {session.model}</span>
+            {/* 第二行：相对时间 · 短模型名；hover/focus 换成完整 cwd（分辨同名会话） */}
+            <span className="session-meta">
+              <span className="session-meta-default">{formatRelativeTime(session.updatedAt, locale)} · {shortModelName(session.model)}</span>
+              <span className="session-meta-hover" title={session.cwd}>{session.cwd}</span>
+            </span>
           </button>
           {!multiSelect && (
             <div className="session-actions">
@@ -671,6 +679,15 @@ export function SessionsView({ sessions, currentId, agentStates: agentStatesProp
         </div>
       )}
       <nav>
+        {pinned.length > 0 && renderGroup(
+          "pinned",
+          <>
+            <span className="session-group-name">{t("置顶", "Pinned")}</span>
+            <span className="session-group-count">{pinned.length}</span>
+          </>,
+          pinned,
+        )}
+
         {groups.map((group) => renderGroup(
           group.name,
           <>

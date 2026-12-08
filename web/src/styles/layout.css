@@ -167,6 +167,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 第二行默认「相对时间 · 短模型名」，hover/focus 换成完整 cwd */
+.session-meta-hover { display: none; }
+.session-item:hover .session-meta-default,
+.session-item:focus-within .session-meta-default { display: none; }
+.session-item:hover .session-meta-hover,
+.session-item:focus-within .session-meta-hover { display: inline; }
 .running-dot {
   position: absolute;
   right: 12px;
@@ -236,7 +242,7 @@
   font-size: var(--text-2xs);
   font-weight: var(--fw-600);
   letter-spacing: 0.4px;
-  color: var(--accent-strong, var(--accent));
+  color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
   vertical-align: 1px;

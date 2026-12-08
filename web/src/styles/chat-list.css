@@ -1,12 +1,14 @@
 /* 聊天滚动区容器样式（消息卡/搜索条/分隔线等卡片级样式在 chat-cards.css；骨架在 layout.css）。
    容器语义类：.chat-track-wrap/.chat-track/.chat-top-sentinel/.chat-loading-row。 */
 
-.chat-track-wrap { position: relative; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); flex: 1; }
+/* 两行网格：第 1 行滚动区，第 2 行「回到底部」安全条（按钮可见时才占位）。
+   浮钮改为占位而非绝对定位覆盖——上滚阅读时它不再压住右下角的消息/工具行。 */
+.chat-track-wrap { position: relative; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; flex: 1; }
 .chat-track {
   overflow-y: auto;
   /* 滚动链截断：消息流滚到顶/底不再传给外壳（Android 下拉刷新会重载 SPA 丢草稿，iOS 橡皮筋露底） */
   overscroll-behavior-y: contain;
-  padding: 30px var(--gutter) 72px;
+  padding: 30px var(--gutter) 32px;
   position: relative;
 }
 /* 所有顶层消息/过程/活动块共用同一中心轴；保留原有 DOM 与滚动测量。 */
@@ -36,18 +38,16 @@
 .load-more-btn:hover:not(:disabled) { background: var(--surface-inset); }
 .load-more-btn:disabled { opacity: 0.6; cursor: default; }
 
-/* 回到底部浮钮：脱离跟随时显示，固定于滚动容器右下 */
+/* 回到底部：脱离跟随时显示，占据滚动区下方的一条安全条（右对齐），不覆盖任何消息内容 */
 .scroll-bottom {
-  position: absolute;
-  right: 26px;
-  bottom: 24px;
+  justify-self: end;
+  margin: 0 26px 10px 0;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 7px 14px;
   border-radius: 999px;
   background: var(--surface-card);
-  backdrop-filter: blur(8px);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-1);
   color: var(--text-2);
@@ -60,9 +60,9 @@
 
 /* 移动端（≤768px）：回到底部浮钮图标化 + 消息区收边（平板用桌面布局） */
 @media (max-width: 768px) {
-  .scroll-bottom { right: 16px; bottom: 14px; padding: 9px; }
+  .scroll-bottom { margin: 0 16px 8px 0; padding: 9px; }
   .scroll-bottom-label { display: none; }
-  .chat-track { padding: 14px 12px 24px; }
+  .chat-track { padding: 14px 12px 20px; }
   .conversation-search-input { width: min(180px, 36vw); }
 }
 

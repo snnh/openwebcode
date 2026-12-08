@@ -44,10 +44,10 @@
   font-family: var(--font-mono); font-size: var(--text-2xs); line-height: normal;
   background: var(--surface-canvas);
 }
-.shortcuts-table kbd.recording { border-color: var(--accent, #3b82f6); color: var(--accent, #3b82f6); animation: shortcut-recording 1.2s ease-in-out infinite; }
+.shortcuts-table kbd.recording { border-color: var(--accent); color: var(--accent); animation: shortcut-recording 1.2s ease-in-out infinite; }
 @keyframes shortcut-recording { 50% { opacity: 0.45; } }
 .shortcuts-table button.shortcut-combo { padding: 0; border: 0; background: none; cursor: pointer; }
-.shortcuts-table tr.recording td { background: var(--bg-hover, rgba(128, 128, 128, 0.08)); }
+.shortcuts-table tr.recording td { background: var(--surface-hover); }
 .shortcuts-table .shortcut-reset { font-size: var(--text-xs); }
 .shortcuts-footer { margin: 10px 14px; display: flex; justify-content: flex-end; }
 .login-page {
@@ -116,13 +116,13 @@
   max-height: 80vh;
   padding: 0;
   border: 1px solid var(--border);
-  border-radius: var(--radius-m, var(--radius));
+  border-radius: var(--radius);
   background: var(--surface-canvas);
   color: var(--text);
   display: flex;
   flex-direction: column;
 }
-.dir-browser::backdrop { background: rgba(0, 0, 0, 0.4); }
+.dir-browser::backdrop { background: var(--backdrop); }
 .dir-browser__header {
   display: flex;
   flex-direction: column;
@@ -204,7 +204,7 @@
   white-space: nowrap;
   font-size: var(--text-xs);
   color: var(--text-3);
-  font-family: var(--mono-font, monospace);
+  font-family: var(--font-mono);
 }
 .dir-browser__actions { display: flex; gap: 8px; flex-shrink: 0; }
 
@@ -256,3 +256,20 @@
 }
 html[data-motion="reduced"] .session-dialog[open],
 html[data-motion="reduced"] .session-dialog[open]::backdrop { animation: none; }
+
+/* 新建会话：未配置 Provider 时顶部空态 + 下方表单整体禁用 */
+.session-dialog-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-8);
+  margin: 0 0 var(--sp-16);
+  padding: var(--sp-12) var(--sp-16);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-subtle);
+}
+.session-dialog-empty-title { margin: 0; font-size: var(--text-m); font-weight: var(--fw-600); }
+.session-dialog-empty p { margin: 0; }
+fieldset.session-dialog-body { border: 0; margin: 0; padding: 0; min-width: 0; }
+fieldset.session-dialog-body:disabled { opacity: 0.55; }

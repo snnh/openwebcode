@@ -32,7 +32,7 @@ function streamGroupCall(block: StreamBlock, t: (chinese: string, english: strin
 
 /**
  * 流式区：text/thinking 原位渲染，相邻 tool（≥2）实时聚合为展开的工具调用组，
- * 单个孤立 tool 渲染为单行调用卡；末尾 .cursor 流式光标。
+ * 单个孤立 tool 渲染为单行调用卡；末尾 .cursor 流式光标（末块是 tool 时不渲染）。
  * 折叠节奏：流式期间组默认展开；run 结束由持久化消息接管（历史默认折叠）。
  */
 export function LiveStream({ blocks, turn }: LiveStreamProps): ReactElement | null {
@@ -66,7 +66,8 @@ export function LiveStream({ blocks, turn }: LiveStreamProps): ReactElement | nu
         <span>{t("正在输出", "Responding")}</span>
       </div>
       {items}
-      <span className="cursor" aria-hidden />
+      {/* 光标只跟在文本/思考块之后：工具行之后渲染会变成一个孤立方块 */}
+      {blocks[blocks.length - 1]?.kind !== "tool" && <span className="cursor" aria-hidden />}
     </article>
   );
 }

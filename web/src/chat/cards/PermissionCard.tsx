@@ -21,10 +21,10 @@ export function PermissionCard({ permission, onDone, onError, collapsed = false,
   // 二次确认时可选「全局」：写入服务端全局放行规则，对所有会话生效
   const [globalAlways, setGlobalAlways] = useState(false);
   const confirmTimer = useRef<number | undefined>(undefined);
-  const allowOnceRef = useRef<HTMLButtonElement>(null);
   const titleId = `permission-title-${permission.requestId}`;
 
-  // 展开时把焦点移到主操作按钮，便于键盘/读屏用户立即响应（收起态不抢焦点）；
+  // 展开时**不抢焦点**：用户多半正在 Composer 里打字，把焦点移到「允许一次」会让下一个空格/回车
+  // 直接变成批准。读屏由 role="alertdialog" + aria-labelledby 播报，键盘用户经 Tab / F6 进入本卡。
   // 收起时结束“总是允许”的二次确认态，避免再次展开后按钮仍停在危险确认文案。
   useEffect(() => {
     if (collapsed) {
@@ -34,8 +34,6 @@ export function PermissionCard({ permission, onDone, onError, collapsed = false,
       }
       setConfirmAlways(false);
       setGlobalAlways(false);
-    } else {
-      allowOnceRef.current?.focus();
     }
     return () => {
       if (confirmTimer.current) {
@@ -73,6 +71,19 @@ export function PermissionCard({ permission, onDone, onError, collapsed = false,
   };
 
   const summary = summarizeToolInput(permission.input);
+  // 收起态：单行（标题 + 允许一次 / 拒绝）；「总是允许」与参数预览只在展开态出现
+  const actions = (
+    <div className={`permission-actions${collapsed ? " compact" : ""}`}>
+      <button className="btn small primary" disabled={pending} onClick={() => { cancelConfirm(); decide("allow"); }}>{t("允许一次", "Allow once")}</button>
+      {!collapsed && (
+        <button className={`btn small${confirmAlways ? " danger" : ""}`} disabled={pending} onClick={clickAllowAlways}
+          {...(permission.tool === "bash" ? { title: t("对 bash 命令按词边界前缀生效：允许「npm test」将同时放行「npm test -- --watch」等追加参数的调用", "For bash this applies as a word-boundary prefix: allowing \"npm test\" also allows calls with extra arguments like \"npm test -- --watch\"") } : {})}>
+          {confirmAlways ? t("确认总是允许？", "Confirm always allow?") : t("总是允许", "Always allow")}
+        </button>
+      )}
+      <button className="btn small danger" disabled={pending} onClick={() => { cancelConfirm(); decide("deny"); }}>{t("拒绝", "Deny")}</button>
+    </div>
+  );
   return (
     <article
       className={`permission-card pending-block${collapsed ? " collapsed" : ""}`}
@@ -97,6 +108,7 @@ export function PermissionCard({ permission, onDone, onError, collapsed = false,
         )}
         <h2 id={titleId} className="pending-title">{t("允许执行", "Allow")} <b className="mono">{permission.tool}</b>{t(" 吗？", "?")}</h2>
         <span className="pending-flag">{t("待回答", "Waiting")}</span>
+        {collapsed && actions}
       </div>
       {!collapsed && (
         <div className="pending-body">
@@ -119,14 +131,7 @@ export function PermissionCard({ permission, onDone, onError, collapsed = false,
           {t("对所有会话生效（写入全局放行规则）", "Apply to all sessions (adds a global allow rule)")}
         </label>
       )}
-      <div className="permission-actions">
-        <button ref={allowOnceRef} className="btn primary" disabled={pending} onClick={() => { cancelConfirm(); decide("allow"); }}>{t("允许一次", "Allow once")}</button>
-        <button className={`btn${confirmAlways ? " danger" : ""}`} disabled={pending} onClick={clickAllowAlways}
-          {...(permission.tool === "bash" ? { title: t("对 bash 命令按词边界前缀生效：允许「npm test」将同时放行「npm test -- --watch」等追加参数的调用", "For bash this applies as a word-boundary prefix: allowing \"npm test\" also allows calls with extra arguments like \"npm test -- --watch\"") } : {})}>
-          {confirmAlways ? t("确认总是允许？", "Confirm always allow?") : t("总是允许", "Always allow")}
-        </button>
-        <button className="btn danger" disabled={pending} onClick={() => { cancelConfirm(); decide("deny"); }}>{t("拒绝", "Deny")}</button>
-      </div>
+      {!collapsed && actions}
     </article>
   );
 }

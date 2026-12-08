@@ -58,6 +58,26 @@ export function formatDateTime(value: string | number | Date, locale = activeLoc
   return new Date(value).toLocaleString(locale);
 }
 
+/**
+ * 相对时间（会话列表第二行）：刚刚 / N 分钟前 / N 小时前 / 昨天 / N 天前 / 日期。
+ * 超过 7 天回落绝对日期，避免「N 天前」在长历史里失去参照。
+ */
+export function formatRelativeTime(value: string | number | Date, locale = activeLocale(), now: number = Date.now()): string {
+  const time = new Date(value).getTime();
+  if (!Number.isFinite(time)) return "-";
+  const english = locale === "en-US";
+  const diff = now - time;
+  if (diff < 60_000) return english ? "just now" : "刚刚";
+  const minutes = Math.floor(diff / 60_000);
+  if (minutes < 60) return english ? `${minutes} min ago` : `${minutes} 分钟前`;
+  const hours = Math.floor(diff / 3_600_000);
+  if (hours < 24) return english ? `${hours} h ago` : `${hours} 小时前`;
+  const days = Math.floor(diff / 86_400_000);
+  if (days === 1) return english ? "yesterday" : "昨天";
+  if (days < 7) return english ? `${days} days ago` : `${days} 天前`;
+  return new Date(time).toLocaleDateString(locale, { year: "numeric", month: "2-digit", day: "2-digit" });
+}
+
 /** 时间：14:30 小时/分钟（消息卡片与通知统一精度）。 */
 export function formatTime(value: string | number | Date, locale = activeLocale()): string {
   return new Date(value).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });

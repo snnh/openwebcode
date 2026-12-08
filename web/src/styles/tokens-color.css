@@ -41,6 +41,13 @@
     --diff-add-text: #0f7b6c;
     --diff-del-text: #b42332;
 
+    /* 子代理状态色（低饱和，与 ok/danger 语义色区分：状态点是辅助信号） */
+    --subagent-running: #7d9dbd;
+    --subagent-done: #82a58c;
+    --subagent-failed: #b08080;
+    /* 二维码底色：两套主题都必须是纯白，否则深色下扫码失败 */
+    --qr-bg: #ffffff;
+
     /* 滚动条间接层 */
     --scrollbar-thumb: var(--border-strong);
     --scrollbar-thumb-hover: var(--text-3);
@@ -80,6 +87,10 @@
     --on-danger: #1f1f1f;
     --ok: #3fb950;
     --ok-bg: #12312b;
+
+    --subagent-running: #89aac6;
+    --subagent-done: #8db89b;
+    --subagent-failed: #bd9292;
 
     --backdrop: rgb(0 0 0 / 0.6);
     --diff-add-text: #3fb950;

@@ -193,7 +193,12 @@
 /* 状态筛选（全部/运行中/完成/失败） */
 .subagents-filter { display: flex; align-items: center; gap: 8px; font-size: var(--text-xs); color: var(--text-2); }
 .subagents-filter select { flex: none; padding: 3px 22px 3px 6px; font-size: var(--text-xs); border: 1px solid var(--border); border-radius: var(--radius-s); background-color: var(--surface-canvas); color: var(--text); }
-.subagents-group-header { display: flex; align-items: center; gap: 8px; font-size: var(--text-xs); color: var(--text-2); margin-bottom: 4px; }
+.subagents-group-header { display: flex; align-items: center; gap: 10px; font-size: var(--text-xs); color: var(--text-2); margin-bottom: 4px; flex-wrap: wrap; }
+.subagents-group-title { font-weight: var(--fw-500); color: var(--text); }
+.subagents-group-counts { display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); }
+.subagent-count.ok { color: var(--ok); }
+.subagent-count.danger { color: var(--danger); }
+.subagent-count.running { color: var(--accent); }
 .subagents-open-tab { margin-left: auto; flex: none; font-size: var(--text-2xs); color: var(--accent); padding: 1px 6px; border-radius: var(--radius-s); }
 .subagents-open-tab:hover { text-decoration: underline; }
 .subagent-launcher { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -266,7 +271,7 @@
   height: 13px;
   border-radius: 50%;
   background: var(--surface-card);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.22);
+  box-shadow: var(--shadow-1);
   transition: transform 140ms ease;
 }
 .perf-monitor-toggle[aria-checked="true"] { color: var(--accent); }
@@ -303,7 +308,7 @@
 .perf-mode-switch { display: inline-flex; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-inset); }
 .perf-mode-switch button { padding: 3px 8px; border-radius: 3px; color: var(--text-3); font-size: var(--text-2xs); }
 .perf-mode-switch button:hover { color: var(--text); }
-.perf-mode-switch button.active { background: var(--surface-card); color: var(--accent); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+.perf-mode-switch button.active { background: var(--surface-card); color: var(--accent); box-shadow: var(--shadow-1); }
 .perf-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sp-8); }
 .perf-kpi { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 8px 9px; border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-inset); }
 .perf-kpi > span { color: var(--text-3); font-size: var(--text-2xs); text-transform: uppercase; letter-spacing: 0.03em; }

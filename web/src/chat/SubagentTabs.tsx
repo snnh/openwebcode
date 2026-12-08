@@ -14,6 +14,7 @@ import { SubagentRoleBadge, SubagentRunStats, SubagentStatusChip } from "./Subag
 import { SubagentThread } from "./SubagentThread";
 import { Icon } from "../components/Icon";
 import { useI18n } from "../i18n";
+import { shortModelName } from "../lib/model-name";
 
 type SubagentTabStatus = "running" | "done" | "failed";
 
@@ -236,17 +237,18 @@ export function SubagentTabView({ sessionId, toolCallId, runs }: {
   return (
     <div className="subagent-tab-view">
       <header className="subagents-group-header">
-        {group.swarm
-          ? t(
-            `Swarm ${group.total} 项 · 完成 ${done} / 失败 ${failed} / 运行中 ${running}`,
-            `Swarm · ${group.total} items · ${done} done / ${failed} failed / ${running} running`,
-          )
-          : t(
-            `子代理 ${group.runs.length} 项 · 完成 ${done} / 失败 ${failed} / 运行中 ${running}`,
-            `Subagents · ${group.runs.length} items · ${done} done / ${failed} failed / ${running} running`,
-          )}
+        <span className="subagents-group-title">
+          {group.swarm
+            ? t(`Swarm ${group.total} 项`, `Swarm · ${group.total} items`)
+            : t(`子代理 ${group.runs.length} 项`, `Subagents · ${group.runs.length} items`)}
+        </span>
+        <span className="subagents-group-counts">
+          <span className="subagent-count ok">{t(`完成 ${done}`, `${done} done`)}</span>
+          {failed > 0 && <span className="subagent-count danger">{t(`失败 ${failed}`, `${failed} failed`)}</span>}
+          {running > 0 && <span className="subagent-count running">{t(`运行中 ${running}`, `${running} running`)}</span>}
+        </span>
         {models.map((model) => (
-          <span key={model} className="subagent-run-model mono" title={model}>{model}</span>
+          <span key={model} className="subagent-run-model" title={model}>{shortModelName(model)}</span>
         ))}
       </header>
       {group.runs.length > 1 && (

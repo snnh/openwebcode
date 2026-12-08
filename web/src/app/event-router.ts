@@ -116,11 +116,17 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
       if (targetId) {
         queryClient.invalidateQueries({ queryKey: qk.run(targetId) });
         // 幽灵运行态修复：resync（事件缺口/服务端重启）后以服务端真相对齐本地
-        // agentStates 与 run 缓存；服务端无活跃 run（404）时清掉本地残留的 busy 态。
+        // agentStates 与 run 缓存；服务端无 run（null）时清掉本地残留的 busy 态。
         const reconcileId = targetId;
         api.run(reconcileId)
           .then((run) => {
             queryClient.setQueryData(qk.run(reconcileId), run);
+            // 服务端无 run（null）：清掉本地残留的 busy 态，压缩必然已终止
+            if (!run) {
+              sessionMeta.clearAgentStateIfIdle(reconcileId);
+              deps.clearRunningCompaction(reconcileId);
+              return;
+            }
             sessionMeta.setAgentState(reconcileId, run.state);
             // 服务端 run 已是终态：该会话不可能仍在压缩，清除滞留的运行中占位
             if (INACTIVE_STATES.has(run.state)) deps.clearRunningCompaction(reconcileId);
@@ -128,7 +134,7 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
           .catch(() => {
             queryClient.setQueryData(qk.run(reconcileId), undefined);
             sessionMeta.clearAgentStateIfIdle(reconcileId);
-            // 服务端无活跃 run（404/重启）：压缩必然已终止，清除滞留的运行中占位
+            // 请求失败（服务端重启/不可达）：压缩必然已终止，清除滞留的运行中占位
             deps.clearRunningCompaction(reconcileId);
           });
       }

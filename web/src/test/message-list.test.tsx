@@ -5,7 +5,8 @@ import type { ChatMessage, MessageContent } from "../lib/contracts";
 import type { CompactionMarker } from "../lib/compaction";
 import type { MessageCardProps, MessageListProps, ProcessFoldProps } from "../chat/types";
 import { CONVERSATION_SEARCH_EVENT } from "../chat/types";
-import { buildRenderItems, collectProducedFiles, insertCompactionMarkers, insertProducedFiles, isProcess, turnOf } from "../chat/message-groups";
+import { buildRenderItems, buildToolResultIndex, collectProducedFiles, insertCompactionMarkers, insertProducedFiles, isFullyPairedToolMessage, isProcess, turnOf } from "../chat/message-groups";
+import { groupCallsFromBlocks } from "../chat/ToolCallGroups";
 import { groupContentBlocks } from "../lib/content-groups";
 import { makeSession } from "./helpers/fixtures";
 
@@ -16,7 +17,7 @@ vi.mock("../chat/MessageCard", () => ({
   ),
 }));
 vi.mock("../chat/ProcessFold", () => ({
-  ProcessFold: ({ toolCalls, failed, children }: ProcessFoldProps): ReactElement => <div data-testid="process-fold" data-tool-calls={toolCalls} data-failed={String(failed)}>{children}</div>,
+  ProcessFold: ({ toolCalls, results, failed, children }: ProcessFoldProps): ReactElement => <div data-testid="process-fold" data-tool-calls={toolCalls} data-results={results} data-failed={String(failed)}>{children}</div>,
 }));
 vi.mock("../chat/LiveStream", () => ({ LiveStream: ({ blocks }: { blocks: unknown[] }): ReactElement => <span data-testid="live-stream">{blocks.length} blocks</span> }));
 vi.mock("../chat/cards/RunErrorCard", () => ({ RunErrorCard: ({ error }: { error: { message: string } }): ReactElement => <section role="alert">{error.message}</section> }));
@@ -54,7 +55,7 @@ describe("MessageList 渲染", () => {
     rerender(<MessageList {...propsOf({ session: sessionOf([]) })} />);
     expect(screen.getByText(/还没有消息/)).toBeInTheDocument();
   });
-  it("空闲时连续过程消息折叠为过程段（工具调用数 + 失败标记），段内消息卡常驻 DOM 可被搜索", () => {
+  it("空闲时连续过程消息折叠为过程段（工具调用数 + 失败标记）；已配对结果的 tool 消息不再单独渲染", () => {
     const session = sessionOf([
       msg("u1", "user", [text("做件事")]),
       msg("a1", "assistant", [{ type: "tool_call", id: "c1", name: "glob" }]),
@@ -64,6 +65,21 @@ describe("MessageList 渲染", () => {
     render(<MessageList {...propsOf({ session })} />);
     const fold = screen.getByTestId("process-fold");
     expect(fold).toHaveAttribute("data-tool-calls", "1");
+    expect(fold).toHaveAttribute("data-results", "0");
+    expect(fold).toHaveAttribute("data-failed", "true");
+    // 调用行内联结果（MessageCard 侧），tool 消息不再渲染成孤立的「执行结果」行
+    expect(fold.querySelector('article[data-message-id="a1"]')).not.toBeNull();
+    expect(fold.querySelector('article[data-message-id="t1"]')).toBeNull();
+  });
+  it("未配对的结果（无对应调用）仍作为孤立结果行渲染，并计入折叠组的失败标记", () => {
+    const session = sessionOf([
+      msg("u1", "user", [text("做件事")]),
+      msg("a1", "assistant", [{ type: "tool_call", id: "c1", name: "glob" }]),
+      msg("t1", "tool", [{ type: "tool_result", toolCallId: "orphan", content: "bad", isError: true }]),
+    ]);
+    render(<MessageList {...propsOf({ session })} />);
+    const fold = screen.getByTestId("process-fold");
+    expect(fold).toHaveAttribute("data-results", "1");
     expect(fold).toHaveAttribute("data-failed", "true");
     expect(fold.querySelector('article[data-message-id="t1"]')).not.toBeNull();
   });
@@ -126,6 +142,48 @@ describe("MessageList 渲染", () => {
     expect(row.nextElementSibling).toHaveAttribute("data-message-id", "u2");
   });
 });
+describe("工具调用/结果跨消息配对（纯函数）", () => {
+  const call = (id: string, name = "read_file"): MessageContent => ({ type: "tool_call", id, name, input: { path: "a.ts" } });
+  const result = (toolCallId: string, isError = false): MessageContent => ({ type: "tool_result", toolCallId, content: "ok", isError });
+  it("buildToolResultIndex：状态/结果块/已配对集合；subagent 调用不参与配对", () => {
+    const messages = [
+      msg("a1", "assistant", [call("c1")]),
+      msg("t1", "tool", [result("c1"), result("orphan", true)]),
+      msg("a2", "assistant", [{ type: "tool_call", id: "s1", name: "subagent", input: {} }]),
+      msg("t2", "tool", [{ type: "tool_result", toolCallId: "s1", content: "done", subagentTaskIds: ["task-1"] }]),
+    ];
+    const index = buildToolResultIndex(messages);
+    expect(index.status).toEqual({ c1: false, orphan: true, s1: false });
+    expect(index.blocks.c1).toBe(messages[1]!.content[0]);
+    expect([...index.paired]).toEqual(["c1"]);
+    expect(isFullyPairedToolMessage(messages[1]!, index)).toBe(false); // 含未配对结果
+    expect(isFullyPairedToolMessage(msg("t", "tool", [result("c1")]), index)).toBe(true);
+    expect(isFullyPairedToolMessage(messages[0]!, index)).toBe(false); // 非 tool 消息
+  });
+  it("groupCallsFromBlocks：结果在另一条消息时并入调用行，且不再作为孤儿行重复渲染", () => {
+    const messages = [msg("a1", "assistant", [call("c1"), call("c2", "bash")]), msg("t1", "tool", [result("c1"), result("c2", true)])];
+    const index = buildToolResultIndex(messages);
+    const rows = groupCallsFromBlocks(messages[0]!.content, index, false);
+    expect(rows.map((row) => [row.id, row.status, row.result?.error])).toEqual([["c1", "done", false], ["c2", "error", true]]);
+    // 结果消息自身：全部已配对 → 不产出任何行
+    expect(groupCallsFromBlocks(messages[1]!.content, index, false)).toEqual([]);
+    // 不传索引：退回旧行为（调用无结果、结果成孤儿行）
+    const legacy = groupCallsFromBlocks(messages[1]!.content, undefined, false);
+    expect(legacy.map((row) => row.name)).toEqual(["", ""]);
+  });
+  it("buildRenderItems：配对后折叠组只统计调用数，失败按配对结果判定；全配对段不再折叠", () => {
+    const messages = [msg("u1", "user", [text("问")]), msg("a1", "assistant", [call("c1")]), msg("t1", "tool", [result("c1", true)]), msg("a2", "assistant", [text("完成")])];
+    const index = buildToolResultIndex(messages);
+    expect(buildRenderItems(messages, { foldProcess: true, toolIndex: index })).toEqual([
+      { kind: "message", index: 0, showDivider: true }, { kind: "fold", start: 1, end: 3, toolCalls: 1, results: 0, failed: true },
+      { kind: "message", index: 3, showDivider: true },
+    ]);
+    // 结果已配对、段内只剩思考：不折叠
+    const thinkOnly = [msg("a1", "assistant", [{ type: "thinking", text: "嗯" }]), msg("t1", "tool", [result("c1")])];
+    expect(buildRenderItems(thinkOnly, { foldProcess: true, toolIndex: { status: { c1: false }, blocks: { c1: result("c1") }, paired: new Set(["c1"]) } }))
+      .toEqual([{ kind: "message", index: 0, showDivider: true }, { kind: "message", index: 1, showDivider: true }]);
+  });
+});
 describe("轮次与过程段分组（纯函数）", () => {
   it("turnOf：user 开启一轮、其后 assistant/tool 归属该轮、首条 user 前为 0；isProcess 认 tool 与无正文 text 的 assistant", () => {
     const messages = [
@@ -149,14 +207,19 @@ describe("轮次与过程段分组（纯函数）", () => {
       msg("t1", "tool", [{ type: "tool_result", toolCallId: "c1", content: "ok" }]),
       msg("a2", "assistant", [{ type: "tool_call", id: "c2", name: "edit_file" }, { type: "tool_call", id: "c3", name: "bash" }]),
       msg("t2", "tool", [{ type: "tool_result", toolCallId: "c2", content: "bad", isError: true }]), msg("a3", "assistant", [text("完成")]), msg("u2", "user", [text("再问")])];
+    // 不传索引时结果一律按未配对处理（results 计入折叠组统计）
     expect(buildRenderItems(messages, { foldProcess: true })).toEqual([
-      { kind: "message", index: 0, showDivider: true }, { kind: "fold", start: 1, end: 5, toolCalls: 3, failed: true },
+      { kind: "message", index: 0, showDivider: true }, { kind: "fold", start: 1, end: 5, toolCalls: 3, results: 2, failed: true },
       { kind: "message", index: 5, showDivider: true }, { kind: "message", index: 6, showDivider: true },
     ]);
     const unfolded = buildRenderItems(messages, { foldProcess: false });
     expect(unfolded.every((item) => item.kind === "message")).toBe(true); expect(unfolded).toHaveLength(messages.length);
+    // 段内只有未配对结果：仍折叠（组名走「N 个结果」）
     expect(buildRenderItems([msg("a", "assistant", [{ type: "thinking", text: "嗯" }]), msg("t", "tool", [{ type: "tool_result", content: "ok" }])], { foldProcess: true }))
-      .toEqual([{ kind: "fold", start: 0, end: 2, toolCalls: 0, failed: false }]);
+      .toEqual([{ kind: "fold", start: 0, end: 2, toolCalls: 0, results: 1, failed: false }]);
+    // 段内只有思考：不再套「执行过程 · 思考」折叠组
+    expect(buildRenderItems([msg("a", "assistant", [{ type: "thinking", text: "嗯" }])], { foldProcess: true }))
+      .toEqual([{ kind: "message", index: 0, showDivider: true }]);
     expect(buildRenderItems([], { foldProcess: true })).toEqual([]);
   });
 });

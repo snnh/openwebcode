@@ -185,7 +185,9 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
       window.visualViewport?.removeEventListener("resize", apply);
       observer?.disconnect();
     };
-  }, [pendingMobile]);
+    // current?.id：首帧详情未到时走早退分支（ref 未挂上），详情到达后必须重跑一次，
+    // 否则 --pending-zone-max 永不写入、待回答区退回 CSS 的 60vh 兜底
+  }, [pendingMobile, current?.id]);
   // 新卡出现（id 集合变化）→ 递增信号让消息列表滚到底，看清问题来自哪段对话
   const [scrollToBottomSignal, setScrollToBottomSignal] = useState(0);
   const pendingKeyRef = useRef("");
@@ -449,7 +451,7 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
 
   if (!current) {
     // 会话详情首次加载中：渲染对话骨架，避免欢迎页闪烁
-    return detail.isPending ? <SessionSkeleton /> : <section className="workbench" />;
+    return detail.isPending ? <SessionSkeleton /> : <section className="workbench" ref={workbenchRef} />;
   }
 
   const editingForComposer: EditingMessage | undefined = editingMessage && editingMessage.sessionId === current.id
@@ -519,7 +521,13 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
       )}
       {/* 待回答区：四类待回答块共用同一容器与护栏（限高内滚 + 手风琴 + 收起记忆），
           Composer 与消息列表保底高度在此之下恒定保留，不会再被卡片挤出可视区 */}
-      <div className="pending-zone">
+      <div
+        className="pending-zone"
+        // 有待回答项时才成为 F6 区域：空容器零高度仍算可见，会让 F6 停在空处
+        {...(mergedPermissions.length > 0 || pendingInteractions.length > 0 || queue.data?.some((item) => item.status === "queued")
+          ? { "data-wb-zone": "pending", tabIndex: -1, role: "region", "aria-label": t("待回答", "Pending answers") }
+          : {})}
+      >
         {mergedPermissions.map((permission) => (
           <PermissionCard
             key={permission.requestId}

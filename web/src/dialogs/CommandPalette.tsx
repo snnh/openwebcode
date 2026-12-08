@@ -3,7 +3,7 @@
  * 右侧如实展示键位。Enter 执行，Esc 关闭。
  */
 import { useEffect, useMemo, useState, type ReactElement } from "react";
-import { listCommands, runCommand, DEFAULT_KEYBINDINGS, mergeKeybindings, formatCombo, isMacPlatform, type Command, type WhenContext } from "../app/commands";
+import { listCommands, runCommand, resolveWhenContext, DEFAULT_KEYBINDINGS, mergeKeybindings, formatCombo, isMacPlatform, type Command, type WhenContextSource } from "../app/commands";
 import { useKeybindingOverrides } from "../app/prefs-store";
 import { filterAndRank } from "../lib/fuzzy";
 import { useI18n } from "../i18n";
@@ -11,7 +11,8 @@ import { Overlay } from "../components/Overlay";
 
 export function CommandPalette({ open, context, onClose }: {
   open: boolean;
-  context: WhenContext;
+  /** 打开/执行时求值的上下文来源（getter 读实时 store，避免渲染期快照过期） */
+  context: WhenContextSource;
   onClose(): void;
 }): ReactElement | null {
   const { t } = useI18n();
@@ -37,7 +38,7 @@ export function CommandPalette({ open, context, onClose }: {
     }
   }, [open]);
 
-  const available = useMemo(() => (open ? listCommands(context) : []), [open, context]);
+  const available = useMemo(() => (open ? listCommands(resolveWhenContext(context)) : []), [open, context]);
   const filtered = useMemo(
     () => filterAndRank(query, available, (command) => `${command.title.zh} ${command.title.en} ${command.id}`),
     [query, available],
@@ -46,7 +47,7 @@ export function CommandPalette({ open, context, onClose }: {
   const execute = (command: Command): void => {
     onClose();
     // 关闭后再执行，避免 handler 打开新对话框时焦点被面板抢占
-    queueMicrotask(() => runCommand(command.id, context));
+    queueMicrotask(() => runCommand(command.id, resolveWhenContext(context)));
   };
 
   return (

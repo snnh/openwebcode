@@ -60,7 +60,9 @@ describe("SubagentTabView", () => {
     };
     const { container } = renderWithClient(<SubagentTabView sessionId="s1" toolCallId="call-1" runs={runs} />);
     const header = container.querySelector(".subagents-group-header") as HTMLElement;
-    expect(header.textContent).toContain("完成 1 / 失败 1 / 运行中 0"); expect(within(header).getByTitle("deepseek-chat")).toBeInTheDocument();
+    expect(header.textContent).toContain("完成 1");
+    expect(header.textContent).toContain("失败 1");
+    expect(header.textContent).not.toContain("运行中"); expect(within(header).getByTitle("deepseek-chat")).toBeInTheDocument();
     cleanup();
     const done = renderWithClient(<SubagentTabView sessionId="s1" toolCallId="call-1" runs={{ t1: liveRun({ taskId: "t1", toolCallId: "call-1", status: "done", model: "deepseek-chat" }) }} />);
     await waitFor(() => expect(done.container.querySelector(".subagent-transcript-summary-text")).not.toBeNull());

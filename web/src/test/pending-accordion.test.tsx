@@ -33,22 +33,23 @@ describe("usePendingAccordion", () => {
   });
 });
 describe("pendingZoneMaxHeight 与 sessionStorage 反序列化", () => {
-  it("未折叠时铺满整个信息流区域：会话区高度扣掉实测 chrome，兜底 120px", () => {
+  it("比例上限：空间充足时最多占一半（对话区保底 200px），空间不足时让出保底，极端矮屏回落到最小可用高度", () => {
     const zone = (workbenchHeight: number, viewportHeight: number, chromeHeight = 0, mobile = false): number =>
       pendingZoneMaxHeight({ workbenchHeight, viewportHeight, chromeHeight, mobile });
-    // chrome 实测：铺满扣掉 chrome 之后的全部空间，不再给消息列表留保底
-    expect(zone(1000, 1200, 200)).toBe(800);
-    // 明显高于旧的「一半高度 / 留 120px 列表保底 + 180px 预留」口径（旧值 500）
-    expect(zone(1000, 1200, 200)).toBeGreaterThan(500 + 180);
-    // 视口比会话区矮（移动端软键盘弹出）时按视口算
-    expect(zone(1000, 640, 140)).toBe(500);
+    // 空间充足（可用 800 ≥ 2 × 200）：最多占一半，对话区留 400px
+    expect(zone(1000, 1200, 200)).toBe(400);
+    // 视口比会话区矮（移动端软键盘弹出）时按视口算：可用 500 → 250
+    expect(zone(1000, 640, 140)).toBe(250);
+    // 可用空间不足 2 × 保底（360 < 400）：让出保底 200，剩 160（不低于最小可用 120）
+    expect(zone(1000, 1200, 640)).toBe(160);
     // chrome 未量到：用保守预留兜底，避免把 Composer 挤出可视区
-    expect(zone(1000, 1200)).toBe(1000 - PENDING_CHROME_FALLBACK);
-    // 兜底下限
+    expect(zone(1000, 1200)).toBe(Math.floor((1000 - PENDING_CHROME_FALLBACK) / 2));
+    // 极端矮屏：回落到最小可用高度
     for (const [available, vh] of [[0, 0], [200, 800], [400, 900]]) expect(zone(available!, vh!, 300)).toBe(120);
-    // 移动端下限更小、chrome 预留更紧
-    expect(zone(600, 700, 0, true)).toBe(600 - 150);
-    expect(zone(600, 700, 120, true)).toBe(480);
+    // 移动端：保底 160px、最小可用 168px、chrome 预留更紧
+    expect(zone(600, 700, 0, true)).toBe(225); // 可用 450 ≥ 320 → 一半
+    expect(zone(600, 700, 120, true)).toBe(240); // 可用 480 → 一半
+    expect(zone(600, 700, 400, true)).toBe(168); // 可用 200 < 320 → max(200-160, 168) = 168
     expect(zone(0, 0, 0, true)).toBe(168);
   });
   it("正常数据按会话读回；坏数据/旧格式按「无记忆」处理（不抛错）", () => {
