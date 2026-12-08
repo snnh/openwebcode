@@ -591,7 +591,8 @@
   .panel-tabs { padding: 0 4px env(safe-area-inset-bottom); gap: 0; overflow-x: hidden; }
   /* 窄屏把滚动容器展开成普通 flex 项，让标签条两行换行与既有 order 规则继续生效。 */
   .panel-tabs-scroll { display: contents; }
-  .panel-tabs button { padding: 8px 7px 7px; font-size: var(--text-xs); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  /* 上下文/时间线这排页签是常驻底栏：上下留白各收 2~3px，标签行不再吃 30px+ */
+  .panel-tabs button { padding: 6px 7px 5px; font-size: var(--text-xs); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .panel-tabs .panel-tabs-more, .panel-tabs .panel-fold { flex: none; }
   .panel-tabs-secondary { border-top: 1px solid var(--border); }
   .bottom-panel.open .panel-tabs-secondary { border-bottom: 1px solid var(--border); }
@@ -638,7 +639,8 @@
     order: 3;
     flex: 1 0 100%;
     margin-left: 0;
-    padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
+    /* 状态行（空闲 · 模型名）同样只留必要留白：上下各 2px */
+    padding: 2px 8px calc(2px + env(safe-area-inset-bottom));
     border-top: 1px solid var(--border-subtle);
     justify-content: flex-start;
   }

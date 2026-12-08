@@ -301,7 +301,7 @@ export function MessageList({
   };
 
   return (
-    <div className="chat-track-wrap">
+    <div className={`chat-track-wrap${!following ? " has-scroll-bottom" : ""}`}>
       <div className="chat-track" ref={trackRef}>
         {hasMoreMessages && <div className="chat-top-sentinel" ref={sentinelRef} aria-hidden />}
         {loadingMore && <div className="chat-loading-row">{t("加载中…", "Loading…")}</div>}

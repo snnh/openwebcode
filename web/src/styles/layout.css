@@ -797,11 +797,16 @@
   .empty-card { padding: 28px 22px; }
   .empty-card h1 { font-size: var(--text-xl); }
   /* 凹屏安全区：主行保持紧凑，次级指标和高级设置只在展开后占据额外高度。 */
-  .job-header { padding: calc(4px + env(safe-area-inset-top)) 12px 6px; row-gap: 6px; }
-  .job-header.compact { padding: calc(4px + env(safe-area-inset-top)) 12px 4px; row-gap: 0; }
+  /* 顶栏收紧（仅移动端）：标题行 / 路径状态行 / 标签条三行原本吃掉 121px，
+     压缩内边距与行距给对话区腾高度（信息一条不删，只收留白）。 */
+  .job-header { padding: calc(2px + env(safe-area-inset-top)) 12px 3px; row-gap: 2px; }
+  .job-header.compact { padding: calc(2px + env(safe-area-inset-top)) 12px 2px; row-gap: 0; }
   .job-header h1 { font-size: var(--text-m); }
   .job-header-info { gap: 0; flex-wrap: nowrap; align-items: center; }
-  .job-header-info .mobile-nav-trigger { margin-left: -12px; margin-right: -8px; }
+  /* 汉堡钮保留 44px 触控区，但用上下负外边距让它不把标题行撑到 44px（行高 36） */
+  .job-header-info .mobile-nav-trigger { margin: -4px -8px -4px -12px; }
+  /* 状态行最右的展开三角：36px 触控区 + 上下各让 6px，行高由路径文字决定（40 → 24） */
+  .job-header .job-header-toggle { width: 36px; height: 36px; margin-block: -6px; }
   .job-header-info h1 { line-height: var(--lh-tight); }
   .job-header-info .job-title { flex: 1 1 auto; min-width: 0; }
   .job-header-info .job-info { flex: 0 1 auto; min-width: 0; overflow: hidden; gap: 8px; flex-wrap: nowrap; line-height: var(--lh-tight); }
@@ -815,11 +820,12 @@
     flex-wrap: wrap;
     gap: 5px var(--sp-12);
     overflow: visible;
-    padding: var(--sp-2) 0;
+    padding: 0;
   }
   .cost-summary, .window-usage { font-size: var(--text-2xs); gap: 5px; }
   .budget-bar { width: 28px; flex: none; }
-  .job-header-sub { display: flex; align-items: center; gap: 8px; margin-top: -10px; }
+  /* 路径/状态行：行高收到 tight，与上一行的负外边距再补 2px（原本 -10px 只抵掉了一半行距） */
+  .job-header-sub { display: flex; align-items: center; gap: 8px; margin-top: -12px; line-height: var(--lh-tight); }
   .job-header:not(.compact) .job-header-sub { margin-top: 0; }
   .job-header-sub .job-cwd { flex: 1 1 auto; min-width: 0; max-width: none; margin: 0; font-size: var(--text-2xs); }
   .job-header.compact .job-header-sub .job-cwd { display: block; }

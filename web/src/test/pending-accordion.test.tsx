@@ -33,7 +33,7 @@ describe("usePendingAccordion", () => {
   });
 });
 describe("pendingZoneMaxHeight 与 sessionStorage 反序列化", () => {
-  it("比例上限：空间充足时最多占一半（对话区保底 200px），空间不足时让出保底，极端矮屏回落到最小可用高度", () => {
+  it("比例上限：桌面占一半（对话保底 200px）、移动端占 65%（对话保底 120px），空间不足时让出保底，极端矮屏回落到最小可用高度", () => {
     const zone = (workbenchHeight: number, viewportHeight: number, chromeHeight = 0, mobile = false): number =>
       pendingZoneMaxHeight({ workbenchHeight, viewportHeight, chromeHeight, mobile });
     // 空间充足（可用 800 ≥ 2 × 200）：最多占一半，对话区留 400px
@@ -46,11 +46,13 @@ describe("pendingZoneMaxHeight 与 sessionStorage 反序列化", () => {
     expect(zone(1000, 1200)).toBe(Math.floor((1000 - PENDING_CHROME_FALLBACK) / 2));
     // 极端矮屏：回落到最小可用高度
     for (const [available, vh] of [[0, 0], [200, 800], [400, 900]]) expect(zone(available!, vh!, 300)).toBe(120);
-    // 移动端：保底 160px、最小可用 168px、chrome 预留更紧
-    expect(zone(600, 700, 0, true)).toBe(225); // 可用 450 ≥ 320 → 一半
-    expect(zone(600, 700, 120, true)).toBe(240); // 可用 480 → 一半
-    expect(zone(600, 700, 400, true)).toBe(168); // 可用 200 < 320 → max(200-160, 168) = 168
+    // 移动端：比例 65%、保底 120px、最小可用 168px、chrome 预留更紧
+    expect(zone(600, 700, 0, true)).toBe(292); // 可用 450，分完对话还剩 157 ≥ 120 → floor(450 × 0.65)
+    expect(zone(600, 700, 120, true)).toBe(312); // 可用 480 → 312，对话 168
+    expect(zone(600, 700, 400, true)).toBe(168); // 可用 200：分完对话不足 120 → max(200-120, 168) = 168
     expect(zone(0, 0, 0, true)).toBe(168);
+    // 移动端实测档位（390×844：可用 519）→ 待回答区 337、对话区 182，长选项能多露 1~2 行
+    expect(zone(844, 844, 325, true)).toBe(337);
   });
   it("正常数据按会话读回；坏数据/旧格式按「无记忆」处理（不抛错）", () => {
     expect(parsePendingCards('{"cards":{"s1":{"open":"p2","closed":{"p1":true}}}}')).toEqual({ cards: { s1: { open: "p2", closed: { p1: true } } } });

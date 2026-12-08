@@ -1024,6 +1024,8 @@
   flex-direction: column;
 }
 .chat-messages-wrap .chat-messages { flex: 1; min-height: 0; }
+/* 「回到底部」浮钮可见时给滚动区留出底部内边距（浮钮与工作台共用 .scroll-bottom） */
+.chat-messages-wrap.has-scroll-bottom .chat-messages-inner { padding-bottom: 64px; }
 
 /* 用户消息编辑重发：就地编辑气泡 */
 .chat-edit-bubble { width: 100%; }

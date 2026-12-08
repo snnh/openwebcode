@@ -17,6 +17,10 @@
     --shadow-2: 0 4px 12px rgb(0 0 0 / 0.10);
     --shadow-3: 0 12px 32px rgb(0 0 0 / 0.18);
     --shadow-focus: 0 0 0 2px var(--surface-card), 0 0 0 4px var(--accent);
+    /* 接缝投影：区段边界的「向上」投影（待回答区顶边 / 吸顶卡头），
+       只交代「上方的这一行属于上一段」，不抢视觉层级 */
+    --shadow-edge-up: 0 -8px 16px -12px rgb(0 0 0 / 0.18);
+    --shadow-edge-down: 0 8px 16px -12px rgb(0 0 0 / 0.18);
 
     /* 间距八档，按 px 值命名（旧 --space-1..6 在迁移期后删除） */
     --sp-2: 2px;
@@ -56,5 +60,8 @@
     --shadow-3: 0 12px 32px rgb(0 0 0 / 0.5);
     --shadow: 0 1px 2px rgb(0 0 0 / 0.5), 0 8px 24px rgb(0 0 0 / 0.45);
     --shadow-lg: 0 12px 40px rgb(0 0 0 / 0.4);
+    /* 暗色下投影要更明显，否则接缝在深底上完全看不出 */
+    --shadow-edge-up: 0 -8px 16px -12px rgb(0 0 0 / 0.6);
+    --shadow-edge-down: 0 8px 16px -12px rgb(0 0 0 / 0.6);
   }
 }

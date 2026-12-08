@@ -254,6 +254,10 @@
   .subagent-thread { padding: 12px 12px 24px; }
   .subagent-thread .message.assistant, .subagent-thread .message.tool { padding-left: 0; }
   .subagent-thread .message > .message-meta { width: auto; }
+  /* 标签条（「主对话」/ 终端 / 子代理）也压低一档：34 → 30px，配合顶栏收紧张数只留可点的
+     高度（横向 padding 不动，触控宽度不受影响） */
+  .subagent-tabs { min-height: 30px; }
+  .subagent-tab-main { padding: 6px 10px 4px; }
 }
 /* swarm 组头（与子代理面板同款；面板 CSS 落地后规则一致可去重） */
 .subagent-tab-empty { padding: 12px 16px; }

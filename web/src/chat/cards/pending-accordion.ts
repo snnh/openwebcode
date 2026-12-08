@@ -96,27 +96,31 @@ export const pendingCards = {
 };
 
 /**
- * 待回答区（.pending-zone）的高度上限（px）：**未折叠时铺满整个信息流区域**——
- * 即「会话区可用高度（移动端再与真实可视高度取小）扣掉实测 chrome 高度（顶栏 / 标签条 /
- * Composer，按真实 DOM 量，不拍常数）」后的全部空间，不再给消息列表留保底：
- * 卡展开时消息列表收缩为 0，卡拿到整块区域；折叠后消息列表自然复原。
+ * 待回答区（.pending-zone）的高度上限（px）：「会话区可用高度（移动端再与真实可视高度取小）
+ * 扣掉实测 chrome 高度（顶栏 / 标签条 / Composer，按真实 DOM 量，不拍常数）」之后，
+ * 按比例分给待回答区，其余留给消息列表（对话区保底见下）。
  *
  * 上限加在**容器**上而不是卡内容上：卡片能折叠成一行，所以不必把卡内容强行截断
  * （截断处正好落在选项中间，观感很差）。卡内容因此永远完整渲染，超出的部分由容器整体
  * 滚动，操作行（提交回答 / 允许一次）吸附容器底部常驻可见。
  *
- * 移动端（mobile=true）：窄屏没有「上下文并排看」的空间，兜底下限更小。
+ * 桌面（半屏）：比例 0.5 + 保底 200px —— 做权限决定时仍看得到上下文。
+ * 移动端（mobile=true）：比例 0.65 + 保底 120px —— 窄屏没有并排看的空间，
+ * 上下文留一条即可；长选项列表要能一眼看到多个选项，否则只能盲选。
  */
+/** 待回答区最多占可用高度的比例 */
+const PENDING_RATIO = 0.5;
+const PENDING_RATIO_MOBILE = 0.65;
 /** 对话区（消息列表 / 子代理线程）保底高度：待回答区再大也不能把它挤到 0 */
 const PENDING_CONVERSATION_FLOOR = 200;
-const PENDING_CONVERSATION_FLOOR_MOBILE = 160;
+const PENDING_CONVERSATION_FLOOR_MOBILE = 120;
 /** 待回答区最小可用高度（空间极小时仍保证卡头与操作行可滚到） */
 const PENDING_MIN = 120;
 const PENDING_MIN_MOBILE = 168;
 
 /**
  * 待回答区高度上限：
- * - 空间充足（≥ 2 × 保底）时最多占一半，对话区保住保底高度——做权限决定时看得到上下文；
+ * - 空间充足（按比例分配后对话区仍 ≥ 保底）时取「可用高度 × 比例」；
  * - 空间不足（软键盘弹出等）时让出保底，仍不低于最小可用高度；
  * - 极端矮屏下与旧行为一致：不小于最小可用高度（容器自身可滚，Composer 不被挤出去）。
  */
@@ -128,7 +132,9 @@ export function pendingZoneMaxHeight(options: PendingZoneMaxHeightInput): number
   const usable = Math.max(0, Math.min(workbenchHeight, viewportHeight) - chrome);
   const floor = mobile ? PENDING_CONVERSATION_FLOOR_MOBILE : PENDING_CONVERSATION_FLOOR;
   const minPending = mobile ? PENDING_MIN_MOBILE : PENDING_MIN;
-  const limit = usable >= floor * 2 ? Math.floor(usable * 0.5) : Math.max(usable - floor, minPending);
+  const ratio = mobile ? PENDING_RATIO_MOBILE : PENDING_RATIO;
+  // 按比例分完仍能给对话区留下保底，才按比例走；否则整块让给对话区、只留最小可用高度
+  const limit = usable * (1 - ratio) >= floor ? Math.floor(usable * ratio) : Math.max(usable - floor, minPending);
   return Math.max(minPending, Math.min(usable, limit));
 }
 

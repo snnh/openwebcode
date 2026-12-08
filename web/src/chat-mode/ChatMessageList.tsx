@@ -320,7 +320,7 @@ export function ChatMessageList({ sessionId, reloadToken }: {
   const isEmpty = messages.length === 0 && !streamingText && !running && !error && !historyError;
 
   return (
-    <div className="chat-messages-wrap">
+    <div className={`chat-messages-wrap${!following ? " has-scroll-bottom" : ""}`}>
       <div className="chat-messages" ref={scrollRef}>
         <div className="chat-messages-inner">
         {hasMore && <div className="chat-top-sentinel" ref={sentinelRef} aria-hidden />}

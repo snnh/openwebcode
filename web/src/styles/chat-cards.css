@@ -443,6 +443,14 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
+  /* 卡头吸顶（见下）：键盘聚焦/程序滚动把内容顶到卡头下面时，留出卡头高度 */
+  scroll-padding-block-start: 44px;
+}
+/* 有卡时才有边界：对话区与待回答区之间原本完全透明、紧贴，接壤处最后一行看着像被卡片盖住。
+   分隔线 + 向上的轻投影交代「这里是两段」，空容器（高度 0）不画线。 */
+.pending-zone:not(:empty) {
+  border-top: 1px solid var(--border);
+  box-shadow: var(--shadow-edge-up);
 }
 .pending-zone > * { flex: 0 0 auto; }
 .pending-zone > .permission-card,
@@ -500,20 +508,24 @@
 .pending-block.collapsed .pending-head h2 { margin: 0; font-size: var(--text-s); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 收起态的操作按钮并入卡头行：去掉展开态的 sticky 行内边距与上边距，保持单行 */
 .pending-zone .permission-actions.compact,
-.permission-actions.compact { position: static; flex: none; margin: 0 0 0 auto; padding: 0; gap: 6px; }
+.permission-actions.compact { position: static; flex: none; margin: 0 0 0 auto; padding: 0; gap: 6px; border-top: none; }
 .pending-answer { flex: none; margin-left: auto; }
 /* 运行队列（无回答语义，不参与手风琴）：高度同样交给容器，不自限高 */
 .steering-queue { overflow: visible; }
 
 /* ================= 权限卡 / 交互卡 / 计划批准 ================= */
 .permission-card {
+  /* 吸顶卡头/操作行的渐隐要用卡底色（见下），单独留一个变量 */
+  --pending-card-bg: var(--amber-bg);
   background: var(--amber-bg);
   border: 1px solid var(--amber-border);
   border-radius: var(--radius);
   padding: var(--sp-16) 18px;
 }
 .permission-card h2 { margin: 0 0 8px; font-size: var(--text-l); font-weight: var(--fw-600); }
-.permission-card input {
+/* 只作用于文本输入（拒绝理由）：checkbox / radio 被 width:100% 撑满会整行居中错位，
+   把「对所有会话生效」那行和卡内选项挤成竖排（旧规则漏了类型限定）。 */
+.permission-card input:not([type="checkbox"]):not([type="radio"]) {
   width: 100%;
   margin: var(--sp-12) 0 10px;
   padding: var(--sp-8) 10px;
@@ -524,7 +536,7 @@
 }
 .permission-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 
-.interaction-card { margin: 8px 22px; padding: 12px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface-card); max-width: min(100%, var(--content-max)); }
+.interaction-card { --pending-card-bg: var(--surface-card); margin: 8px 22px; padding: 12px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface-card); max-width: min(100%, var(--content-max)); }
 .interaction-card p { margin: 6px 0; color: var(--text-2); }
 .interaction-card label { display: block; margin: 6px 0; }
 /* 「其他」行：选项 + 紧跟的输入框同行布局（窄屏允许换行，输入框保底宽度） */
@@ -545,15 +557,41 @@
   margin-top: 6px;
   padding: 6px 0;
   background: inherit;
+  border-top: 1px solid var(--border-subtle);
+}
+/* 操作行正上方 10px 渐隐：同上，被吸附行切到的选项行淡出 */
+.pending-zone .interaction-actions::before,
+.pending-zone .permission-actions:not(.compact)::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 100% 0;
+  height: 10px;
+  background: linear-gradient(to top, var(--pending-card-bg, var(--surface-card)), transparent);
+  pointer-events: none;
 }
 /* 卡头吸附容器顶部：卡铺满整个信息流区域后内容可以很长（长选项/长列表），折叠入口
-   （卡头三角）必须常驻可见——否则滚下去 / 点选后自动滚动就再也找不到收起按钮。 */
+   （卡头三角）必须常驻可见——否则滚下去 / 点选后自动滚动就再也找不到收起按钮。
+   吸顶头必须自带边界：否则正文滚到下面时第一行被硬切成半截字，看着像渲染错位。 */
 .pending-zone .pending-block:not(.collapsed) > .pending-head {
   position: sticky;
   top: 0;
   z-index: 2;
+  /* background: inherit 取的是卡底色（--amber-bg / --surface-card，均为不透明色），
+     正文滑到下面时被完整遮住；别再改成 transparent，否则会透出半截字。 */
   background: inherit;
   padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-edge-down);
+}
+/* 卡头正下方 10px 渐隐：滚到任意位置时，被卡头切到的一半行淡出（而不是留一排「半截字」）。
+   卡头是 sticky（已定位），伪元素直接贴在它下面；底色取卡底色，渐变才能融进去。 */
+.pending-zone .pending-block:not(.collapsed) > .pending-head::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto 0;
+  height: 10px;
+  background: linear-gradient(to bottom, var(--pending-card-bg, var(--surface-card)), transparent);
+  pointer-events: none;
 }
 /* 窄屏：交互卡收边；触屏：卡内按钮保证 36px 触控高度 */
 @media (max-width: 480px) {

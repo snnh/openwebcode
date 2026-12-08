@@ -1,15 +1,24 @@
 /* 聊天滚动区容器样式（消息卡/搜索条/分隔线等卡片级样式在 chat-cards.css；骨架在 layout.css）。
    容器语义类：.chat-track-wrap/.chat-track/.chat-top-sentinel/.chat-loading-row。 */
 
-/* 两行网格：第 1 行滚动区，第 2 行「回到底部」安全条（按钮可见时才占位）。
-   浮钮改为占位而非绝对定位覆盖——上滚阅读时它不再压住右下角的消息/工具行。 */
-.chat-track-wrap { position: relative; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; flex: 1; }
+/* 单行容器：滚动区铺满，「回到底部」是浮在右下角的按钮（不再单独占一行）。
+   按钮可见时给滚动区补一条底部内边距，滚到底也不会压住最后一条消息。 */
+.chat-track-wrap { position: relative; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1; }
+.chat-track-wrap.has-scroll-bottom .chat-track { padding-bottom: 68px; }
 .chat-track {
   overflow-y: auto;
   /* 滚动链截断：消息流滚到顶/底不再传给外壳（Android 下拉刷新会重载 SPA 丢草稿，iOS 橡皮筋露底） */
   overscroll-behavior-y: contain;
   padding: 30px var(--gutter) 32px;
   position: relative;
+  /* 滚动边缘渐隐：中途滚动时被视口切到的那一行淡出，而不是硬切——紧邻待回答卡时
+     不会看成「最后一行被卡片盖住半截」。用 currentColor 做遮罩（不引入裸色值）。
+     上/下带分开设：底部要让「切了一半的那一行」整体淡出（≈一个行高），顶部只做轻过渡。
+     静止在顶/底时内边距（上 30 / 下 32 / 移动端 上 14 下 24）不小于渐隐带，正文不受影响。 */
+  --chat-fade-top: 24px;
+  --chat-fade-bottom: 24px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, currentColor var(--chat-fade-top), currentColor calc(100% - var(--chat-fade-bottom)), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, currentColor var(--chat-fade-top), currentColor calc(100% - var(--chat-fade-bottom)), transparent 100%);
 }
 /* 所有顶层消息/过程/活动块共用同一中心轴；保留原有 DOM 与滚动测量。 */
 .chat-track > :not(.chat-top-sentinel) { width: 100%; margin-inline: auto; }
@@ -38,10 +47,13 @@
 .load-more-btn:hover:not(:disabled) { background: var(--surface-inset); }
 .load-more-btn:disabled { opacity: 0.6; cursor: default; }
 
-/* 回到底部：脱离跟随时显示，占据滚动区下方的一条安全条（右对齐），不覆盖任何消息内容 */
+/* 回到底部：脱离跟随时浮在滚动区右下角；可见期间滚动区补足底部内边距（见上），
+   因此停在底部时它落在留白里，不遮挡消息。 */
 .scroll-bottom {
-  justify-self: end;
-  margin: 0 26px 10px 0;
+  position: absolute;
+  right: 26px;
+  bottom: 10px;
+  z-index: var(--z-sticky);
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -54,15 +66,19 @@
   font-size: var(--text-xs);
 }
 .scroll-bottom:hover { color: var(--accent); border-color: var(--accent); }
+/* 待回答区出现时上移，避开新加的接缝分隔线与其投影（两者叠一起会显得浮钮压着卡片） */
+.workbench:has(> .pending-zone > *) .scroll-bottom { bottom: 18px; }
 
 /* 空态 */
 .track-empty { text-align: center; margin-top: 40px; }
 
 /* 移动端（≤768px）：回到底部浮钮图标化 + 消息区收边（平板用桌面布局） */
 @media (max-width: 768px) {
-  .scroll-bottom { margin: 0 16px 8px 0; padding: 9px; }
+  .scroll-bottom { right: 12px; bottom: 8px; padding: 9px; }
+  .chat-track-wrap.has-scroll-bottom .chat-track { padding-bottom: 56px; }
   .scroll-bottom-label { display: none; }
-  .chat-track { padding: 14px 12px 20px; }
+  /* 渐隐带不能超过移动端内边距（上 14 / 下 24），否则停在顶/底时正文就被淡化 */
+  .chat-track { padding: 14px 12px 24px; --chat-fade-top: 12px; --chat-fade-bottom: 24px; }
   .conversation-search-input { width: min(180px, 36vw); }
 }
 
