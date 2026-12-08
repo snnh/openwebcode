@@ -5,7 +5,7 @@
  * - SubagentTabView：按标签 toolCallId 过滤出该次 spawn 调用的运行组；组内可逐成员切换，
  *   当前成员以 SubagentThread 渲染与主对话同款的消息流（任务/正文/思考/工具调用/工具结果）。
  */
-import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import type { LiveSubagentRun, TodoItem } from "../lib/contracts";
 import { snippet } from "../lib/subagent-runs";
 import type { SubagentTab } from "../hooks/use-subagent-tabs";
@@ -19,13 +19,18 @@ import { shortModelName } from "../lib/model-name";
 type SubagentTabStatus = "running" | "done" | "failed";
 
 /**
- * 标签名：#序号 · 代理名 · 任务摘要（swarm 为 「#n Swarm ×N 项」）。
+ * 标签名：#序号 · 代理名 · 任务摘要（swarm 为 「#n Swarm ×N 项 · 首项摘要」）。
  * 序号是本会话内该次 spawn 调用的发生顺序——同名代理（两个 explore）靠序号 + 摘要区分，
+ * swarm 同样带摘要，否则同项数的两次 swarm 标签只差序号、看不出各自在做什么。
  * 模型名只显示在标签页内容里（标签保持短，窄屏才放得下）。
  */
 export function subagentTabText(tab: SubagentTab, t: (chinese: string, english: string) => string): string {
-  if (tab.swarmTotal !== undefined) return `#${tab.seq} ${t(`Swarm ${tab.swarmTotal} 项`, `Swarm ×${tab.swarmTotal}`)}`;
-  const parts = [tab.agent, tab.prompt ? snippet(tab.prompt, 12) : undefined].filter(Boolean);
+  const summary = tab.prompt ? snippet(tab.prompt, 12) : undefined;
+  if (tab.swarmTotal !== undefined) {
+    const swarm = t(`Swarm ${tab.swarmTotal} 项`, `Swarm ×${tab.swarmTotal}`);
+    return `#${tab.seq} ${swarm}${summary ? ` · ${summary}` : ""}`;
+  }
+  const parts = [tab.agent, summary].filter(Boolean);
   return `#${tab.seq}${parts.length > 0 ? ` ${parts.join(" · ")}` : ""}`;
 }
 
@@ -242,10 +247,18 @@ export function SubagentTabView({ sessionId, toolCallId, runs }: {
             ? t(`Swarm ${group.total} 项`, `Swarm · ${group.total} items`)
             : t(`子代理 ${group.runs.length} 项`, `Subagents · ${group.runs.length} items`)}
         </span>
+        {/* 计数之间补仅读屏可见的分隔符：flex 布局里相邻文本节点会被读屏/复制连读成「完成 0运行中 1」 */}
         <span className="subagents-group-counts">
-          <span className="subagent-count ok">{t(`完成 ${done}`, `${done} done`)}</span>
-          {failed > 0 && <span className="subagent-count danger">{t(`失败 ${failed}`, `${failed} failed`)}</span>}
-          {running > 0 && <span className="subagent-count running">{t(`运行中 ${running}`, `${running} running`)}</span>}
+          {[
+            { kind: "ok", text: t(`完成 ${done}`, `${done} done`) },
+            ...(failed > 0 ? [{ kind: "danger", text: t(`失败 ${failed}`, `${failed} failed`) }] : []),
+            ...(running > 0 ? [{ kind: "running", text: t(`运行中 ${running}`, `${running} running`) }] : []),
+          ].map((count, index) => (
+            <Fragment key={count.kind}>
+              {index > 0 && <span className="sr-only">{t("，", ", ")}</span>}
+              <span className={`subagent-count ${count.kind}`}>{count.text}</span>
+            </Fragment>
+          ))}
         </span>
         {models.map((model) => (
           <span key={model} className="subagent-run-model" title={model}>{shortModelName(model)}</span>

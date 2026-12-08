@@ -24,9 +24,10 @@ const t = (chinese: string): string => chinese; const tab = (overrides: Partial<
 const liveRun = (overrides: Partial<LiveSubagentRun> & { taskId: string; toolCallId: string }): LiveSubagentRun =>
   ({ prompt: "审查 a.ts", status: "running", turns: 1, toolsUsed: [], ...overrides });
 describe("标签命名与结论摘录", () => {
-  it("标签为「序号 · 代理名 · 任务摘要」、swarm 显示项数、缺代理名退化为序号 + 摘要；结论摘录压平空白并截断", () => {
+  it("标签为「序号 · 代理名 · 任务摘要」、swarm 显示项数 + 摘要、缺代理名退化为序号 + 摘要；结论摘录压平空白并截断", () => {
     expect(subagentTabText(tab({ toolCallId: "c1", seq: 2, agent: "explore", prompt: "排查 web 面板性能问题并给出方案" }), t)).toBe("#2 explore · 排查 web 面板性能问…");
-    expect(subagentTabText(tab({ toolCallId: "c2", seq: 3, swarmTotal: 4 }), t)).toBe("#3 Swarm 4 项");
+    expect(subagentTabText(tab({ toolCallId: "c2", seq: 3, swarmTotal: 4 }), t)).toBe("#3 Swarm 4 项 · 审查 a.ts");
+    expect(subagentTabText(tab({ toolCallId: "c4", seq: 6, swarmTotal: 2, prompt: "" }), t)).toBe("#6 Swarm 2 项");
     expect(subagentTabText(tab({ toolCallId: "c3", seq: 5, prompt: "扫描仓库" }), t)).toBe("#5 扫描仓库");
     expect(conclusionExcerpt("## 结论\n\n第一行\n第二行")).toBe("## 结论 第一行 第二行");
     expect(conclusionExcerpt("x".repeat(200))).toBe(`${"x".repeat(160)}…`);
@@ -62,6 +63,8 @@ describe("SubagentTabView", () => {
     const header = container.querySelector(".subagents-group-header") as HTMLElement;
     expect(header.textContent).toContain("完成 1");
     expect(header.textContent).toContain("失败 1");
+    // 计数之间有仅读屏可见的分隔符，不会连读成「完成 1失败 1」
+    expect(header.querySelector(".subagents-group-counts")!.textContent).toBe("完成 1，失败 1");
     expect(header.textContent).not.toContain("运行中"); expect(within(header).getByTitle("deepseek-chat")).toBeInTheDocument();
     cleanup();
     const done = renderWithClient(<SubagentTabView sessionId="s1" toolCallId="call-1" runs={{ t1: liveRun({ taskId: "t1", toolCallId: "call-1", status: "done", model: "deepseek-chat" }) }} />);

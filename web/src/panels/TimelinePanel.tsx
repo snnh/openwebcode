@@ -7,7 +7,7 @@ import { useConfirmDialog } from "../components/ConfirmDialog";
 import { qk } from "../app/queries";
 import { ui } from "../app/ui-store";
 import { auxViews } from "../workbench/aux-views";
-import { formatDateTime } from "../lib/format";
+import { formatDateTime, formatRelativeTime } from "../lib/format";
 import { useI18n } from "../i18n";
 
 /** 会话树节点展示上限（超出时只保留最新 N 个，滚动查看；当前叶节点打开时滚动可见） */
@@ -116,7 +116,10 @@ export function TimelinePanel({ sessionId, running }: {
               >
                 <span>{roleLabel(entry.role)}</span>
                 {entry.runId && <code>{entry.turnId ?? entry.runId}</code>}
-                <small className="timeline-node-time">{formatDateTime(entry.createdAt, locale)}</small>
+                {/* 相对时间扫读更快、也更省行宽（绝对时间进 title）；<time> 保留机器可读时间 */}
+                <time className="timeline-node-time" dateTime={entry.createdAt} title={formatDateTime(entry.createdAt, locale)}>
+                  {formatRelativeTime(entry.createdAt, locale)}
+                </time>
                 {entry.id === activeLeafId && <b>{t("当前", "Current")}</b>}
                 <span className="timeline-node-actions">
                   <button
@@ -163,7 +166,12 @@ export function TimelinePanel({ sessionId, running }: {
           >
             {checkpoint.label}
           </button>
-          <small>{formatDateTime(checkpoint.createdAt, locale)} · {t(`${checkpoint.messageCount} 条消息`, `${checkpoint.messageCount} messages`)}</small>
+          <small>
+            <time dateTime={checkpoint.createdAt} title={formatDateTime(checkpoint.createdAt, locale)}>
+              {formatRelativeTime(checkpoint.createdAt, locale)}
+            </time>
+            {" · "}{t(`${checkpoint.messageCount} 条消息`, `${checkpoint.messageCount} messages`)}
+          </small>
           <div className="checkpoint-actions">
             <button
               className="btn small"

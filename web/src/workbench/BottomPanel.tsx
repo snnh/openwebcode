@@ -169,6 +169,7 @@ export function BottomPanel({ sessionId, agentState, mobile = false }: BottomPan
         <button
           className="panel-resize"
           aria-label={t("调整面板高度（方向键上下）", "Resize panel (use arrow keys)")}
+          title={t("拖拽或用方向键调整面板高度", "Drag or use arrow keys to resize the panel")}
           onMouseDown={startDrag}
           onKeyDown={(event) => {
             if (event.key === "ArrowUp") layout.setBottomHeight(height + 40);

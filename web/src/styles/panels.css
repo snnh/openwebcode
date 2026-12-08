@@ -23,16 +23,18 @@
   cursor: ns-resize;
   z-index: var(--z-base);
 }
+/* 拖拽柄本身不可见（面板上边框就是把手），hover/聚焦时整条上缘亮起 accent 线：
+   旧的居中 48px 短横在静止态像一条游离的短线，读不出「整条边可拖」。与 .rail-resize 的
+   hover-only 反馈一致。 */
 .panel-resize::after {
   content: "";
   position: absolute;
   top: 3px;
-  left: 50%;
-  width: 48px;
-  height: 3px;
-  margin-left: -24px;
-  border-radius: 2px;
-  background: var(--border-strong);
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: transparent;
+  transition: background-color 0.15s var(--ease-standard);
 }
 .panel-resize:hover::after, .panel-resize:focus-visible::after { background: var(--accent); }
 .panel-tabs {
