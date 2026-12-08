@@ -22,11 +22,11 @@
 }
 /* 所有顶层消息/过程/活动块共用同一中心轴；保留原有 DOM 与滚动测量。 */
 .chat-track > :not(.chat-top-sentinel) { width: 100%; margin-inline: auto; }
-/* 长列表渲染性能：屏外消息卡跳过布局/绘制（DOM 常驻，会话内搜索 querySelectorAll 可达） */
-.chat-track > article {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 240px;
-}
+/* 消息卡**不**用 content-visibility: auto。它确实能跳过屏外布局/绘制，但被跳过的那一帧按
+   contain-intrinsic-size 的估值（auto 240px）占位：消息只有 90px 时会凭空多出 150px 空行，
+   流式/首屏批量挂载时尤其明显（表现为「部分情况下空行太多」，滚动高度也跟着虚高）。
+   代价是长会话首次布局变慢（实测 300 条一次性挂载 ~21ms，分页每页约 50 条 ~4ms），
+   换来的是高度始终等于真实内容、滚动条不跳。会话行（.session-item）高度统一，仍保留该优化。 */
 /* 顶部哨兵：入视即触发加载更早消息（1px 即可，rootMargin 提前量由 IO 配置） */
 .chat-top-sentinel { height: 1px; }
 /* 向上分页加载中的细条指示 */

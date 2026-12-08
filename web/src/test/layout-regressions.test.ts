@@ -84,3 +84,15 @@ describe("移动端空间：待回答区上限与顶栏/底栏行距", () => {
     expect(panels).toContain("padding: 2px 8px calc(2px + env(safe-area-inset-bottom));");
   });
 });
+
+describe("消息流高度必须等于真实内容（不能用 content-visibility 估值占位）", () => {
+  it("消息卡禁用 content-visibility：屏外估值会在可见区域留下 100px+ 空行", () => {
+    const list = css("chat-list.css");
+    // 只允许出现在注释里说明历史原因，不允许落在声明里
+    const decl = list.split("\n").filter((line) => !line.trim().startsWith("/*") && !line.trim().startsWith("*"));
+    expect(decl.join("\n")).not.toContain("content-visibility:");
+    expect(decl.join("\n")).not.toContain("contain-intrinsic-size:");
+    // 会话列表行高度统一，仍保留该优化（写好这层意图，避免被一起删掉）
+    expect(css("sidebar.css")).toContain(".sessions-view .session-item { content-visibility: auto; contain-intrinsic-size: auto 42px; }");
+  });
+});
