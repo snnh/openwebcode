@@ -213,7 +213,12 @@ export function NewSessionDialog({ open, providers, models, defaults, busy = fal
             )}
           </div>
         )}
-        <fieldset className="session-dialog-body" disabled={noProviders}>
+        {/*
+          滚动区必须是普通 div：Chromium 不会为 <fieldset> 建立可滚动区域
+          （overflow:auto 不生效、scrollTop 恒为 0），内容会溢出到操作栏下方。
+          “未配置 Provider 时整区禁用”的语义改由 inert 提供。
+        */}
+        <div className="session-dialog-body" inert={noProviders}>
         <label className="settings-field">
           <span>{t("工作区模式", "Workspace mode")}</span>
           <select className="input" value={workspaceMode} onChange={(event) => setWorkspaceMode(event.target.value as "direct" | "managed")}>
@@ -470,7 +475,7 @@ export function NewSessionDialog({ open, providers, models, defaults, busy = fal
             placeholder={t("逗号分隔内置工具名，如 bash,write_file；在白名单结果上再剔除", "Comma-separated built-in tool names, e.g. bash,write_file; removed on top of the allowlist")}
           />
         </label>
-        </fieldset>
+        </div>
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={onClose}>{t("取消", "Cancel")}</button>
           <button type="submit" className="btn primary" disabled={busy || noProviders || noModels || !cwd.trim() || !model}>{busy ? t("创建中…", "Creating…") : t("创建", "Create")}</button>

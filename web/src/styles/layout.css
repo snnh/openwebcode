@@ -669,6 +669,7 @@
   padding: 22px;
   width: min(440px, 92vw);
   max-height: 86vh;
+  max-height: 86dvh;
   overflow-y: auto;
   box-shadow: var(--shadow-3);
 }
@@ -678,7 +679,7 @@
 .session-dialog .input { padding: 8px 10px; font-size: var(--text-s); font-weight: var(--fw-400); }
 /* 新建会话：标题和操作栏固定，只有字段区滚动，避免“创建”掉到首屏之外。 */
 .new-session-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
-.new-session-dialog form { min-height: 0; max-height: calc(86vh - 44px); }
+.new-session-dialog form { min-height: 0; max-height: calc(86vh - 44px); max-height: calc(86dvh - 44px); }
 .new-session-dialog .session-dialog-body {
   display: flex;
   flex-direction: column;

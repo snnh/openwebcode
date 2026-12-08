@@ -82,7 +82,23 @@ export function DirectoryBrowser({ initialPath, onSelect, onClose }: DirectoryBr
   }
 
   return (
-    <dialog ref={dialogRef} className="dir-browser" onClose={onClose}>
+    <dialog
+      ref={dialogRef}
+      className="dir-browser"
+      onClose={(event) => {
+        // React 的合成 close 事件会沿组件树冒泡；不拦住会把外层的
+        // 「新建会话」对话框一并 onClose。
+        event.stopPropagation();
+        onClose();
+      }}
+      onCancel={(event) => {
+        // 本对话框嵌在「新建会话」表单里：cancel 会冒泡到外层 dialog，
+        // 若不拦截，一次 Esc 会把目录浏览器和新建会话一起关掉。
+        event.preventDefault();
+        event.stopPropagation();
+        dialogRef.current?.close();
+      }}
+    >
       <div className="dir-browser__header">
         <select
           className="input dir-browser__root-select"

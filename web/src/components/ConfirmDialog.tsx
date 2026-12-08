@@ -40,7 +40,13 @@ export function ConfirmDialog({ open, title, body, warning, confirmLabel, danger
       ref={dialogRef}
       className="session-dialog confirm-dialog"
       aria-label={title}
-      onClose={onCancel}
+      onClose={(event) => {
+        // 嵌套在设置等外层 dialog 里时，合成 close 会冒泡并触发外层 onClose；
+        // 这里只关闭确认框本身。cancel 同理（不 preventDefault，保留原生关闭）。
+        event.stopPropagation();
+        onCancel();
+      }}
+      onCancel={(event) => { event.stopPropagation(); }}
       onClick={(event) => {
         // 点击背板取消
         if (event.target === dialogRef.current) onCancel();

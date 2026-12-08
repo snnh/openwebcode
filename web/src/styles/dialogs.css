@@ -271,5 +271,6 @@ html[data-motion="reduced"] .session-dialog[open]::backdrop { animation: none; }
 }
 .session-dialog-empty-title { margin: 0; font-size: var(--text-m); font-weight: var(--fw-600); }
 .session-dialog-empty p { margin: 0; }
-fieldset.session-dialog-body { border: 0; margin: 0; padding: 0; min-width: 0; }
-fieldset.session-dialog-body:disabled { opacity: 0.55; }
+/* 滚动区必须是普通 div：Chromium 的 fieldset 不建立可滚动区域，会溢出并盖住操作栏。 */
+.session-dialog-body { border: 0; margin: 0; padding: 0; min-width: 0; }
+.session-dialog-body[inert] { opacity: 0.55; }

@@ -96,3 +96,10 @@ describe("消息流高度必须等于真实内容（不能用 content-visibility
     expect(css("sidebar.css")).toContain(".sessions-view .session-item { content-visibility: auto; contain-intrinsic-size: auto 42px; }");
   });
 });
+
+describe("新建会话对话框：字段区独立滚动", () => {
+  it("字段区声明 overflow-y:auto（结构由 new-session-dialog 组件测试锁定为 div）", () => {
+    const layout = css("layout.css");
+    expect(layout).toMatch(/\.new-session-dialog \.session-dialog-body\s*\{[^}]*overflow-y:\s*auto;/);
+  });
+});
