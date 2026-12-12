@@ -57,6 +57,9 @@
 .preset-preview h4 { margin: 0 0 var(--sp-8); font-size: var(--text-m); }
 .preset-preview { margin: var(--sp-8) 0 var(--sp-12); }
 .preset-preview .settings-field { margin-bottom: var(--sp-8); }
+/* 预设编辑器里的开关文案较长：允许换行，避免 nowrap 把整张表单的最小宽度撑出卡片。 */
+.preset-preview .extension-switch { white-space: normal; min-width: 0; }
+.preset-preview .extension-switch input[type="checkbox"] { flex: none; }
 .preset-tool-groups { display: flex; flex-wrap: wrap; gap: 10px; }
 .preset-tool-list { display: grid; gap: 6px; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
 .preset-tool-list .mono { color: var(--text-3); font-size: var(--text-2xs); }

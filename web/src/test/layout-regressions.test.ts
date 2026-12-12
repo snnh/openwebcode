@@ -103,3 +103,11 @@ describe("新建会话对话框：字段区独立滚动", () => {
     expect(layout).toMatch(/\.new-session-dialog \.session-dialog-body\s*\{[^}]*overflow-y:\s*auto;/);
   });
 });
+
+describe("Agent 预设编辑器：长开关文案不能撑宽窄屏表单", () => {
+  it("预设编辑器内的开关允许换行并允许收缩（nowrap 会把表单最小宽度撑出卡片）", () => {
+    const settings = css("settings.css");
+    expect(settings).toMatch(/\.preset-preview \.extension-switch\s*\{[^}]*white-space:\s*normal/);
+    expect(settings).toMatch(/\.preset-preview \.extension-switch\s*\{[^}]*min-width:\s*0/);
+  });
+});
