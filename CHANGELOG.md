@@ -2,6 +2,12 @@
 
 本文记录 OpenWebCode 从首次公开版本 `v0.1.0` 到当前版本的用户可感知变化。日期以 Git 标签发布日期为准。
 
+## [未发布]
+
+### 变更
+
+- **Agent 拟态预设对齐上游 2026-12**：五档内置拟态预设同步到当前上游版本——Claude Code `2.1.346`（按当前公开 CLI 行为重写身份/Harness/协作与任务段，新增 AskUserQuestion、Skill、TaskOutput、TaskStop 工具名）、Kimi Code `2.10.0`（agent-core-v2 模板新增用户可见回复规则、子代理调用约束与更完整的交付验证段）、ZCode `4.0.0`（按开源仓库 v4.0.0 更新身份行、Dynamic Behavior / Context Management / Finishing Work / Memory Notes，默认隐藏 Glob/Grep、搜索走 Bash）、Codex `0.177.3`（系统提示词同步 `rust-v0.177.3`，仅保留 OWC 可执行形态适配）、DSH Minimal `0.2.2-rc.5`（极简模式首轮改为 `bash` + `read_image` 双工具，文件编辑走 bash）；各档 User-Agent 同步更新。
+
 ## [1.20.3] - 2026-12-08
 
 ### 修复
