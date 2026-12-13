@@ -96,11 +96,13 @@ export function SessionHeader({ session, agentState, costSummary, windowUsage, l
   const cacheSource = cumulativeUsage ?? latestUsage;
   const cache = cacheSource ? cacheHitRate(cacheSource) : undefined;
   // 前缀复用：上一轮总输入里有多少被本轮缓存接住。无 provider 缓存字段时按本地上下文前缀估算。
-  const prefixReuse = prefixReuseRate(
-    previousUsage,
-    latestUsage,
-    estimateReusablePrefixTokens(session.messages, windowUsage?.estimatedTokens),
-  );
+  const prefixReuse = latestUsage?.final === false
+    ? null
+    : prefixReuseRate(
+        previousUsage,
+        latestUsage,
+        estimateReusablePrefixTokens(session.messages, windowUsage?.estimatedTokens),
+      );
   const [tasksOpen, setTasksOpen] = useState(false);
   const [expandedTask, setExpandedTask] = useState<string | null>(null);
   const [configPending, setConfigPending] = useState(false);

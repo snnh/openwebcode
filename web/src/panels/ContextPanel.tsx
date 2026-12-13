@@ -71,7 +71,8 @@ function WindowSection({ info, latestUsage, previousUsage, prefixEstimateTokens,
   const budgetPct = info.utilization !== undefined ? Math.round(info.utilization * 100) : undefined;
   const latestCache = latestUsage ? cacheHitRate(latestUsage) : undefined;
   const cumulativeCache = cacheHitRate(cumulativeUsage);
-  const prefixReuse = prefixReuseRate(previousUsage, latestUsage, prefixEstimateTokens);
+  // 中间 usage 帧的 cacheRead 可能尚未稳定：等终帧再出前缀复用读数，避免闪一下错误百分比。
+  const prefixReuse = latestUsage?.final === false ? null : prefixReuseRate(previousUsage, latestUsage, prefixEstimateTokens);
   // 完全无缓存活动（本轮与累计读写均为 0）且无前缀复用读数时不渲染缓存行
   const hasCacheActivity = prefixReuse?.rate != null
     || (latestCache !== undefined && (latestCache.cacheRead > 0 || latestCache.cacheWrite > 0))

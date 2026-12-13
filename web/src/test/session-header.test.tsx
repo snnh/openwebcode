@@ -131,7 +131,10 @@ describe("SessionHeader 弹层与 pill", () => {
     expect(prefixReuseRate(undefined, latest)).toBeNull();
     expect(prefixReuseRate(previous, { ...latest, cacheRead: 0 }, 8_000)).toMatchObject({ rate: 0.8, estimated: true });
     expect(prefixReuseRate({ ...previous, cacheRead: 1_000 }, { ...latest, cacheRead: 0 }, 8_000)?.rate).toBe(0);
-    renderHeader({ previousUsage: previous, latestUsage: latest });
+    renderHeader({ previousUsage: previous, latestUsage: { ...latest, final: false } });
+    expect(screen.queryByTestId("prefix-reuse")).toBeNull();
+    cleanup();
+    renderHeader({ previousUsage: previous, latestUsage: { ...latest, final: true } });
     const pill = await screen.findByTestId("prefix-reuse");
     expect(pill.textContent).toContain("前缀 100.0%");
     expect(pill.getAttribute("title")).toContain("上一轮输入 10k");
