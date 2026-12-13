@@ -72,6 +72,9 @@ describe("store 基础", () => {
     expect(sessionStore.get().previousUsages.s5).toBeUndefined();
     sessionMeta.setUsage("s5", { ...firstUsage, outputTokens: 4 });
     expect(sessionStore.get().previousUsages.s5).toEqual({ ...firstUsage, outputTokens: 3 });
+    sessionMeta.setUsage("s5", { ...firstUsage, outputTokens: 999, scope: "subagent" });
+    expect(sessionStore.get().usages.s5.outputTokens).toBe(4);
+    expect(sessionStore.get().previousUsages.s5).toEqual({ ...firstUsage, outputTokens: 3 });
     sessionMeta.removeSession("s5");
     sessionMeta.removeSession("s4"); expect(sessionStore.get().previousUsages.s4).toBeUndefined();
     sessionMeta.setAgentState("s3", "idle"); sessionMeta.clearAgentStateIfIdle("s3");

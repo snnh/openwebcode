@@ -2491,7 +2491,7 @@ export class AgentRunner {
             payload: { toolCallId, taskId, turns: progress.turns, toolsUsed: progress.toolsUsed },
           });
         },
-        onUsage: (usage) => this.recordUsageEvent(sessionId, subUsageContext, context.providerName, resolved.modelOverride ?? session.model, usage),
+        onUsage: (usage) => this.recordUsageEvent(sessionId, subUsageContext, context.providerName, resolved.modelOverride ?? session.model, usage, { scope: "subagent" }),
       });
       this.events.publish({
         source: "agent",
@@ -3509,7 +3509,7 @@ export class AgentRunner {
               payload: { toolCallId, taskId, turns: progress.turns, toolsUsed: progress.toolsUsed },
             });
           },
-          onUsage: (usage) => this.recordUsageEvent(sessionId, subUsageContext, providerName, effectiveModel, usage),
+          onUsage: (usage) => this.recordUsageEvent(sessionId, subUsageContext, providerName, effectiveModel, usage, { scope: "subagent" }),
         });
         this.events.publish({
           source: "agent",
@@ -3715,7 +3715,7 @@ export class AgentRunner {
                   payload: { toolCallId, taskId, turns: progress.turns, toolsUsed: progress.toolsUsed, swarm },
                 });
               },
-              onUsage: (usage) => this.recordUsageEvent(sessionId, subUsageContext, providerName, effectiveModel, usage),
+              onUsage: (usage) => this.recordUsageEvent(sessionId, subUsageContext, providerName, effectiveModel, usage, { scope: "subagent" }),
             });
             this.events.publish({
               source: "agent",
@@ -4537,7 +4537,7 @@ export class AgentRunner {
           onEvent: (event) => accumulator.push(event),
         });
         for (let index = 0; index < accumulator.usages.length; index += 1) {
-          await this.recordUsageEvent(sessionId, usageContext, providerName, model, accumulator.usages[index]!, { final: index === accumulator.usages.length - 1 });
+          await this.recordUsageEvent(sessionId, usageContext, providerName, model, accumulator.usages[index]!, { final: index === accumulator.usages.length - 1, scope: "subagent" });
         }
         const text = accumulator.text;
         report += text;
@@ -4562,7 +4562,7 @@ export class AgentRunner {
     providerName: string,
     model: string,
     event: Extract<ProviderEvent, { type: "usage" }>,
-    options: { persist?: boolean; turn?: TurnLedger; final?: boolean } = {},
+    options: { persist?: boolean; turn?: TurnLedger; final?: boolean; scope?: "main" | "subagent" } = {},
   ): Promise<void> {
     const usageCost = calculateUsageCost(event, this.pricing.get(providerName, model), this.exchangeRates?.current());
     const recordedCost = {
@@ -4611,6 +4611,7 @@ export class AgentRunner {
       payload: {
         ...event,
         final: options.final ?? true,
+        scope: options.scope ?? "main",
         cost: {
           priced: usageCost.priced,
           ...(usageCost.source ? { source: { currency: usageCost.source.currency, amount: usageCost.source.amount } } : {}),

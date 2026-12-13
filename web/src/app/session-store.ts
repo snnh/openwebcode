@@ -72,6 +72,8 @@ export const sessionMeta = {
     sessionStore.set((previous) => ({ watermarks: { ...previous.watermarks, [sessionId]: watermark } }));
   },
   setUsage(sessionId: string, usage: ContextUsage): void {
+    // 子代理 usage 计入会话成本账本，但不覆盖主会话的「本轮」读数/前缀复用分母。
+    if (usage.scope === "subagent") return;
     sessionStore.set((previous) => {
       const current = previous.usages[sessionId];
       // 只让「上一轮调用的终帧」进入分母：中间 usage 帧只更新实时读数，不能覆盖上一轮。

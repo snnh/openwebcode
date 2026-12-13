@@ -47,6 +47,8 @@ export interface ContextTokenUsage {
 export interface ContextUsage extends ContextTokenUsage {
   /** 本次 provider 调用的终帧：false 表示流式 usage 中间帧（只更新实时读数，不参与前缀复用分母）。 */
   final?: boolean;
+  /** 用量归属：subagent 调用的 usage 不计入主会话的「本轮」读数与前缀复用分母。 */
+  scope?: "main" | "subagent";
   cost?: {
     priced: boolean;
     source?: { currency: string; amount: number };
