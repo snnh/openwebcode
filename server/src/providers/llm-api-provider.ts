@@ -32,6 +32,37 @@ export interface LLMApiProviderOptions {
 }
 
 /**
+ * DeepSeek 等 OpenAI 兼容端点把缓存命中放在 usage 顶层
+ * `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`，而当前 `@snnh/llm-api`
+ * 只解析 `prompt_tokens_details.cached_tokens`。用其 onRawEvent 钩子补读顶层字段，
+ * 让缓存命中率与前缀复用率拿到真实值；字段缺失/非法时返回 undefined，不影响主链路。
+ */
+function parseTopLevelCacheRead(raw: string): number | undefined {
+  if (!raw.includes("prompt_cache_hit_tokens") && !raw.includes("prompt_cache_miss_tokens")) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as {
+      usage?: {
+        prompt_tokens?: unknown;
+        prompt_cache_hit_tokens?: unknown;
+        prompt_cache_miss_tokens?: unknown;
+      };
+    };
+    const usage = parsed.usage;
+    if (!usage || typeof usage.prompt_tokens !== "number" || !Number.isSafeInteger(usage.prompt_tokens) || usage.prompt_tokens < 0) {
+      return undefined;
+    }
+    const promptTokens = usage.prompt_tokens;
+    const hit = usage.prompt_cache_hit_tokens;
+    if (typeof hit === "number" && Number.isSafeInteger(hit) && hit >= 0 && hit <= promptTokens) return hit;
+    const miss = usage.prompt_cache_miss_tokens;
+    if (typeof miss === "number" && Number.isSafeInteger(miss) && miss >= 0 && miss <= promptTokens) return promptTokens - miss;
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * @snnh/llm-api 传输适配层：协议请求体仍由各 provider 的纯函数构造，统一交给
  * llm-api 做认证、超时、重试关闭后的单次请求与 SSE 事件归一。
  *
@@ -150,9 +181,17 @@ export class LLMApiProvider implements Provider {
       signal: request.signal,
     };
     let streamStarted = false;
+    // 顶层缓存字段在 usage 事件之前到达；每个请求独立，避免跨请求串值。
+    let cacheReadOverride: number | undefined;
+    const onRawEvent = this.interfaceType === "openai-chat-completions"
+      ? (raw: string): void => {
+          const parsed = parseTopLevelCacheRead(raw);
+          if (parsed !== undefined) cacheReadOverride = parsed;
+        }
+      : undefined;
     try {
-      for await (const event of this.llm.chatStream(chat)) {
-        const mapped = this.mapEvent(event);
+      for await (const event of this.llm.chatStream(chat, onRawEvent ? { onRawEvent } : {})) {
+        const mapped = this.mapEvent(event, cacheReadOverride);
         if (mapped) {
           streamStarted = true;
           yield mapped;
@@ -163,7 +202,7 @@ export class LLMApiProvider implements Provider {
     }
   }
 
-  private mapEvent(event: LLMEvent): ProviderEvent | undefined {
+  private mapEvent(event: LLMEvent, cacheReadOverride?: number): ProviderEvent | undefined {
     switch (event.type) {
       case "text_delta":
       case "thinking_delta":
@@ -205,10 +244,11 @@ export class LLMApiProvider implements Provider {
       case "usage": {
         // OpenAI 系（chat / Responses）的 input_tokens 含 cache 读写；OWC 计费/水位
         // 口径要求拆开。Anthropic 的 input_tokens 本身不含 cache 读写，保持原值。
+        const cacheRead = cacheReadOverride ?? event.cacheRead;
         const inputTokens = this.interfaceType === "anthropic-messages"
           ? event.inputTokens
-          : Math.max(0, event.inputTokens - event.cacheRead - event.cacheWrite);
-        return { type: "usage", inputTokens, outputTokens: event.outputTokens, cacheRead: event.cacheRead, cacheWrite: event.cacheWrite };
+          : Math.max(0, event.inputTokens - cacheRead - event.cacheWrite);
+        return { type: "usage", inputTokens, outputTokens: event.outputTokens, cacheRead, cacheWrite: event.cacheWrite };
       }
       case "error":
         throw event.error;

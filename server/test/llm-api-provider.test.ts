@@ -62,6 +62,22 @@ describe("LLMApiProvider transport", () => {
     expect(events.at(-1)).toEqual({ type: "done", stopReason: "tool_use" });
   });
 
+  it("chat-completions：DeepSeek 顶层缓存字段补读为真实 cacheRead", async () => {
+    const provider = new LLMApiProvider({
+      name: "deepseek",
+      interfaceType: "openai-chat-completions",
+      baseURL: "https://example.invalid/v1",
+      apiKey: "sk-test",
+      fetch: (async () => sse([
+        { choices: [{ delta: { content: "答" } }] },
+        { choices: [], usage: { prompt_tokens: 10, completion_tokens: 2, prompt_cache_hit_tokens: 6, prompt_cache_miss_tokens: 4 } },
+        "[DONE]",
+      ])) as typeof fetch,
+    });
+    const events = await collect(provider, request({ messages: [message("u1", "user", "hi")] }));
+    expect(events.find((event) => event.type === "usage")).toEqual({ type: "usage", inputTokens: 4, outputTokens: 2, cacheRead: 6, cacheWrite: 0 });
+  });
+
   it("anthropic：保留缓存断点/redacted thinking，事件映射为 OWC 语义", async () => {
     const bodies: Array<Record<string, unknown>> = [];
     let url = "";
