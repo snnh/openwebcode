@@ -45,6 +45,8 @@ export interface ContextTokenUsage {
 
 /** WS 事件 context.usage 的 payload：每次 provider API 调用后的本轮 token 用量与成本。 */
 export interface ContextUsage extends ContextTokenUsage {
+  /** 本次 provider 调用的终帧：false 表示流式 usage 中间帧（只更新实时读数，不参与前缀复用分母）。 */
+  final?: boolean;
   cost?: {
     priced: boolean;
     source?: { currency: string; amount: number };

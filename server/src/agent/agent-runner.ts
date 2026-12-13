@@ -1957,7 +1957,7 @@ export class AgentRunner {
             effectiveProvider,
             effectiveModel,
             usage,
-            last ? { turn: turnLedger } : { persist: false },
+            last ? { turn: turnLedger, final: true } : { persist: false, final: false },
           );
         }
         if (assistantContent.length > 0) {
@@ -4536,8 +4536,8 @@ export class AgentRunner {
           onRetry: () => accumulator.reset(),
           onEvent: (event) => accumulator.push(event),
         });
-        for (const usage of accumulator.usages) {
-          await this.recordUsageEvent(sessionId, usageContext, providerName, model, usage);
+        for (let index = 0; index < accumulator.usages.length; index += 1) {
+          await this.recordUsageEvent(sessionId, usageContext, providerName, model, accumulator.usages[index]!, { final: index === accumulator.usages.length - 1 });
         }
         const text = accumulator.text;
         report += text;
@@ -4562,7 +4562,7 @@ export class AgentRunner {
     providerName: string,
     model: string,
     event: Extract<ProviderEvent, { type: "usage" }>,
-    options: { persist?: boolean; turn?: TurnLedger } = {},
+    options: { persist?: boolean; turn?: TurnLedger; final?: boolean } = {},
   ): Promise<void> {
     const usageCost = calculateUsageCost(event, this.pricing.get(providerName, model), this.exchangeRates?.current());
     const recordedCost = {
@@ -4610,6 +4610,7 @@ export class AgentRunner {
       sessionId,
       payload: {
         ...event,
+        final: options.final ?? true,
         cost: {
           priced: usageCost.priced,
           ...(usageCost.source ? { source: { currency: usageCost.source.currency, amount: usageCost.source.amount } } : {}),

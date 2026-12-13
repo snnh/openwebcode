@@ -70,9 +70,9 @@ function totalPromptTokens(usage: ContextTokenUsage): number {
 }
 
 /**
- * 计算前缀复用率。Provider 回报了 cacheRead/cacheWrite 时以真实缓存读取为准；两者都为 0
- * 时视为端点未回报缓存指标，使用调用方给出的本地可复用前缀 token 估算（并标记 estimated）。
- * Provider 已明确回报写入但读取为 0 时仍按真实 0% 处理，不冒充估算。
+ * 计算前缀复用率。Provider 回报了 cacheRead/cacheWrite 时以真实缓存读取为准；本轮与上一轮
+ * 都为 0 时才视为端点未回报缓存指标，使用调用方给出的本地可复用前缀 token 估算（并标记
+ * estimated）。上一轮已出现缓存读写说明端点会回报字段，本轮 0 应如实显示 0%，不冒充估算。
  */
 export function prefixReuseRate(
   previousUsage: ContextTokenUsage | null | undefined,
@@ -82,9 +82,11 @@ export function prefixReuseRate(
   if (!previousUsage || !currentUsage) return null;
   const previousInputTokens = totalPromptTokens(previousUsage);
   if (previousInputTokens <= 0) return null;
-  const reported = currentUsage.cacheRead > 0 || currentUsage.cacheWrite > 0;
+  const currentReported = currentUsage.cacheRead > 0 || currentUsage.cacheWrite > 0;
+  const previousReported = previousUsage.cacheRead > 0 || previousUsage.cacheWrite > 0;
+  const reported = currentReported || previousReported;
   if (!reported && estimatedPrefixTokens === undefined) return null;
-  const rawMatched = reported ? currentUsage.cacheRead : estimatedPrefixTokens ?? 0;
+  const rawMatched = currentReported ? currentUsage.cacheRead : reported ? 0 : estimatedPrefixTokens ?? 0;
   // 本轮命中可能包含上一轮输出（也属于可复用前缀），不超过上一轮总输入即封顶 100%。
   const matchedTokens = Math.min(previousInputTokens, Math.max(0, rawMatched));
   return {

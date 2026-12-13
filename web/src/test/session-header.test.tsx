@@ -130,6 +130,7 @@ describe("SessionHeader 弹层与 pill", () => {
     expect(prefixReuseRate(previous, { ...latest, cacheRead: 20_000 })?.rate).toBe(1);
     expect(prefixReuseRate(undefined, latest)).toBeNull();
     expect(prefixReuseRate(previous, { ...latest, cacheRead: 0 }, 8_000)).toMatchObject({ rate: 0.8, estimated: true });
+    expect(prefixReuseRate({ ...previous, cacheRead: 1_000 }, { ...latest, cacheRead: 0 }, 8_000)?.rate).toBe(0);
     renderHeader({ previousUsage: previous, latestUsage: latest });
     const pill = await screen.findByTestId("prefix-reuse");
     expect(pill.textContent).toContain("前缀 100.0%");

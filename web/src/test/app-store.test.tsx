@@ -63,6 +63,16 @@ describe("store 基础", () => {
     sessionMeta.setUsage("s4", { ...firstUsage, cacheRead: 8 });
     expect(sessionStore.get().usages.s4.cacheRead).toBe(8);
     expect(sessionStore.get().previousUsages.s4).toEqual(firstUsage);
+    // 中间 usage 帧只更新实时读数，不能把自己当成「上一轮」；下一个终帧才进入分母。
+    sessionMeta.setUsage("s5", firstUsage);
+    sessionMeta.setUsage("s5", { ...firstUsage, outputTokens: 2, final: false });
+    expect(sessionStore.get().previousUsages.s5).toBeUndefined();
+    sessionMeta.setUsage("s5", { ...firstUsage, outputTokens: 3 });
+    expect(sessionStore.get().usages.s5.outputTokens).toBe(3);
+    expect(sessionStore.get().previousUsages.s5).toBeUndefined();
+    sessionMeta.setUsage("s5", { ...firstUsage, outputTokens: 4 });
+    expect(sessionStore.get().previousUsages.s5).toEqual({ ...firstUsage, outputTokens: 3 });
+    sessionMeta.removeSession("s5");
     sessionMeta.removeSession("s4"); expect(sessionStore.get().previousUsages.s4).toBeUndefined();
     sessionMeta.setAgentState("s3", "idle"); sessionMeta.clearAgentStateIfIdle("s3");
     expect(sessionStore.get().agentStates.s3).toBe("idle");

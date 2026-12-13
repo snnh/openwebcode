@@ -57,14 +57,6 @@ function removeKey<T>(previous: Record<string, T>, id: string): Record<string, T
   return remaining;
 }
 
-/** 同一次调用的重复 usage 帧不应把上一轮覆盖成自己（流式端点可能多次上报终态）。 */
-function sameUsage(a: ContextUsage, b: ContextUsage): boolean {
-  return a.inputTokens === b.inputTokens
-    && a.outputTokens === b.outputTokens
-    && a.cacheRead === b.cacheRead
-    && a.cacheWrite === b.cacheWrite;
-}
-
 export const sessionMeta = {
   setAgentState(sessionId: string, state: string): void {
     sessionStore.set((previous) => ({ agentStates: { ...previous.agentStates, [sessionId]: state } }));
@@ -82,7 +74,10 @@ export const sessionMeta = {
   setUsage(sessionId: string, usage: ContextUsage): void {
     sessionStore.set((previous) => {
       const current = previous.usages[sessionId];
-      const previousUsages = current && !sameUsage(current, usage)
+      // 只让「上一轮调用的终帧」进入分母：中间 usage 帧只更新实时读数，不能覆盖上一轮。
+      const previousUsages = current
+        && current.final !== false
+        && usage.final !== false
         ? { ...previous.previousUsages, [sessionId]: current }
         : previous.previousUsages;
       return { usages: { ...previous.usages, [sessionId]: usage }, previousUsages };
