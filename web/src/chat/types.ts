@@ -177,6 +177,8 @@ export interface SessionHeaderProps {
   };
   windowUsage?: ContextWindowInfo;
   latestUsage?: ContextUsage;
+  /** 上一轮 provider 调用用量：前缀复用率的分母。 */
+  previousUsage?: ContextUsage;
   running: boolean;
   checkpointPending?: boolean;
   onAbort(): void;

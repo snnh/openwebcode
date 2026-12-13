@@ -296,9 +296,13 @@
 .window-usage[data-level="danger"] { color: var(--danger); }
 /* 缓存命中率：与 window-usage 同款但更弱一档，避免抢占窗口占用的视觉优先级 */
 .cache-usage { opacity: 0.85; }
+/* 前缀复用：独立指标，用强调色与缓存命中区分 */
+.prefix-usage { color: var(--accent); opacity: 0.9; }
 /* 命中率分档（lib/cache-stats CACHE_TONE_THRESHOLDS）：good 不标注，warn/bad 借窗口水位色 */
 .cache-usage[data-tone="warn"] { color: var(--amber); opacity: 1; }
 .cache-usage[data-tone="bad"] { color: var(--danger); opacity: 1; }
+.prefix-usage[data-tone="warn"] { color: var(--amber); opacity: 1; }
+.prefix-usage[data-tone="bad"] { color: var(--danger); opacity: 1; }
 /* 顶栏纯文本信息项：可点任务入口与运行状态 */
 .job-info-btn {
   display: inline-flex;
@@ -812,7 +816,8 @@
   .job-header-info .job-title { flex: 1 1 auto; min-width: 0; }
   .job-header-info .job-info { flex: 0 1 auto; min-width: 0; overflow: hidden; gap: 8px; flex-wrap: nowrap; line-height: var(--lh-tight); }
   .job-header.compact .job-info .cost-summary,
-  .job-header.compact .job-info .cache-usage { display: none; }
+  .job-header.compact .job-info .cache-usage,
+  .job-header.compact .job-info .prefix-usage { display: none; }
   .job-header:not(.compact) .job-header-info { flex-wrap: wrap; row-gap: 4px; }
   .job-header:not(.compact) .job-header-info .job-info {
     flex: 1 0 100%;

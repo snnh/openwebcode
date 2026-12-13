@@ -9,7 +9,7 @@ import type { BackgroundTaskInfo, SandboxMode, ShellBackend, NodeEnv, PythonEnv,
 import { api } from "../lib/api";
 import { formatElapsed, formatTokens, formatTokensShort } from "../lib/format";
 import { isBusyState, STATE_LABELS } from "../lib/agent-state";
-import { cacheHitRate, cacheTone, formatCacheTitle } from "../lib/cache-stats";
+import { cacheHitRate, cacheRateTone, cacheTone, estimateReusablePrefixTokens, formatCacheTitle, formatPrefixReuseTitle, prefixReuseRate } from "../lib/cache-stats";
 import { selectContextMetrics } from "../lib/context-metrics";
 import { tasksPollInterval } from "../lib/task-poll";
 import { compactionThresholdPercent, windowLevel, windowUtilization } from "../lib/context-window";
@@ -77,7 +77,7 @@ function FitSelect({ children, ...props }: SelectHTMLAttributes<HTMLSelectElemen
   );
 }
 
-export function SessionHeader({ session, agentState, costSummary, windowUsage, latestUsage, running = false, checkpointPending = false, onAbort, onConfig, onCreateCheckpoint, onOpenNavMenu }: SessionHeaderProps): ReactElement {
+export function SessionHeader({ session, agentState, costSummary, windowUsage, latestUsage, previousUsage, running = false, checkpointPending = false, onAbort, onConfig, onCreateCheckpoint, onOpenNavMenu }: SessionHeaderProps): ReactElement {
   const { t, language } = useI18n();
   const isMobile = useMediaQuery(MOBILE_BREAKPOINT);
   const isCompact = useMediaQuery(COMPACT_SIDEBAR_BREAKPOINT);
@@ -95,6 +95,12 @@ export function SessionHeader({ session, agentState, costSummary, windowUsage, l
   const cumulativeUsage = contextQuery.data?.usage;
   const cacheSource = cumulativeUsage ?? latestUsage;
   const cache = cacheSource ? cacheHitRate(cacheSource) : undefined;
+  // 前缀复用：上一轮总输入里有多少被本轮缓存接住。无 provider 缓存字段时按本地上下文前缀估算。
+  const prefixReuse = prefixReuseRate(
+    previousUsage,
+    latestUsage,
+    estimateReusablePrefixTokens(session.messages, windowUsage?.estimatedTokens),
+  );
   const [tasksOpen, setTasksOpen] = useState(false);
   const [expandedTask, setExpandedTask] = useState<string | null>(null);
   const [configPending, setConfigPending] = useState(false);
@@ -424,6 +430,19 @@ export function SessionHeader({ session, agentState, costSummary, windowUsage, l
             <span className="window-usage-text">
               {t("缓存", "cache")} {(cache.rate * 100).toFixed(1)}%
               <span className="unit-full"> · {cumulativeUsage !== undefined ? t("累计", "sess") : t("本轮", "last")}</span>
+            </span>
+          </span>
+        )}
+        {prefixReuse && prefixReuse.rate !== null && (
+          <span
+            className="window-usage prefix-usage"
+            data-testid="prefix-reuse"
+            data-tone={cacheRateTone(prefixReuse.rate)}
+            title={formatPrefixReuseTitle(prefixReuse, t, formatTokensShort)}
+          >
+            <span className="window-usage-text">
+              {t("前缀", "prefix")} {prefixReuse.estimated ? "≈" : ""}{(prefixReuse.rate * 100).toFixed(1)}%
+              <span className="unit-full"> · {prefixReuse.estimated ? t("估算", "est.") : t("上轮", "prev")}</span>
             </span>
           </span>
         )}

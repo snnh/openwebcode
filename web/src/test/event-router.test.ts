@@ -30,7 +30,7 @@ function setup(currentSessionId = "s1") {
 }
 const DIRTY_KEYS = ["scm-status", "scm-worktrees", "scm-diff", "files", "file-content"];
 describe("createEventRouter", () => {
-  beforeEach(() => sessionStore.set({ agentStates: {}, watermarks: {}, usages: {}, runFailures: {}, problemsBadges: {}, pendingPermissions: [] }));
+  beforeEach(() => sessionStore.set({ agentStates: {}, watermarks: {}, usages: {}, previousUsages: {}, runFailures: {}, problemsBadges: {}, pendingPermissions: [] }));
   it("resync.required：失效该会话全部查询、清权限卡并回调；无活跃 run 时清 busy 与运行中压缩占位，活跃 run 保留", async () => {
     const { queryClient, deps, route, stream } = setup("s1");
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");

@@ -19,6 +19,8 @@ interface SessionMetaState {
   agentStates: Record<string, string>;
   watermarks: Record<string, ContextWatermark>;
   usages: Record<string, ContextUsage>;
+  /** 上一轮 provider 调用用量：前缀复用率的分母（上一轮总输入）与本地回退来源。 */
+  previousUsages: Record<string, ContextUsage>;
   runFailures: Record<string, AgentErrorPayload>;
   problemsBadges: Record<string, number>;
   /** 当前会话的 WS 即时权限卡（切换会话/resync 时清空，由服务端列表重建） */
@@ -40,6 +42,7 @@ const INITIAL_STATE: SessionMetaState = {
   agentStates: {},
   watermarks: {},
   usages: {},
+  previousUsages: {},
   runFailures: {},
   problemsBadges: {},
   pendingPermissions: [],
@@ -52,6 +55,14 @@ function removeKey<T>(previous: Record<string, T>, id: string): Record<string, T
   if (!(id in previous)) return previous;
   const { [id]: _removed, ...remaining } = previous;
   return remaining;
+}
+
+/** 同一次调用的重复 usage 帧不应把上一轮覆盖成自己（流式端点可能多次上报终态）。 */
+function sameUsage(a: ContextUsage, b: ContextUsage): boolean {
+  return a.inputTokens === b.inputTokens
+    && a.outputTokens === b.outputTokens
+    && a.cacheRead === b.cacheRead
+    && a.cacheWrite === b.cacheWrite;
 }
 
 export const sessionMeta = {
@@ -69,7 +80,13 @@ export const sessionMeta = {
     sessionStore.set((previous) => ({ watermarks: { ...previous.watermarks, [sessionId]: watermark } }));
   },
   setUsage(sessionId: string, usage: ContextUsage): void {
-    sessionStore.set((previous) => ({ usages: { ...previous.usages, [sessionId]: usage } }));
+    sessionStore.set((previous) => {
+      const current = previous.usages[sessionId];
+      const previousUsages = current && !sameUsage(current, usage)
+        ? { ...previous.previousUsages, [sessionId]: current }
+        : previous.previousUsages;
+      return { usages: { ...previous.usages, [sessionId]: usage }, previousUsages };
+    });
   },
   setRunFailure(sessionId: string, failure: AgentErrorPayload): void {
     sessionStore.set((previous) => ({ runFailures: { ...previous.runFailures, [sessionId]: failure } }));
@@ -143,16 +160,18 @@ export const sessionMeta = {
       const agentStates = filter(previous.agentStates);
       const watermarks = filter(previous.watermarks);
       const usages = filter(previous.usages);
+      const previousUsages = filter(previous.previousUsages);
       const runFailures = filter(previous.runFailures);
       const problemsBadges = filter(previous.problemsBadges);
       const attention = filter(previous.attention);
       if (agentStates === previous.agentStates
         && watermarks === previous.watermarks
         && usages === previous.usages
+        && previousUsages === previous.previousUsages
         && runFailures === previous.runFailures
         && problemsBadges === previous.problemsBadges
         && attention === previous.attention) return {};
-      return { agentStates, watermarks, usages, runFailures, problemsBadges, attention };
+      return { agentStates, watermarks, usages, previousUsages, runFailures, problemsBadges, attention };
     });
   },
 
@@ -162,6 +181,7 @@ export const sessionMeta = {
       agentStates: removeKey(previous.agentStates, sessionId),
       watermarks: removeKey(previous.watermarks, sessionId),
       usages: removeKey(previous.usages, sessionId),
+      previousUsages: removeKey(previous.previousUsages, sessionId),
       runFailures: removeKey(previous.runFailures, sessionId),
       problemsBadges: removeKey(previous.problemsBadges, sessionId),
       attention: removeKey(previous.attention, sessionId),

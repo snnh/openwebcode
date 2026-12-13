@@ -28,7 +28,7 @@ beforeEach(() => {
   current = actions();
   cleanupCommands = registerBuiltinCommands(() => current);
   uiStore.set({ sessionId: undefined, paletteOpen: false, settingsOpen: false, newSessionOpen: false, quickOpen: false, deleteTarget: undefined });
-  sessionStore.set({ agentStates: {}, watermarks: {}, usages: {}, runFailures: {}, problemsBadges: {}, pendingPermissions: [] });
+  sessionStore.set({ agentStates: {}, watermarks: {}, usages: {}, previousUsages: {}, runFailures: {}, problemsBadges: {}, pendingPermissions: [] });
 });
 
 afterEach(() => {

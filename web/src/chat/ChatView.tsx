@@ -75,6 +75,7 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
   const agentState = useStore(sessionStore, (state) => state.agentStates[sessionId]);
   const watermark = useStore(sessionStore, (state) => state.watermarks[sessionId]);
   const latestUsage = useStore(sessionStore, (state) => state.usages[sessionId]);
+  const previousUsage = useStore(sessionStore, (state) => state.previousUsages[sessionId]);
   const runError = useStore(sessionStore, (state) => state.runFailures[sessionId]);
   const localPermissions = useStore(sessionStore, (state) => state.pendingPermissions);
   // 流式订阅下沉：ChatView 只订「有无流式内容」布尔（翻转才重渲），逐帧提交由
@@ -469,6 +470,7 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
         {...(costSummary ? { costSummary } : {})}
         {...(windowInfo ? { windowUsage: windowInfo } : {})}
         {...(latestUsage ? { latestUsage } : {})}
+        {...(previousUsage ? { previousUsage } : {})}
         running={running}
         checkpointPending={manualSnapshot.isPending}
         onAbort={onAbort}

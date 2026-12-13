@@ -155,7 +155,7 @@ docker logs openwebcode | grep 访问链接
 
 ### 3. 上下文治理与成本透明
 
-- **统一上下文账本**：实时展示窗口占比、分段 Token 归因、缓存命中率，以及按 Provider/Model 统计的 USD/CNY 成本报表（支持日/会话维度与自定义定价目录）。
+- **统一上下文账本**：实时展示窗口占比、分段 Token 归因、缓存命中率与前缀复用率，以及按 Provider/Model 统计的 USD/CNY 成本报表（支持日/会话维度与自定义定价目录）。
 - **自动与手动压缩**：支持自定义触发阈值（50–100%，默认 85%），由快速模型生成经格式校验的结构化摘要（预算默认 65,536 tokens，失败自动降级为规则截断）；也可随时执行 `/compact`、`/compact tools` 或 `/clear`。
 - **有界工具结果**：超长输出自动截断并落盘为 artifact 指针，Agent 可通过 `read_artifact` 按需召回，防止超大 Diff 或日志瞬间撑爆上下文。
 - **官方上下文增强扩展**：开箱启用 `context-saver`（滚动驱逐、逐条 pin/排除/恢复）与 `attention-optimizer`（关键约束锚定），可选开启 `compact-vault`（压缩前完整归档，支持按 key 召回）。

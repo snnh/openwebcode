@@ -2,11 +2,10 @@ import { useEffect, useState, type ReactElement } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import type { ContextTokenUsage, ContextUsage, ContextView } from "../lib/contracts";
-import { cacheHitRate } from "../lib/cache-stats";
+import { cacheHitRate, cacheRateTone, cacheTone, estimateReusablePrefixTokens, formatCacheTitle, formatPrefixReuseTitle, prefixReuseRate } from "../lib/cache-stats";
 import { deriveWindowInfo, windowLevel, windowUtilization, compactionThresholdPercent, type ContextWindowInfo } from "../lib/context-window";
 import { formatCurrency, formatDateTime, formatTokens, formatTokensShort, microToDecimal } from "../lib/format";
 import { compactionModeNameText } from "../lib/compaction";
-import { cacheTone, formatCacheTitle } from "../lib/cache-stats";
 import { useStore } from "../app/store";
 import { sessionStore } from "../app/session-store";
 import { qk, useContextViewQuery, useExtensionsQuery, useModelsQuery, useServerSettingsQuery, useSessionQuery } from "../app/queries";
@@ -49,10 +48,14 @@ function SegmentStats({ stats }: { stats: NonNullable<ContextView["stats"]> }): 
 }
 
 /** 上下文窗口占用（§水位）：占用 meter + 缓存命中行 + 分段堆叠条 + 压缩水位提示。 */
-function WindowSection({ info, latestUsage, cumulativeUsage, evicted, thresholdPercent = 85 }: {
+function WindowSection({ info, latestUsage, previousUsage, prefixEstimateTokens, cumulativeUsage, evicted, thresholdPercent = 85 }: {
   info: ContextWindowInfo;
   /** 最近一轮 token 用量（session-store usages，WS context.usage 写入）；本轮缓存命中来源。 */
   latestUsage?: ContextUsage | undefined;
+  /** 上一轮 provider 用量：前缀复用率的分母。 */
+  previousUsage?: ContextUsage | undefined;
+  /** 无 provider 缓存字段时，按本地上下文前缀估算的可复用 tokens。 */
+  prefixEstimateTokens?: number | undefined;
   /** 会话累计用量（ledger.usage）；累计缓存命中来源。 */
   cumulativeUsage: ContextTokenUsage;
   /** 驱逐态工具结果聚合（stats.evicted）；无驱逐条目时默认不渲染 */
@@ -68,10 +71,11 @@ function WindowSection({ info, latestUsage, cumulativeUsage, evicted, thresholdP
   const budgetPct = info.utilization !== undefined ? Math.round(info.utilization * 100) : undefined;
   const latestCache = latestUsage ? cacheHitRate(latestUsage) : undefined;
   const cumulativeCache = cacheHitRate(cumulativeUsage);
-  // 完全无缓存活动（本轮与累计读写均为 0）时不渲染缓存行
-  const hasCacheActivity =
-    (latestCache !== undefined && (latestCache.cacheRead > 0 || latestCache.cacheWrite > 0)) ||
-    cumulativeCache.cacheRead > 0 || cumulativeCache.cacheWrite > 0;
+  const prefixReuse = prefixReuseRate(previousUsage, latestUsage, prefixEstimateTokens);
+  // 完全无缓存活动（本轮与累计读写均为 0）且无前缀复用读数时不渲染缓存行
+  const hasCacheActivity = prefixReuse?.rate != null
+    || (latestCache !== undefined && (latestCache.cacheRead > 0 || latestCache.cacheWrite > 0))
+    || cumulativeCache.cacheRead > 0 || cumulativeCache.cacheWrite > 0;
   const rows: Array<[string, string, number]> = [
     ["system", t("系统提示词", "System prompt"), info.segments.system],
     ["input", t("输入", "Input"), info.segments.input],
@@ -123,6 +127,17 @@ function WindowSection({ info, latestUsage, cumulativeUsage, evicted, thresholdP
               title={formatCacheTitle(cumulativeCache, { cumulative: true }, t, formatTokens)}
             >
               {t("累计", "Session")} {(cumulativeCache.rate * 100).toFixed(1)}%
+            </span>
+          )}
+          {prefixReuse && prefixReuse.rate !== null && (
+            <span
+              className="pill small prefix-reuse"
+              data-testid="ctx-prefix-reuse"
+              data-tone={cacheRateTone(prefixReuse.rate)}
+              title={formatPrefixReuseTitle(prefixReuse, t, formatTokensShort)}
+            >
+              {t("前缀复用", "Prefix reuse")} {prefixReuse.estimated ? "≈" : ""}{(prefixReuse.rate * 100).toFixed(1)}%
+              {prefixReuse.estimated ? t("（估算）", " (est.)") : ""}
             </span>
           )}
         </p>
@@ -339,6 +354,7 @@ export function ContextPanel({ sessionId, running }: {
   // WS 实时水位/本轮用量（事件路由写 session-store）；默认时由 REST stats + 模型档案播种
   const watermark = useStore(sessionStore, (state) => (sessionId ? state.watermarks[sessionId] : undefined));
   const latestUsage = useStore(sessionStore, (state) => (sessionId ? state.usages[sessionId] : undefined));
+  const previousUsage = useStore(sessionStore, (state) => (sessionId ? state.previousUsages[sessionId] : undefined));
 
   if (!sessionId) return <div className="inspector-body"><p className="muted-empty panel-empty">{t("选择会话以查看上下文。", "Select a session to view context.")}</p></div>;
   if (context.isPending) return <div className="inspector-body"><p className="muted-empty panel-empty">{t("加载中…", "Loading…")}</p></div>;
@@ -350,12 +366,13 @@ export function ContextPanel({ sessionId, running }: {
   const model = models.data?.find((item) => item.id === detail?.model && item.provider === detail?.provider);
   // 实时水位优先；默认时由 REST stats + 模型档案播种（窗口未知则只展示 tokens，不显示百分比）
   const windowInfo = deriveWindowInfo(watermark, context.data.stats, model);
+  const prefixEstimateTokens = estimateReusablePrefixTokens(detail?.messages, windowInfo?.estimatedTokens);
   // 扩展清单未加载完成时按默认开启处理（defaultEnabled: true），加载后以实际开关为准
   const saverEnabled = !extensions.data || extensions.data.some((extension) => extension.id === "context-saver" && extension.enabled);
 
   return (
     <div className="inspector-body">
-      {windowInfo && <WindowSection info={windowInfo} latestUsage={latestUsage} cumulativeUsage={usage} evicted={context.data.stats?.evicted} thresholdPercent={compactionThresholdPercent(serverSettings.data)} />}
+      {windowInfo && <WindowSection info={windowInfo} latestUsage={latestUsage} previousUsage={previousUsage} prefixEstimateTokens={prefixEstimateTokens} cumulativeUsage={usage} evicted={context.data.stats?.evicted} thresholdPercent={compactionThresholdPercent(serverSettings.data)} />}
       <h2>{t("上下文用量", "Context usage")}</h2>
       <dl>
         <dt>{t("输入 tokens", "Input tokens")}</dt>

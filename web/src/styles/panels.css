@@ -123,6 +123,9 @@
 .ctx-window-bar.level-warn i { background: var(--amber); }
 .ctx-window-bar.level-danger i { background: var(--danger); }
 .ctx-cache-row { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: -4px 0 10px; font-family: var(--font-mono); font-size: var(--text-xs); line-height: normal; color: var(--text-2); }
+.prefix-reuse { background: var(--accent-soft); color: var(--accent); }
+.prefix-reuse[data-tone="warn"] { background: var(--amber-bg); color: var(--amber); }
+.prefix-reuse[data-tone="bad"] { background: var(--danger-bg); color: var(--danger); }
 .segment-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--border); margin: 0 0 8px; }
 .segment-bar i { display: block; height: 100%; }
 .seg-system { background: var(--text-3); }

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { BackgroundTaskInfo, SessionDetail } from "../lib/contracts";
 import { api } from "../lib/api";
+import { prefixReuseRate } from "../lib/cache-stats";
 import { SessionHeader } from "../workbench/SessionHeader";
 import { makeSession } from "./helpers/fixtures";
 import { renderWithClient } from "./helpers/with-client";
@@ -120,5 +121,19 @@ describe("SessionHeader 弹层与 pill", () => {
     renderHeader();
     const low = await screen.findByTestId("cache-usage");
     expect(low.textContent).toContain("缓存 10.0%"); expect(low.getAttribute("data-tone")).toBe("bad");
+  });
+  it("前缀复用 pill：按上一轮总输入计算，命中封顶 100%，无缓存字段时显示估算", async () => {
+    const previous = { inputTokens: 10_000, outputTokens: 200, cacheRead: 0, cacheWrite: 0 };
+    const latest = { inputTokens: 120, outputTokens: 20, cacheRead: 10_000, cacheWrite: 0 };
+    expect(prefixReuseRate(previous, latest)?.rate).toBe(1);
+    expect(prefixReuseRate(previous, { ...latest, cacheRead: 5_000 })?.rate).toBe(0.5);
+    expect(prefixReuseRate(previous, { ...latest, cacheRead: 20_000 })?.rate).toBe(1);
+    expect(prefixReuseRate(undefined, latest)).toBeNull();
+    expect(prefixReuseRate(previous, { ...latest, cacheRead: 0 }, 8_000)).toMatchObject({ rate: 0.8, estimated: true });
+    renderHeader({ previousUsage: previous, latestUsage: latest });
+    const pill = await screen.findByTestId("prefix-reuse");
+    expect(pill.textContent).toContain("前缀 100.0%");
+    expect(pill.getAttribute("title")).toContain("上一轮输入 10k");
+    expect(pill.getAttribute("data-tone")).toBe("good");
   });
 });

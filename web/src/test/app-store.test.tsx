@@ -58,6 +58,12 @@ describe("store 基础", () => {
     sessionMeta.clearPermissions(); expect(sessionStore.get().pendingPermissions).toEqual([]);
     sessionMeta.setRunFailure("s1", { message: "boom", retryable: true }); sessionMeta.removeSession("s1");
     expect(sessionStore.get().runFailures.s1).toBeUndefined();
+    const firstUsage = { inputTokens: 10, outputTokens: 1, cacheRead: 0, cacheWrite: 0 };
+    sessionMeta.setUsage("s4", firstUsage);
+    sessionMeta.setUsage("s4", { ...firstUsage, cacheRead: 8 });
+    expect(sessionStore.get().usages.s4.cacheRead).toBe(8);
+    expect(sessionStore.get().previousUsages.s4).toEqual(firstUsage);
+    sessionMeta.removeSession("s4"); expect(sessionStore.get().previousUsages.s4).toBeUndefined();
     sessionMeta.setAgentState("s3", "idle"); sessionMeta.clearAgentStateIfIdle("s3");
     expect(sessionStore.get().agentStates.s3).toBe("idle");
   });
