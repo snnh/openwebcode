@@ -144,6 +144,7 @@ docker logs openwebcode | grep 访问链接
 ### 2. 模型、服务商与联网
 
 - **四大协议原生支持**：Anthropic Messages、OpenAI Chat Completions、OpenAI Responses、Google Gemini 原生 `generateContent`（支持流式 SSE、思考配置、`thoughtSignature` / `functionCall.id` 原序回放及 `inlineData` 媒体结果）。
+- **LLM API 0.4 新能力**：OpenAI 协议支持 `service_tier` 与 Responses `reasoning.mode`（standard/pro），按模型目录声明在输入区弹层切换；音频输入可经 `read_media` 投递（Chat `input_audio` / Responses `input_audio` / Gemini `inlineData`）；GPT-6.3 等模型可开启「持续思考（24h）」，走 Responses 后台 `create/wait` 生命周期，自动注入 hosted clock 与 deadline，与 effort/Pro mode 互斥。
 - **灵活调度与容错**：
   - **热切换**：运行中随时切换模型与思考档，不打断在途请求，下一轮生效；
   - **备选模型链**：最多配置 3 个备选模型，主模型遇限流/过载/超时/断流且重试耗尽后自动切换（鉴权、额度耗尽或参数错误不切换）；
@@ -152,7 +153,7 @@ docker logs openwebcode | grep 访问链接
 - **14 种联网搜索与抓取**：`web_search` / `web_fetch` 支持 Jina、Brave、Tavily、Bing、百度 AI 搜索（千帆）、SearXNG、Exa、LinkUp、Bocha、Firecrawl、ScrapingBee、ScraperAPI、ZenRows 与 Custom，Search/Fetch 可独立配置；OpenAI Responses 另支持服务商侧内置搜索。
 
 > [!NOTE]
-> **协议差异边界**：`deferLoading` 仅在 Anthropic Messages 生效；Gemini 原生协议不映射内置 Google Search，也不使用显式 Prompt Cache 断点；服务端模型搜索仅 OpenAI Responses 支持。
+> **协议差异边界**：`deferLoading` 仅在 Anthropic Messages 生效；Gemini 原生协议不映射内置 Google Search，也不使用显式 Prompt Cache 断点；服务端模型搜索仅 OpenAI Responses 支持。`service_tier` 仅 OpenAI Chat/Responses、`reasoning.mode` 与持续思考仅 OpenAI Responses 支持，且必须由模型目录显式声明；持续思考是 beta 后台长任务，可能显著增加 token 与费用。
 
 ### 3. 上下文治理与成本透明
 

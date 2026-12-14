@@ -630,6 +630,11 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
   const hasActiveThinkingMode = supportedThinking.some((mode) => mode !== "disabled");
   const thinkingControlSupported = thinkingUndeclared || hasActiveThinkingMode || declaredEfforts.length > 0;
   const currentEffort = session.effort && effortLevels.includes(session.effort) ? session.effort : undefined;
+  const serviceTiers = selectedModel?.capabilities.serviceTiers ?? [];
+  const reasoningModes = selectedModel?.capabilities.reasoningModes ?? [];
+  const currentServiceTier = session.serviceTier && serviceTiers.includes(session.serviceTier) ? session.serviceTier : undefined;
+  const currentReasoningMode = session.reasoningMode && reasoningModes.includes(session.reasoningMode) ? session.reasoningMode : undefined;
+  const persistentReasoning = session.persistentReasoning === true && selectedModel?.capabilities.persistentReasoning === true;
   const thinkingOn = thinkingControlSupported && Boolean(
     (session.thinking && session.thinking !== "disabled" && (supportedThinking.length === 0 || supportedThinking.includes(session.thinking)))
     || currentEffort,
@@ -669,6 +674,9 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
     const config: Record<string, unknown> = { provider: next.provider, model: next.id };
     if (session.thinking && next.capabilities.thinking.length > 0 && !next.capabilities.thinking.includes(session.thinking)) config.thinking = null;
     if (session.effort && next.capabilities.effort.length > 0 && !next.capabilities.effort.includes(session.effort)) config.effort = null;
+    if (session.serviceTier && !(next.capabilities.serviceTiers ?? []).includes(session.serviceTier)) config.serviceTier = null;
+    if (session.reasoningMode && !(next.capabilities.reasoningModes ?? []).includes(session.reasoningMode)) config.reasoningMode = null;
+    if (session.persistentReasoning && next.capabilities.persistentReasoning !== true) config.persistentReasoning = null;
     onConfig(config);
     flashModelHint(t(`已切换模型：${next.id}【${next.provider}】`, `Switched model: ${next.id} (${next.provider})`));
   };
@@ -711,6 +719,24 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
     if (running) flashModelHint(t("已更新思考档", "Thinking updated"));
   };
 
+  const selectServiceTier = (value: string | null): void => {
+    onConfig({ serviceTier: value });
+    if (running) flashModelHint(t("已更新服务层级", "Service tier updated"));
+  };
+
+  const selectReasoningMode = (value: "standard" | "pro" | null): void => {
+    onConfig({ reasoningMode: value });
+    if (running) flashModelHint(t("已更新推理模式", "Reasoning mode updated"));
+  };
+
+  const togglePersistentReasoning = (checked: boolean): void => {
+    // 持续思考与 effort / Pro mode 互斥（库 wire 约束）：打开时在同一请求清空。
+    onConfig(checked
+      ? { persistentReasoning: true, effort: null, reasoningMode: null }
+      : { persistentReasoning: null });
+    if (running) flashModelHint(t(checked ? "已启用持续思考（24h，下一轮生效）" : "已关闭持续思考", checked ? "Persistent reasoning enabled (24h, next turn)" : "Persistent reasoning disabled"));
+  };
+
   // 会话模型实际变化（下拉选择/会话切换/配置生效）时，循环基准回到会话值；
   // 配置生效前的重渲染（如提示文本更新）不清空基准，保证连续 Ctrl+P 按列表顺序前进
   const propsModelRef = useRef({ provider: session.provider, model: session.model });
@@ -731,6 +757,9 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
     if (profile) {
       if (session.thinking && profile.capabilities.thinking.length > 0 && !profile.capabilities.thinking.includes(session.thinking)) config.thinking = null;
       if (session.effort && profile.capabilities.effort.length > 0 && !profile.capabilities.effort.includes(session.effort)) config.effort = null;
+      if (session.serviceTier && !(profile.capabilities.serviceTiers ?? []).includes(session.serviceTier)) config.serviceTier = null;
+      if (session.reasoningMode && !(profile.capabilities.reasoningModes ?? []).includes(session.reasoningMode)) config.reasoningMode = null;
+      if (session.persistentReasoning && profile.capabilities.persistentReasoning !== true) config.persistentReasoning = null;
     }
     onConfig(config);
     flashModelHint(t(`已切换模型：${next.model}【${next.provider}】`, `Switched model: ${next.model} (${next.provider})`));
@@ -1094,8 +1123,14 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
             defaultOnValue={defaultOnValue}
             thinkingBadge={thinkingBadge}
             thinkingControlSupported={selectedModel === undefined || thinkingControlSupported}
+            currentServiceTier={currentServiceTier}
+            currentReasoningMode={currentReasoningMode}
+            persistentReasoning={persistentReasoning}
             onSelectModel={selectModel}
             onSelectThinking={selectThinking}
+            onSelectServiceTier={selectServiceTier}
+            onSelectReasoningMode={selectReasoningMode}
+            onTogglePersistentReasoning={togglePersistentReasoning}
             capabilities={selectedModel?.capabilities}
             onOpenModelSettings={() => ui.openSettings("models")}
           />

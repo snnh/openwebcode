@@ -99,6 +99,10 @@ const MODEL_CAPABILITY_FIELDS: readonly string[] = [
   "tools",
   "imageOutput",
   "responsesEncryptedReplay",
+  "serviceTiers",
+  "reasoningModes",
+  "persistentReasoning",
+  "background",
 ];
 
 /** provider 级「有对应」的字段（同步面；其余进 unmappedFields）。 */
@@ -260,7 +264,7 @@ function modelCapabilities(value: unknown): Record<string, unknown> | undefined 
   for (const field of MODEL_CAPABILITY_FIELDS) {
     const raw = value[field];
     if (raw === undefined || raw === null) continue;
-    if (field === "modalities" || field === "effort" || field === "thinking") {
+    if (field === "modalities" || field === "effort" || field === "thinking" || field === "serviceTiers" || field === "reasoningModes") {
       if (!isStringArray(raw)) continue;
       result[field] = [...raw];
     } else if (field === "thinkingStyle") {

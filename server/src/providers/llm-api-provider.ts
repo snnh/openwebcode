@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createLLM, isLLMError, type LLM, type LLMEvent, type LLMConfig, type RawBodyChatRequest } from "@snnh/llm-api";
+import { createLLM, isLLMError, type LLM, type LLMEvent, type LLMConfig, type RawBodyChatRequest, type ResponsesResponse } from "@snnh/llm-api";
 import { getUserAgent } from "../user-agent.js";
 import { buildAnthropicBody, type AnthropicProviderOptions } from "./anthropic-request.js";
 import { buildGeminiBody, normalizeGeminiBaseURL } from "./gemini-request.js";
@@ -8,8 +8,9 @@ import type { Provider, ProviderEvent, StreamChatRequest } from "./provider.js";
 import { buildOpenAICompatibleBody, type OpenAICompatibleProviderOptions } from "./openai-compatible-provider.js";
 import { buildOpenAIResponsesBody, type OpenAIResponsesProviderOptions } from "./openai-responses-provider.js";
 import { encodeTextSignatureV1 } from "./responses-replay.js";
+import { parseArguments } from "./shared.js";
 
-/** llm-api 0.3.1 的 provider id 接受 ASCII 与 CJK；OWC 配置名还允许空格等字符。 */
+/** llm-api 0.4.1 的 provider id 接受 ASCII 与 CJK；OWC 配置名还允许空格等字符。 */
 const LLM_API_ID = /^[A-Za-z0-9._:/\-\u3007\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]{1,64}$/;
 
 /** 把用户可见的配置名稳定映射为库内合法 id，注册表仍使用原始名称。 */
@@ -172,6 +173,12 @@ export class LLMApiProvider implements Provider {
   }
 
   async *streamChat(request: StreamChatRequest): AsyncIterable<ProviderEvent> {
+    // 持续思考（GPT-6.3 persistent reasoning）走 Responses 后台生命周期：rawBody 只用于
+    // 保留 OWC 的消息回放语义，库负责 create/retrieve/wait 与错误归一。
+    if (this.interfaceType === "openai-responses" && request.persistentReasoning === "24h") {
+      yield* this.streamPersistent(request);
+      return;
+    }
     const body = this.body(request);
     const chat: RawBodyChatRequest = {
       model: request.model,
@@ -202,6 +209,164 @@ export class LLMApiProvider implements Provider {
     }
   }
 
+  /** persistentReasoning 的 rawBody：强制 background / 24h deadline / hosted clock。 */
+  private persistentBody(request: StreamChatRequest): Record<string, unknown> {
+    const body: Record<string, unknown> = {
+      ...this.body(request),
+      stream: false,
+      background: true,
+    };
+    const tools = Array.isArray(body.tools) ? [...body.tools] : [];
+    if (!tools.some((tool) => {
+      const item = tool && typeof tool === "object" ? tool as Record<string, unknown> : undefined;
+      return item?.type === "clock";
+    })) {
+      tools.push({ type: "clock" });
+    }
+    body.tools = tools;
+    const reasoning = body.reasoning && typeof body.reasoning === "object" && !Array.isArray(body.reasoning)
+      ? { ...(body.reasoning as Record<string, unknown>) }
+      : {};
+    // 持久思考不能同时下发 effort；deadline 由库在普通路径自动注入，rawBody 路径在此补齐。
+    delete reasoning.effort;
+    delete reasoning.mode;
+    reasoning.experimental = { persistent: { deadline: "24h" } };
+    body.reasoning = reasoning;
+    // 持久任务默认要求可回放的加密推理；显式 include 让无状态端点也能返回密文。
+    const include = Array.isArray(body.include) ? [...body.include] : [];
+    if (!include.includes("reasoning.encrypted_content")) include.push("reasoning.encrypted_content");
+    body.include = include;
+    return body;
+  }
+
+  private async *streamPersistent(request: StreamChatRequest): AsyncIterable<ProviderEvent> {
+    let job: ResponsesResponse;
+    try {
+      job = await this.llm.responses.create({
+        model: request.model,
+        provider: this.apiProviderId,
+        messages: [],
+        rawBody: this.persistentBody(request),
+        headers: { "user-agent": getUserAgent() },
+        signal: request.signal,
+      });
+    } catch (error) {
+      throw this.mapError(error, false);
+    }
+    // 复用 server_tool 活动链路：前端显示后台任务运行中，完成后收尾。
+    yield { type: "server_tool", tool: "background", phase: "start" };
+    let done: ResponsesResponse;
+    try {
+      done = await this.llm.responses.wait(job.id, {
+        intervalMs: 2_000,
+        timeoutMs: 25 * 60 * 60 * 1000,
+        signal: request.signal,
+      });
+    } catch (error) {
+      // 用户中止只停止本地等待；主动取消上游后台任务，避免继续计费。
+      if (request.signal.aborted) await this.llm.responses.cancel(job.id).catch(() => undefined);
+      yield { type: "server_tool", tool: "background", phase: "end" };
+      throw this.mapError(error, true);
+    }
+    // done 必须是流末事件：先收尾活动标签，再回放最终 output。
+    yield { type: "server_tool", tool: "background", phase: "end" };
+    yield* this.persistentEvents(done);
+  }
+
+  /** 后台 Responses 快照 → OWC ProviderEvent；output items 保持有序回放语义。 */
+  private *persistentEvents(response: ResponsesResponse): Iterable<ProviderEvent> {
+    if (response.status === "failed") {
+      throw new ProviderError("unknown", response.error?.message ?? "Responses background job failed", false);
+    }
+    if (response.status === "cancelled") {
+      throw new DOMException("Responses background job was cancelled", "AbortError");
+    }
+    let emittedText = false;
+    let emittedTool = false;
+    for (const raw of response.output ?? []) {
+      const item = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : undefined;
+      if (!item) continue;
+      if (item.type === "reasoning") {
+        const text = responseItemText(item, ["content", "summary"]);
+        if (text) {
+          yield { type: "thinking_end", text, signature: JSON.stringify(item) };
+        }
+        continue;
+      }
+      if (item.type === "message") {
+        const text = responseItemText(item, ["content"]);
+        if (!text) continue;
+        const id = typeof item.id === "string" ? item.id : undefined;
+        const phase = typeof item.phase === "string" ? item.phase : undefined;
+        yield {
+          type: "text_end",
+          text,
+          ...(id ? { signature: encodeTextSignatureV1(id, phase) } : {}),
+        };
+        emittedText = true;
+        continue;
+      }
+      if (item.type === "function_call") {
+        const name = typeof item.name === "string" ? item.name : "";
+        const id = typeof item.call_id === "string" ? item.call_id : typeof item.id === "string" ? item.id : "";
+        if (!name || !id) continue;
+        const rawArguments = item.arguments;
+        const input = typeof rawArguments === "string"
+          ? parseArguments(rawArguments)
+          : rawArguments && typeof rawArguments === "object" && !Array.isArray(rawArguments)
+            ? rawArguments as Record<string, unknown>
+            : {};
+        yield {
+          type: "tool_call",
+          id,
+          name,
+          input,
+          ...(typeof item.id === "string" && item.id.startsWith("fc_") ? { itemId: item.id } : {}),
+        };
+        emittedTool = true;
+        continue;
+      }
+      if (item.type === "web_search_call") {
+        yield { type: "web_search_call", item };
+      }
+    }
+    // 兼容端点可能只回 normalized 字段（output 缺失/裁剪）：补发文本与工具调用。
+    if (!emittedText && response.outputText) {
+      yield { type: "text_end", text: response.outputText };
+    }
+    if (!emittedTool) {
+      for (const call of response.toolCalls ?? []) {
+        yield {
+          type: "tool_call",
+          id: call.id,
+          name: call.name,
+          input: call.input,
+          ...(call.itemId ? { itemId: call.itemId } : {}),
+          ...(call.signature ? { signature: call.signature } : {}),
+          ...(call.providerId ? { providerId: call.providerId } : {}),
+        };
+        emittedTool = true;
+      }
+    }
+    const usage = response.usage;
+    const cacheRead = usage?.cacheRead ?? 0;
+    const cacheWrite = usage?.cacheWrite ?? 0;
+    yield {
+      type: "usage",
+      inputTokens: Math.max(0, (usage?.inputTokens ?? 0) - cacheRead - cacheWrite),
+      outputTokens: usage?.outputTokens ?? 0,
+      cacheRead,
+      cacheWrite,
+    };
+    const stopReason = response.stopReason
+      ?? (response.status === "incomplete" ? "max_tokens" : emittedTool ? "tool_use" : "end_turn");
+    yield {
+      type: "done",
+      stopReason,
+      ...(response.serviceTier ? { serviceTier: response.serviceTier } : {}),
+    };
+  }
+
   private mapEvent(event: LLMEvent, cacheReadOverride?: number): ProviderEvent | undefined {
     switch (event.type) {
       case "text_delta":
@@ -214,7 +379,11 @@ export class LLMApiProvider implements Provider {
       case "done":
         // OWC 的 ProviderEvent 以 stopReason=error 表达截断；不向上透传新版的
         // truncated 辅助字段，避免改变 turn 累加器与落盘事件形状。
-        return { type: "done", stopReason: event.stopReason };
+        return {
+          type: "done",
+          stopReason: event.stopReason,
+          ...(event.serviceTier ? { serviceTier: event.serviceTier } : {}),
+        };
       case "text_end":
         // Gemini 的 text_end.signature 是原生 thoughtSignature；Responses 则是 v1 item 签名。
         if (this.interfaceType === "gemini-generate-content") {
@@ -298,4 +467,20 @@ export class LLMApiProvider implements Provider {
     }
     return normalizeProviderError(error);
   }
+}
+
+/** Responses item 的文本内容（message.content / reasoning.content/summary）。 */
+function responseItemText(item: Record<string, unknown>, fields: string[]): string {
+  for (const field of fields) {
+    const value = item[field];
+    if (!Array.isArray(value)) continue;
+    const text = value
+      .map((part) => part && typeof part === "object" && !Array.isArray(part)
+        ? (part as Record<string, unknown>).text
+        : undefined)
+      .filter((part): part is string => typeof part === "string")
+      .join("");
+    if (text) return text;
+  }
+  return "";
 }

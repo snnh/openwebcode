@@ -11,8 +11,9 @@ import { useConfirmDialog } from "../../components/ConfirmDialog";
 const THINKING_LABEL: Record<string, [string, string]> = { adaptive: ["自适应", "Adaptive"], enabled: ["开启", "Enabled"], disabled: ["关闭", "Disabled"] };
 const THINKING_OPTIONS = ["adaptive", "enabled", "disabled"] as const;
 const EFFORT_OPTIONS = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
-const MODALITY_OPTIONS = ["text", "image", "video"] as const;
-const MODALITY_LABEL: Record<string, [string, string]> = { text: ["文本", "Text"], image: ["图片", "Image"], video: ["视频", "Video"] };
+const MODALITY_OPTIONS = ["text", "image", "video", "audio"] as const;
+const MODALITY_LABEL: Record<string, [string, string]> = { text: ["文本", "Text"], image: ["图片", "Image"], video: ["视频", "Video"], audio: ["音频", "Audio"] };
+const REASONING_MODE_OPTIONS = ["standard", "pro"] as const;
 /** 思考方式声明（模型目录可编辑；未声明时 openai 兼容路径只发 effort、anthropic 按模型名推断）。 */
 const THINKING_STYLE_OPTIONS = ["", "thinking", "enable_thinking", "effort_only", "fixed", "extended", "adaptive"] as const;
 const THINKING_STYLE_LABEL: Record<string, [string, string]> = {
@@ -38,6 +39,11 @@ interface ModelEditForm {
   thinkingStyle: string;
   reasoningContent: boolean;
   responsesEncryptedReplay: boolean;
+  /** 逗号/空白分隔编辑；保存时拆分为数组。空串 = 清空声明。 */
+  serviceTiers: string;
+  reasoningModes: string[];
+  persistentReasoning: boolean;
+  background: boolean;
 }
 
 export function ModelCatalogSection(): ReactElement {
@@ -162,12 +168,16 @@ export function ModelCatalogSection(): ReactElement {
       // 未声明时按 server 默认（gpt/o 系加密回放开，其余关）
       responsesEncryptedReplay: model.capabilities.responsesEncryptedReplay ?? false,
       thinkingStyle: model.capabilities.thinkingStyle ?? "",
+      serviceTiers: (model.capabilities.serviceTiers ?? []).join(", "),
+      reasoningModes: [...(model.capabilities.reasoningModes ?? [])],
+      persistentReasoning: model.capabilities.persistentReasoning === true,
+      background: model.capabilities.background === true,
     });
   };
 
   const cancelEdit = (): void => setEditing(null);
 
-  const toggleCapability = (key: "thinking" | "effort" | "modalities", value: string): void => {
+  const toggleCapability = (key: "thinking" | "effort" | "modalities" | "reasoningModes", value: string): void => {
     setEditing((prev) => {
       if (!prev) return prev;
       const selected = prev[key];
@@ -198,6 +208,10 @@ export function ModelCatalogSection(): ReactElement {
         responsesEncryptedReplay: editing.responsesEncryptedReplay,
         // 空串 = 用户主动清除声明（服务端不回落到内置默认）
         ...(editing.thinkingStyle ? { thinkingStyle: editing.thinkingStyle as ModelProfile["capabilities"]["thinkingStyle"] } : { thinkingStyle: "" }),
+        serviceTiers: editing.serviceTiers.split(/[,，\s]+/).map((item) => item.trim()).filter(Boolean),
+        reasoningModes: editing.reasoningModes as NonNullable<ModelProfile["capabilities"]["reasoningModes"]>,
+        persistentReasoning: editing.persistentReasoning,
+        background: editing.background,
       },
     })
       .then(() => {
@@ -209,7 +223,7 @@ export function ModelCatalogSection(): ReactElement {
       .finally(() => setBusy(false));
   };
 
-  const renderCapGroup = (title: string, options: readonly string[], selected: string[], key: "thinking" | "effort" | "modalities", labels?: Record<string, [string, string]>): ReactElement => (
+  const renderCapGroup = (title: string, options: readonly string[], selected: string[], key: "thinking" | "effort" | "modalities" | "reasoningModes", labels?: Record<string, [string, string]>): ReactElement => (
     <div className="capability-row">
       <span className="capability-title">{title}</span>
       {options.map((option) => (
@@ -245,7 +259,7 @@ export function ModelCatalogSection(): ReactElement {
         <tbody>
           {models.data.map((model) => {
             // 能力/思考/力度合并为一列：徽标为主，思考与力度以小字附行呈现
-            const hasBadges = model.capabilities.modalities.includes("image") || model.capabilities.modalities.includes("video") || Boolean(model.capabilities.imageOutput);
+            const hasBadges = model.capabilities.modalities.includes("image") || model.capabilities.modalities.includes("video") || model.capabilities.modalities.includes("audio") || Boolean(model.capabilities.imageOutput);
             // 思考以控制类型描述：可开关 → 仅开关；带力度档位 → 强度调节（档位内联括号）；声明 adaptive → 自适应
             const thinkingModes: string[] = [];
             if (model.capabilities.thinking.includes("enabled") || model.capabilities.thinking.includes("disabled")) thinkingModes.push(t("仅开关", "Toggle only"));
@@ -316,6 +330,37 @@ export function ModelCatalogSection(): ReactElement {
           </div>
           {renderCapGroup(t("力度", "Effort"), EFFORT_OPTIONS, editing.effort, "effort")}
           {renderCapGroup(t("输入", "Input"), MODALITY_OPTIONS, editing.modalities, "modalities", MODALITY_LABEL)}
+          {renderCapGroup(t("推理模式", "Reasoning mode"), REASONING_MODE_OPTIONS, editing.reasoningModes, "reasoningModes", { standard: ["标准", "Standard"], pro: ["Pro", "Pro"] })}
+          <div className="capability-row">
+            <span className="capability-title">{t("服务层级", "Service tiers")}</span>
+            <input
+              className="input"
+              value={editing.serviceTiers}
+              placeholder={t("如 fast, priority（逗号分隔）", "e.g. fast, priority (comma separated)")}
+              aria-label={t("服务层级", "Service tiers")}
+              onChange={(event) => setEditing((prev) => prev && { ...prev, serviceTiers: event.target.value })}
+              spellCheck={false}
+            />
+          </div>
+          <div className="capability-row">
+            <span className="capability-title">{t("持久思考 / 后台任务", "Persistent reasoning / background")}</span>
+            <label>
+              <input
+                type="checkbox"
+                checked={editing.persistentReasoning}
+                onChange={(event) => setEditing((prev) => prev && { ...prev, persistentReasoning: event.target.checked })}
+              />
+              {t("持久思考（24h）", "Persistent reasoning (24h)")}
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={editing.background}
+                onChange={(event) => setEditing((prev) => prev && { ...prev, background: event.target.checked })}
+              />
+              {t("后台任务", "Background jobs")}
+            </label>
+          </div>
           <div className="capability-row">
             <span className="capability-title">{t("图片输出", "Image output")}</span>
             <label className="theme-option">

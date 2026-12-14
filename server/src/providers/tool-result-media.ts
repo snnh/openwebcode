@@ -1,25 +1,34 @@
 /**
  * tool_result 附带媒体（ToolResultContent.media，read_media 产物）的按端点投递适配：
- * - anthropic：媒体内联进 tool_result 块（image 走 base64 source；Anthropic 无视频块形态，
- *   视频降级为占位文本，不猜未公开的视频块结构）；
+ * - anthropic：媒体内联进 tool_result 块（image 走 base64 source；Anthropic 无视频/音频块形态，
+ *   视频与音频降级为占位文本，不猜未公开的块结构）；
  * - openai-chat-completions：tool 消息保持纯文本，媒体抽出为紧随其后的合成 user 消息
- *   （image_url / video_url data URL）；
- * - openai-responses：tool 输出同样纯文本，媒体合成 user 消息（input_image）；
+ *   （image_url / video_url / input_audio data）；
+ * - openai-responses：tool 输出同样纯文本，媒体合成 user 消息（input_image / input_audio）；
  *   视频端点不支持，降级占位文本；
  * - gemini-generate-content：tool 输出走 functionResponse，媒体作为同轮 inlineData
  *   part 追加（gemini-request 消费本模块的收集结果）。
  * 各 provider 在自己的消息映射入口调用本模块，共用同一份收集/降级规则。
  */
-import type { ChatMessage, ImageContent, VideoContent } from "../sessions/types.js";
+import type { AudioContent, ChatMessage, ImageContent, VideoContent } from "../sessions/types.js";
 
 export interface ToolMediaItem {
-  kind: "image" | "video";
+  kind: "image" | "video" | "audio";
   mediaType: string;
   data: string;
 }
 
-/** 视频在不支持端点上的占位文本（模型可见，如实说明缺失原因）。 */
+/** 视频/音频在不支持端点上的占位文本（模型可见，如实说明缺失原因）。 */
 const VIDEO_OMITTED_PLACEHOLDER = "(video omitted: not supported by this provider)";
+const AUDIO_OMITTED_PLACEHOLDER = "(audio omitted: not supported by this provider)";
+
+/** Chat Completions input_audio.format 仅接受 wav/mp3。 */
+export function chatAudioFormat(mediaType: string): "wav" | "mp3" | undefined {
+  const type = mediaType.toLowerCase();
+  if (type === "audio/wav" || type === "audio/x-wav" || type === "audio/wave") return "wav";
+  if (type === "audio/mpeg" || type === "audio/mp3") return "mp3";
+  return undefined;
+}
 
 /** 合成 user 消息的引导行（openai 系两条路径共用）。 */
 const MEDIA_ATTACHMENT_NOTE = "Attached media from tool result:";
@@ -34,7 +43,7 @@ export function collectToolMedia(messages: readonly ChatMessage[]): Map<string, 
     for (const block of message.content) {
       if (block.type !== "tool_result" || media.has(block.toolCallId)) continue;
       const items = (block.media ?? [])
-        .filter((item): item is (ImageContent | VideoContent) & { data: string } => typeof item.data === "string" && item.data.length > 0)
+        .filter((item): item is (ImageContent | VideoContent | AudioContent) & { data: string } => typeof item.data === "string" && item.data.length > 0)
         .map((item) => ({ kind: item.type, mediaType: item.mediaType, data: item.data }));
       if (items.length > 0) media.set(block.toolCallId, items);
     }
@@ -52,7 +61,7 @@ export function anthropicToolResultContent(content: string, media: ToolMediaItem
     { type: "text", text: content },
     ...media.map((item) => item.kind === "image"
       ? { type: "image", source: { type: "base64", media_type: item.mediaType, data: item.data } }
-      : { type: "text", text: VIDEO_OMITTED_PLACEHOLDER }),
+      : { type: "text", text: item.kind === "video" ? VIDEO_OMITTED_PLACEHOLDER : AUDIO_OMITTED_PLACEHOLDER }),
   ];
 }
 
@@ -62,9 +71,14 @@ export function openaiCompatibleMediaMessage(media: ToolMediaItem[]): Record<str
     role: "user",
     content: [
       { type: "text", text: MEDIA_ATTACHMENT_NOTE },
-      ...media.map((item) => item.kind === "image"
-        ? { type: "image_url", image_url: { url: `data:${item.mediaType};base64,${item.data}` } }
-        : { type: "video_url", video_url: { url: `data:${item.mediaType};base64,${item.data}` } }),
+      ...media.flatMap((item): Record<string, unknown>[] => {
+        if (item.kind === "image") return [{ type: "image_url", image_url: { url: `data:${item.mediaType};base64,${item.data}` } }];
+        if (item.kind === "video") return [{ type: "video_url", video_url: { url: `data:${item.mediaType};base64,${item.data}` } }];
+        const format = chatAudioFormat(item.mediaType);
+        return format
+          ? [{ type: "input_audio", input_audio: { data: item.data, format } }]
+          : [{ type: "text", text: AUDIO_OMITTED_PLACEHOLDER }];
+      }),
     ],
   };
 }
@@ -77,7 +91,9 @@ export function openaiResponsesMediaMessage(media: ToolMediaItem[]): Record<stri
       { type: "input_text", text: MEDIA_ATTACHMENT_NOTE },
       ...media.map((item) => item.kind === "image"
         ? { type: "input_image", detail: "auto", image_url: `data:${item.mediaType};base64,${item.data}` }
-        : { type: "input_text", text: VIDEO_OMITTED_PLACEHOLDER }),
+        : item.kind === "audio"
+          ? { type: "input_audio", audio_url: `data:${item.mediaType};base64,${item.data}` }
+          : { type: "input_text", text: VIDEO_OMITTED_PLACEHOLDER }),
     ],
   };
 }

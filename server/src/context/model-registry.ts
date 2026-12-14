@@ -13,6 +13,7 @@ import {
   type ModelCapabilities,
   type ModelModality,
   type ModelProfile,
+  type ReasoningMode,
   type ThinkingMode,
   type ThinkingStyle,
 } from "./model-profile.js";
@@ -77,10 +78,13 @@ interface SnapshotFile {
 }
 
 const ANTHROPIC_MODELS_URL = "https://api.anthropic.com";
-const MODEL_MODALITIES: readonly ModelModality[] = ["text", "image", "video"];
+const MODEL_MODALITIES: readonly ModelModality[] = ["text", "image", "video", "audio"];
 const THINKING_MODES: readonly ThinkingMode[] = ["adaptive", "enabled", "disabled"];
 const EFFORT_LEVELS: readonly EffortLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 const THINKING_STYLES: readonly ThinkingStyle[] = ["thinking", "enable_thinking", "effort_only", "fixed", "extended", "adaptive"];
+const REASONING_MODES: readonly ReasoningMode[] = ["standard", "pro"];
+/** service tier 允许自定义字符串；限长并拒绝空白，避免持久化垃圾。 */
+const SERVICE_TIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 const ISO_8601_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
 function modelKey(provider: string, id: string): string {
@@ -108,6 +112,8 @@ function cloneCapabilities(capabilities: ModelCapabilities): ModelCapabilities {
     modalities: [...capabilities.modalities],
     thinking: [...capabilities.thinking],
     effort: [...capabilities.effort],
+    ...(capabilities.serviceTiers ? { serviceTiers: [...capabilities.serviceTiers] } : {}),
+    ...(capabilities.reasoningModes ? { reasoningModes: [...capabilities.reasoningModes] } : {}),
   };
 }
 
@@ -134,8 +140,41 @@ function normalizeCatalogModel(model: CatalogModel, source: ModelSource): Catalo
       ...materializeReasoningContent(raw?.reasoningContent, fallback.reasoningContent),
       ...materializeResponsesEncryptedReplay(raw?.responsesEncryptedReplay, fallback.responsesEncryptedReplay),
       ...materializeThinkingStyle(raw?.thinkingStyle, fallback.thinkingStyle),
+      ...materializeServiceTiers(raw?.serviceTiers, fallback.serviceTiers),
+      ...materializeReasoningModes(raw?.reasoningModes, fallback.reasoningModes),
+      ...materializeOptionalBoolean("persistentReasoning", raw?.persistentReasoning, fallback.persistentReasoning),
+      ...materializeOptionalBoolean("background", raw?.background, fallback.background),
     },
   };
+}
+
+/** service tier 列表：声明优先、缺省回落元数据；空数组 = 用户主动清空，非字符串项忽略。 */
+function materializeServiceTiers(value: unknown, fallback: readonly string[] | undefined): { serviceTiers?: string[] } {
+  if (value === null) return {};
+  const source = Array.isArray(value) ? value : fallback;
+  if (!source) return {};
+  const result: string[] = [];
+  for (const item of source) {
+    if (typeof item !== "string") continue;
+    const tier = item.trim();
+    if (!SERVICE_TIER.test(tier) || result.includes(tier)) continue;
+    result.push(tier);
+    if (result.length >= 16) break;
+  }
+  return { serviceTiers: result };
+}
+
+/** reasoning.mode 列表：只接受 standard/pro；空数组 = 用户主动清空。 */
+function materializeReasoningModes(value: unknown, fallback: readonly ReasoningMode[] | undefined): { reasoningModes?: ReasoningMode[] } {
+  if (value === null) return {};
+  const source = Array.isArray(value) ? value : fallback;
+  if (!source) return {};
+  return { reasoningModes: source.filter((item): item is ReasoningMode => typeof item === "string" && (REASONING_MODES as readonly string[]).includes(item)) };
+}
+
+function materializeOptionalBoolean<K extends "persistentReasoning" | "background">(key: K, value: unknown, fallback: boolean | undefined): Partial<Record<K, boolean>> {
+  const merged = typeof value === "boolean" ? value : fallback;
+  return typeof merged === "boolean" ? { [key]: merged } as Partial<Record<K, boolean>> : {};
 }
 
 /** 声明优先、缺省回落元数据默认；显式空串 = 用户主动清除声明（不回落内置默认）；非法值忽略。 */
@@ -205,6 +244,22 @@ function normalizeSyncedCapabilities(value: unknown, fallback: ModelCapabilities
   if (value.thinkingStyle !== undefined && (typeof value.thinkingStyle !== "string" || !(THINKING_STYLES as readonly string[]).includes(value.thinkingStyle))) {
     throw new Error("Invalid catalog capabilities.thinkingStyle");
   }
+  if (value.serviceTiers !== undefined) {
+    if (!Array.isArray(value.serviceTiers) || value.serviceTiers.some((item) => typeof item !== "string" || !SERVICE_TIER.test(item.trim()))) {
+      throw new Error("Invalid catalog capabilities.serviceTiers");
+    }
+  }
+  if (value.reasoningModes !== undefined) {
+    if (!Array.isArray(value.reasoningModes) || value.reasoningModes.some((item) => typeof item !== "string" || !(REASONING_MODES as readonly string[]).includes(item))) {
+      throw new Error("Invalid catalog capabilities.reasoningModes");
+    }
+  }
+  if (value.persistentReasoning !== undefined && typeof value.persistentReasoning !== "boolean") {
+    throw new Error("Invalid catalog capabilities.persistentReasoning");
+  }
+  if (value.background !== undefined && typeof value.background !== "boolean") {
+    throw new Error("Invalid catalog capabilities.background");
+  }
   return {
     modalities: strictKnownValues(value.modalities, "modalities", fallback.modalities, MODEL_MODALITIES),
     // Legacy and partial remote catalogs deliberately default to the metadata fallback (currently false).
@@ -215,6 +270,10 @@ function normalizeSyncedCapabilities(value: unknown, fallback: ModelCapabilities
     ...materializeReasoningContent(value.reasoningContent, fallback.reasoningContent),
     ...materializeResponsesEncryptedReplay(value.responsesEncryptedReplay, fallback.responsesEncryptedReplay),
     ...materializeThinkingStyle(value.thinkingStyle, fallback.thinkingStyle),
+    ...materializeServiceTiers(value.serviceTiers, fallback.serviceTiers),
+    ...materializeReasoningModes(value.reasoningModes, fallback.reasoningModes),
+    ...materializeOptionalBoolean("persistentReasoning", value.persistentReasoning, fallback.persistentReasoning),
+    ...materializeOptionalBoolean("background", value.background, fallback.background),
   };
 }
 

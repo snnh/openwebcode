@@ -19,6 +19,12 @@ export interface StreamChatRequest {
   /** 思考方式声明（模型目录 capabilities.thinkingStyle 下发；未声明时 openai 兼容路径
    * 只发 effort、anthropic 路径按模型名推断）。provider 按此分发各端点思考参数 key。 */
   thinkingStyle?: ThinkingStyle;
+  /** OpenAI 协议 service_tier（模型目录 serviceTiers 白名单过滤后下发）。 */
+  serviceTier?: string;
+  /** OpenAI Responses reasoning.mode（模型目录 reasoningModes 白名单过滤后下发）。 */
+  reasoningMode?: "standard" | "pro";
+  /** OpenAI Responses 持续思考：'24h' 使用 llm.responses 后台生命周期，禁止与 effort 同用。 */
+  persistentReasoning?: "24h";
   /** Per-request output ceiling used by internal fast-model calls. */
   maxTokens?: number;
   /** 采样温度（请求级，chat 模式助手预设/会话配置下发）；undefined 时由端点默认决定。 */
@@ -72,7 +78,7 @@ export type ProviderEvent =
       cacheRead: number;
       cacheWrite: number;
     }
-  | { type: "done"; stopReason: "end_turn" | "tool_use" | "max_tokens" | "refusal" | "error" };
+  | { type: "done"; stopReason: "end_turn" | "tool_use" | "max_tokens" | "refusal" | "error"; /** 上游实际 service_tier（OpenAI 协议）。 */ serviceTier?: string };
 
 export interface Provider {
   readonly name: string;

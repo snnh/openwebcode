@@ -361,3 +361,109 @@ describe("LLMApiProvider transport", () => {
     expect(calls).toBe(1);
   });
 });
+
+describe("LLMApiProvider 0.4.1 interactive features", () => {
+  it("OpenAI service_tier / reasoning.mode 与音频输入映射；done 透传实际 tier", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const responses = new LLMApiProvider({
+      name: "resp6",
+      interfaceType: "openai-responses",
+      baseURL: "https://example.invalid/v1",
+      apiKey: "sk-test",
+      fetch: (async (_input, init) => {
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return sse([
+          { type: "response.output_text.delta", delta: "答" },
+          { type: "response.completed", response: { status: "completed", service_tier: "fast", usage: { input_tokens: 3, output_tokens: 1 } } },
+        ]);
+      }) as typeof fetch,
+    });
+    const events = await collect(responses, request({
+      model: "gpt-6.3",
+      serviceTier: "fast",
+      reasoningMode: "pro",
+      messages: [{ id: "u1", role: "user", createdAt: at(0), content: [{ type: "audio", mediaType: "audio/mpeg", data: "AAA" }] }],
+    }));
+    expect(bodies[0]).toMatchObject({ service_tier: "fast", reasoning: { mode: "pro" } });
+    expect((bodies[0]?.input as Array<Record<string, unknown>>)[0]?.content).toEqual([
+      { type: "input_audio", audio_url: "data:audio/mpeg;base64,AAA" },
+    ]);
+    expect(events.at(-1)).toEqual({ type: "done", stopReason: "end_turn", serviceTier: "fast" });
+
+    const chat = new LLMApiProvider({
+      name: "chat6",
+      interfaceType: "openai-chat-completions",
+      baseURL: "https://example.invalid/v1",
+      apiKey: "sk-test",
+      fetch: (async (_input, init) => {
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return sse([{ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }] }, "[DONE]"]);
+      }) as typeof fetch,
+    });
+    await collect(chat, request({
+      model: "gpt-6.3",
+      serviceTier: "fast",
+      messages: [{ id: "u2", role: "user", createdAt: at(0), content: [{ type: "audio", mediaType: "audio/wav", data: "BBB" }] }],
+    }));
+    expect(bodies.at(-1)).toMatchObject({ service_tier: "fast" });
+    expect((bodies.at(-1)?.messages as Array<Record<string, unknown>>).at(-1)?.content).toEqual([
+      { type: "input_audio", input_audio: { data: "BBB", format: "wav" } },
+    ]);
+  });
+});
+
+describe("LLMApiProvider persistent reasoning", () => {
+  it("openai-responses 后台 create/wait：clock/deadline/background 下发，最终 output 映射为事件", async () => {
+    const requests: Array<{ method: string; url: string; body?: Record<string, unknown> }> = [];
+    const completed = {
+      id: "resp_1",
+      object: "response",
+      status: "completed",
+      model: "gpt-6.3",
+      service_tier: "fast",
+      output: [
+        { type: "reasoning", id: "rs_1", content: [{ type: "reasoning_text", text: "想" }] },
+        { type: "message", id: "msg_1", phase: "final_answer", role: "assistant", content: [{ type: "output_text", text: "答" }] },
+        { type: "function_call", id: "fc_1", call_id: "call_1", name: "bash", arguments: "{\"cmd\":\"ls\"}" },
+      ],
+      usage: { input_tokens: 10, output_tokens: 2, input_tokens_details: { cached_tokens: 3 } },
+    };
+    const provider = new LLMApiProvider({
+      name: "persistent",
+      interfaceType: "openai-responses",
+      baseURL: "https://example.invalid/v1",
+      apiKey: "sk-test",
+      fetch: (async (input, init) => {
+        const method = init?.method ?? "GET";
+        requests.push({
+          method,
+          url: String(input),
+          ...(init?.body ? { body: JSON.parse(String(init.body)) as Record<string, unknown> } : {}),
+        });
+        return Response.json(completed);
+      }) as typeof fetch,
+    });
+    const events = await collect(provider, request({
+      model: "gpt-6.3",
+      persistentReasoning: "24h",
+      serviceTier: "fast",
+      messages: [message("u1", "user", "hi")],
+    }));
+    const create = requests.find((item) => item.method === "POST");
+    expect(create?.url).toBe("https://example.invalid/v1/responses");
+    expect(create?.body).toMatchObject({
+      background: true,
+      stream: false,
+      service_tier: "fast",
+      reasoning: { experimental: { persistent: { deadline: "24h" } } },
+    });
+    expect(create?.body?.reasoning).not.toHaveProperty("effort");
+    expect(create?.body?.tools).toEqual(expect.arrayContaining([{ type: "clock" }]));
+    expect(events.filter((event) => event.type === "server_tool").map((event) => event.phase)).toEqual(["start", "end"]);
+    expect(events.find((event) => event.type === "thinking_end")).toMatchObject({ text: "想" });
+    expect(events.find((event) => event.type === "text_end")).toMatchObject({ text: "答" });
+    expect(events.find((event) => event.type === "tool_call")).toMatchObject({ id: "call_1", name: "bash", input: { cmd: "ls" } });
+    expect(events.find((event) => event.type === "usage")).toEqual({ type: "usage", inputTokens: 7, outputTokens: 2, cacheRead: 3, cacheWrite: 0 });
+    expect(events.at(-1)).toEqual({ type: "done", stopReason: "tool_use", serviceTier: "fast" });
+  });
+});

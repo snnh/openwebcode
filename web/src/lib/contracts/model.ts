@@ -1,4 +1,4 @@
-export type ModelModality = "text" | "image" | "video";
+export type ModelModality = "text" | "image" | "video" | "audio";
 
 export interface ModelCapabilities {
   /** Input modalities accepted by the model. */
@@ -17,6 +17,14 @@ export interface ModelCapabilities {
    * 各端点的思考参数 key 形态）、extended/adaptive（Anthropic 路径）；未声明时 openai 兼容
    * 只发 effort、anthropic 按模型名推断。空串 = 保存时显式清除声明。 */
   thinkingStyle?: "thinking" | "enable_thinking" | "effort_only" | "fixed" | "extended" | "adaptive" | "";
+  /** OpenAI 协议 service_tier 可选值（fast/priority/ultrafast 或自定义）。 */
+  serviceTiers?: string[];
+  /** Responses reasoning.mode 可选值（standard/pro）。 */
+  reasoningModes?: Array<"standard" | "pro">;
+  /** Responses beta：允许持久思考（24h + hosted clock）。 */
+  persistentReasoning?: boolean;
+  /** Responses：允许后台任务。 */
+  background?: boolean;
 }
 
 export interface ModelProfile {

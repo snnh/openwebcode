@@ -32,10 +32,14 @@ const PREFIXES: Array<[string, ModelMetadata]> = [
   // 默认关闭（用户明确要求「加密默认关闭」）；reasoningContent 关闭（官方 OpenAI 用
   // encrypted_content 机制，纯文本 reasoning_content 回带不适用）。思考方式 effort_only
   // （官方 OpenAI 无 thinking 开关，用 reasoning_effort 调节；gpt-4.1/4o/4 旧模型不启思考）。
+  // GPT-6.x：Responses 现役；6.3 Astra 支持音频输入、Fast/priority 与 persistent reasoning
+  // （24h），6.2 Sol 额外支持 Pro reasoning。pro/audio/persistent 仍需用户显式选择。
+  ["gpt-6.3", { contextWindow: 1_050_000, capabilities: caps({ modalities: ["text", "image", "audio"], reasoningContent: false, effort: ["low", "medium", "high", "xhigh", "max"], thinkingStyle: "effort_only", serviceTiers: ["fast", "priority"], reasoningModes: ["standard"], persistentReasoning: true, background: true }) }],
+  ["gpt-6.2", { contextWindow: 1_000_000, capabilities: caps({ modalities: ["text", "image", "audio"], reasoningContent: false, effort: ["low", "medium", "high", "xhigh", "max"], thinkingStyle: "effort_only", serviceTiers: ["fast", "priority", "ultrafast"], reasoningModes: ["standard", "pro"] }) }],
+  ["gpt-5", { contextWindow: 400_000, capabilities: caps({ modalities: ["text", "image"], reasoningContent: false, effort: ["minimal", "low", "medium", "high"], thinkingStyle: "effort_only" }) }],
   ["gpt-4.1", { contextWindow: 1_000_000, capabilities: caps({ modalities: ["text", "image"], reasoningContent: false, thinkingStyle: "effort_only" }) }],
   ["gpt-4o", { contextWindow: 128_000, capabilities: caps({ modalities: ["text", "image"], reasoningContent: false, thinkingStyle: "effort_only" }) }],
   ["gpt-4", { contextWindow: 128_000, capabilities: caps({ modalities: ["text", "image"], reasoningContent: false, thinkingStyle: "effort_only" }) }],
-  ["gpt-5", { contextWindow: 400_000, capabilities: caps({ modalities: ["text", "image"], reasoningContent: false, effort: ["minimal", "low", "medium", "high"], thinkingStyle: "effort_only" }) }],
   ["o1", { contextWindow: 200_000, capabilities: caps({ modalities: ["text", "image"], reasoningContent: false, effort: ["low", "medium", "high"], thinkingStyle: "effort_only" }) }],
   ["o3", { contextWindow: 200_000, capabilities: caps({ modalities: ["text", "image"], reasoningContent: false, effort: ["low", "medium", "high"], thinkingStyle: "effort_only" }) }],
   ["o4", { contextWindow: 200_000, capabilities: caps({ modalities: ["text", "image"], reasoningContent: false, effort: ["low", "medium", "high"], thinkingStyle: "effort_only" }) }],
@@ -72,7 +76,7 @@ const PREFIXES: Array<[string, ModelMetadata]> = [
   ["qwen", { contextWindow: 256_000, capabilities: caps({ modalities: ["text", "image"], thinking: ["enabled", "disabled"], effort: ["low", "medium", "high", "xhigh", "max"], thinkingStyle: "enable_thinking" }) }],
   // gemini：3.x 系列官方 1M 上下文（含 gemini-3.7-flash）；多模态输入；思考 level 经
   // thinkingStyle 未声明处理（OpenAI 兼容层参数各异，只发 effort 由端点决定）
-  ["gemini", { contextWindow: 1_000_000, capabilities: caps({ modalities: ["text", "image", "video"], effort: ["minimal", "low", "medium", "high"] }) }],
+  ["gemini", { contextWindow: 1_000_000, capabilities: caps({ modalities: ["text", "image", "video", "audio"], effort: ["minimal", "low", "medium", "high"] }) }],
 ];
 
 const FALLBACK_METADATA: ModelMetadata = {

@@ -27,6 +27,14 @@ export function ModelCapabilityBadges({ capabilities, empty = "dash" }: {
       </span>,
     );
   }
+  if (capabilities.modalities.includes("audio")) {
+    badges.push(
+      <span className="pill small accent" key="audio-input" title={t("音频输入", "Audio input")}>
+        <Icon name="audio" size={11} />
+        {t("音频输入", "Audio in")}
+      </span>,
+    );
+  }
   if (capabilities.imageOutput) {
     badges.push(
       <span className="pill small ok" key="image-output" title={t("图片输出", "Image output")}>

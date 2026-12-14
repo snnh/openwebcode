@@ -6,6 +6,7 @@
 
 ### 新功能
 
+- **`@snnh/llm-api` 0.4.1 适配**：依赖升级到 `1ef5cef`（v0.4.1）。模型目录可声明 OpenAI `service_tier` 白名单、Responses `reasoning.mode`（standard/pro）、音频输入模态与 persistent reasoning/background 能力；输入区模型弹层新增服务层级、Pro 推理模式与「持续思考（24h）」开关，配置按会话持久化并在下一轮生效。OpenAI Chat/Responses 请求会按模型声明透传 `service_tier` / `reasoning.mode`；`read_media` 支持音频（wav/mp3/m4a 等），按端点能力投递为 Chat `input_audio`、Responses `input_audio` 或 Gemini `inlineData`，Anthropic 明确拒绝。持续思考走 `llm.responses.create/wait` 后台生命周期（自动注入 clock 与 24h deadline），与 effort/Pro mode 互斥；后台任务以「background」活动标签展示，完成后再回放最终文本/思考/工具调用。`done` 事件补带上游实际 `service_tier`。
 - **Timeline 任务树（实验性）**：新增官方 `timeline` 扩展（默认关闭）。启用后 Agent 通过 `timeline_tree` / `timeline_tasks` / `timeline_pull` / `timeline_read` 维护跨轮任务树与加权进度，`todo_write` 默认由任务树替代；底部面板新增「时间线」页签，输入框上方显示分段进度条，工具更新后在对话内显示进度卡。计划按会话持久化到 `timeline.json`，支持建树、选树、删除树、任务修订历史与优先级；底部面板可直接新增根/子任务，在任务详情中调整标题、状态、优先级与权重，并移除任务（默认隐藏、保留修订历史）；支持编辑任务树标题/描述、报告历史整理，以及包含历史/评论/报告的完整 JSON 导出与覆盖导入；配置快速模型后可在面板中手动生成 Markdown 进度报告，也可按 `reportIntervalMinutes` 在 run 结束后节流生成自动报告；任务级/任务树级评论与 Agent 回复（`timeline_reply`）会进入下一轮上下文。
 
 ## [1.20.5] - 2026-12-13

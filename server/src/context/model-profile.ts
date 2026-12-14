@@ -2,7 +2,7 @@ import type { ChatMessage } from "../sessions/types.js";
 import { lookupModelMetadata } from "./model-metadata.js";
 
 export type Currency = "USD" | "CNY";
-export type ModelModality = "text" | "image" | "video";
+export type ModelModality = "text" | "image" | "video" | "audio";
 export type ThinkingMode = "adaptive" | "enabled" | "disabled";
 export type EffortLevel = "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 /** 思考方式声明（模型目录可编辑；内置按已知模型族设默认）：
@@ -14,6 +14,8 @@ export type EffortLevel = "minimal" | "low" | "medium" | "high" | "xhigh" | "max
  * - adaptive：Anthropic thinking:{type:"adaptive"}，effort 控制深度（claude 4.6+、国产 anthropic）
  * 未声明：openai 兼容路径只发 effort（不建思考开关）；anthropic 路径按模型名推断。 */
 export type ThinkingStyle = "thinking" | "enable_thinking" | "effort_only" | "fixed" | "extended" | "adaptive";
+/** OpenAI Responses 推理模式：standard / pro。 */
+export type ReasoningMode = "standard" | "pro";
 
 /** Prices are integer micro-units of the source currency per million tokens. */
 export interface ModelPricing {
@@ -40,6 +42,14 @@ export interface ModelCapabilities {
   /** 思考方式（见 ThinkingStyle 注释）；未声明时 openai 兼容路径只发 effort、
    * anthropic 路径按模型名推断（claude 4.6+ / 国产 = adaptive，claude 4.5 及以前 = extended）。 */
   thinkingStyle?: ThinkingStyle;
+  /** OpenAI 协议 service_tier 可选值（fast/priority/ultrafast 或自定义）；空/未声明 = 不提供。 */
+  serviceTiers?: readonly string[];
+  /** Responses reasoning.mode 可选值；空/未声明 = 不提供 Pro 模式。 */
+  reasoningModes?: readonly ReasoningMode[];
+  /** Responses beta：允许持久思考（24h deadline + hosted clock，走后台任务）。 */
+  persistentReasoning?: boolean;
+  /** Responses：允许后台任务（llm.responses.*）。 */
+  background?: boolean;
 }
 
 export interface ModelProfile {
@@ -59,6 +69,8 @@ export function listModelProfiles(): ModelProfile[] {
       modalities: [...profile.capabilities.modalities],
       thinking: [...profile.capabilities.thinking],
       effort: [...profile.capabilities.effort],
+      ...(profile.capabilities.serviceTiers ? { serviceTiers: [...profile.capabilities.serviceTiers] } : {}),
+      ...(profile.capabilities.reasoningModes ? { reasoningModes: [...profile.capabilities.reasoningModes] } : {}),
     },
   }));
 }
@@ -143,8 +155,9 @@ export const IMAGE_TOKEN_ESTIMATE = 1200;
  * 图片按固定定额；视频各端点按帧率/时长计费差异巨大，按 ~1 token / KB 原始字节
  * （base64 长度 ×3/4 还原）给一个保守量级，下限 256（短视频帧抽取也有基础开销）。
  */
-export function estimateMediaTokens(media: { type: "image" | "video"; data?: string }): number {
+export function estimateMediaTokens(media: { type: "image" | "video" | "audio"; data?: string }): number {
   if (media.type === "image") return IMAGE_TOKEN_ESTIMATE;
+  // 音频按时长计费，但本地只有 base64 长度；按 ~1 token/KB 给保守量级，下限 256。
   return Math.max(256, Math.ceil(((media.data?.length ?? 0) * 3) / 4 / 1024));
 }
 
@@ -152,7 +165,7 @@ export function estimateMessageTokens(messages: ChatMessage[]): number {
   let total = 0;
   for (const message of messages) {
     for (const block of message.content) {
-      if (block.type === "image" || block.type === "video") total += estimateMediaTokens(block);
+      if (block.type === "image" || block.type === "video" || block.type === "audio") total += estimateMediaTokens(block);
       else if (block.type === "tool_call") total += estimateTokens(JSON.stringify(block.input)) + 8;
       else if (block.type === "tool_result") {
         total += estimateTokens(block.content);

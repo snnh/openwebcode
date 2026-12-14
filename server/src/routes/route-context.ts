@@ -7,7 +7,7 @@ import type { EventBus } from "../events/event-bus.js";
 import type { ProviderRegistry } from "../providers/provider.js";
 import type { PricingCatalog, SyncResult } from "../cost/pricing-catalog.js";
 import type { ExchangeRateService } from "../cost/exchange-rate.js";
-import type { Currency, EffortLevel, ModelModality, ModelPricing, ModelProfile, ThinkingMode, ThinkingStyle } from "../context/model-profile.js";
+import type { Currency, EffortLevel, ModelModality, ModelPricing, ModelProfile, ReasoningMode, ThinkingMode, ThinkingStyle } from "../context/model-profile.js";
 import type { CatalogModel, ModelRegistry } from "../context/model-registry.js";
 import type { SettingsService } from "../settings-service.js";
 import { ManagedWorkspaceSyncError } from "../snapshots/managed-sync.js";
@@ -68,6 +68,12 @@ export interface SessionConfigBody {
   model?: string;
   thinking?: ThinkingMode | null;
   effort?: EffortLevel | null;
+  /** OpenAI 协议 service_tier；null 清除。仅模型目录声明且端点支持时生效。 */
+  serviceTier?: string | null;
+  /** Responses reasoning.mode；null 清除。仅模型目录声明 Pro 模式时生效。 */
+  reasoningMode?: ReasoningMode | null;
+  /** Responses 持续思考（24h 后台）；null/false 清除。 */
+  persistentReasoning?: boolean | null;
   agentMode?: "plan" | "code" | "goal";
   permissionMode?: PermissionMode;
   sandboxMode?: SandboxMode;
@@ -106,10 +112,13 @@ export interface BudgetBody {
   maxSessionCost?: { amount: string; currency?: Currency | "RMB" } | null;
 }
 
-export const MODEL_MODALITIES: readonly ModelModality[] = ["text", "image", "video"];
+export const MODEL_MODALITIES: readonly ModelModality[] = ["text", "image", "video", "audio"];
 export const THINKING_MODES: readonly ThinkingMode[] = ["adaptive", "enabled", "disabled"];
 export const EFFORT_LEVELS: readonly EffortLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 export const THINKING_STYLES: readonly ThinkingStyle[] = ["thinking", "enable_thinking", "effort_only", "fixed", "extended", "adaptive"];
+export const REASONING_MODES: readonly ReasoningMode[] = ["standard", "pro"];
+/** service tier 允许自定义字符串；限长、拒绝空白/控制字符。 */
+export const SERVICE_TIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 /** files/raw 预览的扩展名 -> MIME 白名单（其余 415）。 */
 export const RAW_PREVIEW_MIME: Record<string, string> = {
   png: "image/png",

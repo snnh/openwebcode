@@ -260,6 +260,9 @@ function toAnthropicMessages(messages: ChatMessage[], breakpoints: ReadonlySet<s
       // 过滤后为空则跳过整条（与上方全孤儿 tool 分支同款处理）。
       const userContent = message.content.flatMap((block): Anthropic.ContentBlockParam[] => {
         if (block.type === "text") return block.text ? [{ type: "text" as const, text: block.text }] : [];
+        if (block.type === "audio") {
+          throw new ProviderError("invalid_request", "Anthropic Messages does not support audio input", false);
+        }
         // ref 形态（chat 落盘图）由调用方内联为 data 后才进 provider；缺 data 的块跳过
         if (block.type === "image" && block.data) {
           return [{

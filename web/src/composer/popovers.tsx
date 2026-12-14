@@ -265,7 +265,7 @@ export const EFFORT_LABEL: Record<string, [string, string]> = {
 
 /** 模型 + 思考程度合并弹层：模型按供应商分组（可折叠），底部固定区为能力徽章 + 思考开关/程度滑块 + 「更多模型…」。
  *  disabled 由调用方控制；运行中不禁用——服务端允许热切模型/思考档，主循环下一 turn 生效。 */
-export function ModelMenu({ current, selectableModels, selectionUnavailable, effortLevels, showEffortSlider, thinkingOn, currentEffort, defaultOnValue, thinkingBadge, thinkingControlSupported, disabled = false, onSelectModel, onSelectThinking, onOpenModelSettings, capabilities }: {
+export function ModelMenu({ current, selectableModels, selectionUnavailable, effortLevels, showEffortSlider, thinkingOn, currentEffort, defaultOnValue, thinkingBadge, thinkingControlSupported, currentServiceTier, currentReasoningMode, persistentReasoning, disabled = false, onSelectModel, onSelectThinking, onSelectServiceTier, onSelectReasoningMode, onTogglePersistentReasoning, onOpenModelSettings, capabilities }: {
   current: { provider: string; model: string };
   selectableModels: ModelProfile[];
   /** 当前会话模型不在可用清单中（provider 未配置等）：顶部固定展示一条选中态 */
@@ -280,9 +280,18 @@ export function ModelMenu({ current, selectableModels, selectionUnavailable, eff
   defaultOnValue: string;
   thinkingBadge?: [string, string] | undefined;
   thinkingControlSupported: boolean;
+  currentServiceTier?: string | undefined;
+  currentReasoningMode?: "standard" | "pro" | undefined;
+  /** 当前会话是否启用 Responses 持续思考（24h 后台）。 */
+  persistentReasoning?: boolean;
   disabled?: boolean;
   onSelectModel(item: ModelProfile): void;
   onSelectThinking(value: string): void;
+  /** OpenAI service_tier 选择；null = 不指定。 */
+  onSelectServiceTier(value: string | null): void;
+  /** Responses reasoning.mode 选择；null = standard/不指定。 */
+  onSelectReasoningMode(value: "standard" | "pro" | null): void;
+  onTogglePersistentReasoning(checked: boolean): void;
   onOpenModelSettings(): void;
   capabilities?: ModelCapabilities | undefined;
 }): ReactElement {
@@ -425,6 +434,53 @@ export function ModelMenu({ current, selectableModels, selectionUnavailable, eff
             </div>
             )}
           </div>
+          {(capabilities?.serviceTiers?.length || capabilities?.reasoningModes?.length || capabilities?.persistentReasoning) ? (
+            <div className="popover-section popover-advanced">
+              {capabilities?.serviceTiers?.length ? (
+                <label className="popover-select-row">
+                  <span className="popover-section-label">{t("服务层级", "Service tier")}</span>
+                  <select
+                    className="input"
+                    aria-label={t("服务层级", "Service tier")}
+                    value={capabilities.serviceTiers.includes(currentServiceTier ?? "") ? currentServiceTier ?? "" : ""}
+                    onChange={(event) => onSelectServiceTier(event.target.value || null)}
+                  >
+                    <option value="">{t("默认", "Default")}</option>
+                    {capabilities.serviceTiers.map((tier) => <option key={tier} value={tier}>{tier}</option>)}
+                  </select>
+                </label>
+              ) : null}
+              {capabilities?.reasoningModes?.length ? (
+                <label className="popover-select-row">
+                  <span className="popover-section-label">{t("推理模式", "Reasoning mode")}</span>
+                  <select
+                    className="input"
+                    aria-label={t("推理模式", "Reasoning mode")}
+                    value={currentReasoningMode ?? ""}
+                    disabled={persistentReasoning}
+                    onChange={(event) => onSelectReasoningMode(event.target.value === "" ? null : event.target.value as "standard" | "pro")}
+                  >
+                    <option value="">{t("默认", "Default")}</option>
+                    {capabilities.reasoningModes.map((mode) => <option key={mode} value={mode}>{mode === "pro" ? "Pro" : "Standard"}</option>)}
+                  </select>
+                </label>
+              ) : null}
+              {capabilities?.persistentReasoning ? (
+                <label className="popover-check-row" title={t("24 小时持续思考；后台长任务，可能显著增加 token 与费用", "24h persistent reasoning; background long-running job that may substantially increase tokens and cost")}>
+                  <span className="popover-section-label">{t("持续思考（24h）", "Persistent reasoning (24h)")}</span>
+                  <span className={`toggle-switch${persistentReasoning ? " on" : ""}`}>
+                    <input
+                      type="checkbox"
+                      checked={persistentReasoning === true}
+                      aria-label={t("持续思考（24h）", "Persistent reasoning (24h)")}
+                      onChange={(event) => onTogglePersistentReasoning(event.target.checked)}
+                    />
+                    <span className="toggle-knob" aria-hidden />
+                  </span>
+                </label>
+              ) : null}
+            </div>
+          ) : null}
           <div className="popover-section popover-footer">
             <button type="button" className="popover-more" onClick={() => { onOpenModelSettings(); setOpen(false); }}>
               {t("更多模型…", "More models…")}

@@ -12,6 +12,12 @@ export interface Session {
   model: string;
   thinking?: "adaptive" | "enabled" | "disabled";
   effort?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+  /** OpenAI 协议 service_tier（仅在模型目录声明且端点支持时生效）。 */
+  serviceTier?: string;
+  /** Responses reasoning.mode（standard/pro；仅在模型目录声明 Pro 时生效）。 */
+  reasoningMode?: "standard" | "pro";
+  /** Responses 持续思考（24h 后台任务；仅模型声明 persistentReasoning 时可用）。 */
+  persistentReasoning?: boolean;
   agentMode?: "plan" | "code" | "goal";
   permissionMode?: PermissionMode;
   sandboxMode?: SandboxMode;

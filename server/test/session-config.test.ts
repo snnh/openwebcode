@@ -34,6 +34,7 @@ describe("session model config", () => {
       await sessions.initialize();
       const providers = new ProviderRegistry();
       providers.register({ name: "anthropic", async *streamChat() { yield { type: "done", stopReason: "end_turn" }; } });
+      providers.register({ name: "openai", interfaceType: "openai-responses", async *streamChat() { yield { type: "done", stopReason: "end_turn" }; } });
       const pricing = new PricingCatalog(path.join(root, "pricing.json"));
       await pricing.initialize();
       const flags = { running: false, shellPending: false, disposedShells: [] as string[] };
@@ -69,6 +70,25 @@ describe("session model config", () => {
         // 切回未声明模型：继承的 thinking 保留
         await put(session.id, { model: "deepseek-chat" });
         expect(await sessions.get(session.id)).toMatchObject({ model: "deepseek-chat", thinking: "enabled" });
+        // OpenAI 0.4：service_tier / reasoning.mode 必须由模型目录声明；切换模型时清除不兼容值
+        expect((await put(session.id, { provider: "openai", model: "gpt-6.3", serviceTier: "fast" })).statusCode).toBe(200);
+        expect(await sessions.get(session.id)).toMatchObject({ model: "gpt-6.3", serviceTier: "fast" });
+        expect((await put(session.id, { serviceTier: "ultrafast" })).statusCode).toBe(400);
+        expect((await put(session.id, { reasoningMode: "pro" })).statusCode).toBe(400);
+        expect((await put(session.id, { model: "gpt-6.2", reasoningMode: "pro" })).statusCode).toBe(200);
+        expect(await sessions.get(session.id)).toMatchObject({ model: "gpt-6.2", serviceTier: "fast", reasoningMode: "pro" });
+        await put(session.id, { model: "gpt-5" });
+        expect(await sessions.get(session.id)).not.toHaveProperty("serviceTier");
+        expect(await sessions.get(session.id)).not.toHaveProperty("reasoningMode");
+        // 持续思考：需要模型声明 + Responses 端点；与 effort/Pro 互斥；切到不支持模型时清除
+        expect((await put(session.id, { model: "gpt-6.3", effort: "low", persistentReasoning: true })).statusCode).toBe(400);
+        expect((await put(session.id, { model: "gpt-6.3", reasoningMode: "standard", persistentReasoning: true })).statusCode).toBe(200);
+        expect(await sessions.get(session.id)).toMatchObject({ model: "gpt-6.3", persistentReasoning: true });
+        await put(session.id, { model: "gpt-6.2" });
+        expect(await sessions.get(session.id)).not.toHaveProperty("persistentReasoning");
+        // reasoning.mode 只在 Responses 端点开放
+        expect((await put(session.id, { provider: "anthropic", model: "gpt-6.2", reasoningMode: "standard" })).statusCode).toBe(400);
+        await put(session.id, { provider: "openai", model: "gpt-6.2" });
         // review 权限档与审核模型：无清除语义，后续 PUT 不带 reviewModel 时保留旧值
         expect((await put(session.id, { permissionMode: "review", reviewModel: "fast" })).json()).toMatchObject({ permissionMode: "review", reviewModel: "fast" });
         await put(session.id, { reviewModel: "main" }); expect((await put(session.id, { permissionMode: "ask" })).statusCode).toBe(200);

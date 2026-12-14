@@ -126,7 +126,7 @@ export function measureFragment(message: ChatMessage): { tokens: number; segment
   let total = 4;
   segments[roleBucket] += 4;
   for (const block of message.content) {
-    if (block.type === "image" || block.type === "video") {
+    if (block.type === "image" || block.type === "video" || block.type === "audio") {
       const tokens = estimateMediaTokens(block);
       total += tokens;
       segments[roleBucket] += tokens;

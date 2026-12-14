@@ -5,7 +5,7 @@
  * thoughtSignature、工具结果媒体与中断补位都需要按 OWC 的持久化形状处理；
  * llm-api 负责认证、URL、超时、SSE 解析与事件归一。
  */
-import type { ChatMessage, ImageContent, VideoContent } from "../sessions/types.js";
+import type { AudioContent, ChatMessage, ImageContent, VideoContent } from "../sessions/types.js";
 import { ProviderError } from "./provider-error.js";
 import type { ProviderTool, StreamChatRequest } from "./provider.js";
 import { collectToolMedia, type ToolMediaItem } from "./tool-result-media.js";
@@ -73,7 +73,7 @@ function mediaParts(media: readonly ToolMediaItem[]): Record<string, unknown>[] 
   ];
 }
 
-function inlineMedia(block: ImageContent | VideoContent): Record<string, unknown> | undefined {
+function inlineMedia(block: ImageContent | VideoContent | AudioContent): Record<string, unknown> | undefined {
   return typeof block.data === "string" && block.data.length > 0
     ? { inlineData: { mimeType: block.mediaType, data: block.data } }
     : undefined;
@@ -160,7 +160,7 @@ function buildContents(messages: readonly ChatMessage[], providerName: string | 
       for (const block of message.content) {
         if (block.type === "text") {
           if (block.text) parts.push({ text: block.text });
-        } else if (block.type === "image" || block.type === "video") {
+        } else if (block.type === "image" || block.type === "video" || block.type === "audio") {
           const part = inlineMedia(block);
           if (part) parts.push(part);
         }
@@ -183,7 +183,7 @@ function buildContents(messages: readonly ChatMessage[], providerName: string | 
         const signature = replayTextSignature(block.textSignature);
         if (!block.text && !signature) continue;
         parts.push({ text: block.text, ...(signature ? { thoughtSignature: signature } : {}) });
-      } else if (block.type === "image" || block.type === "video") {
+      } else if (block.type === "image" || block.type === "video" || block.type === "audio") {
         const part = inlineMedia(block);
         if (part) parts.push(part);
       } else if (block.type === "tool_call") {

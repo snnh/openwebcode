@@ -1,4 +1,4 @@
-import type { ChatMessage, ImageContent, TextContent, ThinkingContent, ToolCallContent } from "../sessions/types.js";
+import type { AudioContent, ChatMessage, ImageContent, TextContent, ThinkingContent, ToolCallContent } from "../sessions/types.js";
 import { readSseData, DEFAULT_STREAM_IDLE_TIMEOUT_MS } from "./openai-compatible-provider.js";
 import { normalizeProviderError, ProviderError } from "./provider-error.js";
 import { parseReasoningSignature, parseWebSearchCallSignature, encodeTextSignatureV1, parseTextSignature, deriveMessageItemId } from "./responses-replay.js";
@@ -104,6 +104,8 @@ export function buildOpenAIResponsesBody(
   const reasoningSummary = request.reasoningContent ?? (options.reasoningContent !== false);
   const reasoning: Record<string, unknown> = {};
   if (options.reasoningEffort !== false && request.effort) reasoning.effort = request.effort;
+  // reasoning.mode（Pro 模式）与 effort 独立；仅模型声明后由路由下发。
+  if (request.reasoningMode) reasoning.mode = request.reasoningMode;
   // 思考关闭按声明分发：thinking 型（deepseek 等）→ reasoning.effort:"none"（Responses 无
   // thinking 开关语法，none 禁用思考模式）；fixed 用户显式选择仍尝试发送；其余无表达不发。
   // 值不设限：effort 值原样（含映射前值），key 由模型目录声明决定。
@@ -136,6 +138,7 @@ export function buildOpenAIResponsesBody(
     // 此时不下发，避免 400；非推理请求按请求级配置透传
     ...(request.effort === undefined && request.temperature !== undefined ? { temperature: request.temperature } : {}),
     ...(request.effort === undefined && request.topP !== undefined ? { top_p: request.topP } : {}),
+    ...(request.serviceTier ? { service_tier: request.serviceTier } : {}),
     ...(Object.keys(reasoning).length > 0 ? { reasoning } : {}),
     ...(request.tools.length > 0 || request.serverWebSearch === true
       ? {
@@ -709,15 +712,18 @@ function toResponsesInput(
   const emitted = new Set<string>();
   for (const message of messages) {
     if (message.role === "user") {
-      // dsh 口径：用户内容恒为 parts 数组，按原始块序（text → input_text；image → input_image）
-      // 空 text 块丢弃（纯附件的历史消息可能留空串）：仅当有其它块时跳过，避免下发空 input_text。
+      // dsh 口径：用户内容恒为 parts 数组，按原始块序（text → input_text；image → input_image；
+      // audio → input_audio）。空 text 块丢弃（纯附件的历史消息可能留空串）：仅当有其它块时跳过。
       const content = message.content
-        .filter((block): block is TextContent | (ImageContent & { data: string }) =>
-          (block.type === "text" && Boolean(block.text)) || (block.type === "image" && typeof block.data === "string"))
+        .filter((block): block is TextContent | (ImageContent & { data: string }) | (AudioContent & { data: string }) =>
+          (block.type === "text" && Boolean(block.text))
+          || ((block.type === "image" || block.type === "audio") && typeof block.data === "string"))
         .map((block) =>
           block.type === "text"
             ? { type: "input_text", text: sanitizeSurrogates(block.text) }
-            : { type: "input_image", detail: "auto", image_url: `data:${block.mediaType};base64,${block.data}` },
+            : block.type === "image"
+              ? { type: "input_image", detail: "auto", image_url: `data:${block.mediaType};base64,${block.data}` }
+              : { type: "input_audio", audio_url: `data:${block.mediaType};base64,${block.data}` },
         );
       if (content.length === 0) continue;
       result.push({ role: "user", content });

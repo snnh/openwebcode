@@ -8,7 +8,7 @@ import { updateEvictionPolicy, type ContextPolicyUpdate } from "../extensions/co
 import { IndexBuildingError, IndexUnavailableError } from "../index/index-manager.js";
 import { errorMessage } from "../error-utils.js";
 import {
-  THINKING_MODES, EFFORT_LEVELS,
+  THINKING_MODES, EFFORT_LEVELS, REASONING_MODES, SERVICE_TIER,
   type SessionConfigBody, type BudgetBody,
 } from "./route-context.js";
 import type { RouteContext } from "./route-context.js";
@@ -41,7 +41,7 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
     // 本轮的工具面或执行策略，仍须空闲时改。
     const running = agent.isRunning(request.params.id);
     if (running) {
-      const RUNTIME_CONFIG_KEYS = new Set(["permissionMode", "reviewModel", "provider", "model", "thinking", "effort"]);
+      const RUNTIME_CONFIG_KEYS = new Set(["permissionMode", "reviewModel", "provider", "model", "thinking", "effort", "serviceTier", "reasoningMode", "persistentReasoning"]);
       const keys = Object.keys(request.body ?? {});
       if (keys.some((key) => !RUNTIME_CONFIG_KEYS.has(key))) {
         return reply.code(409).send({ error: "Session is running; update its config when it is idle" });
@@ -56,6 +56,12 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
     const effortExplicit = Boolean(request.body && Object.prototype.hasOwnProperty.call(request.body, "effort"));
     const requestedThinking = thinkingExplicit ? request.body.thinking ?? undefined : session.thinking;
     const requestedEffort = effortExplicit ? request.body.effort ?? undefined : session.effort;
+    const serviceTierExplicit = Boolean(request.body && Object.prototype.hasOwnProperty.call(request.body, "serviceTier"));
+    const reasoningModeExplicit = Boolean(request.body && Object.prototype.hasOwnProperty.call(request.body, "reasoningMode"));
+    const requestedServiceTier = serviceTierExplicit ? request.body.serviceTier ?? undefined : session.serviceTier;
+    const requestedReasoningMode = reasoningModeExplicit ? request.body.reasoningMode ?? undefined : session.reasoningMode;
+    const persistentReasoningExplicit = Boolean(request.body && Object.prototype.hasOwnProperty.call(request.body, "persistentReasoning"));
+    const requestedPersistentReasoning = persistentReasoningExplicit ? request.body.persistentReasoning === true : session.persistentReasoning === true;
     // 能力数组为空 = 未声明：放行全部合法枚举（新模型默认支持思考，UI 全开可选）；
     // 数组非空 = 已声明：维持白名单 400。非法枚举值一律 400。
     const thinkingDeclared = profile.capabilities.thinking.length > 0;
@@ -72,6 +78,55 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
     if (effortExplicit && requestedEffort !== undefined && effortDeclared && !profile.capabilities.effort.includes(requestedEffort)) {
       return reply.code(400).send({ error: `Model ${model} does not support effort ${requestedEffort}` });
     }
+    // service_tier / reasoning.mode 是 @snnh/llm-api 0.4 的 OpenAI 协议能力：必须由模型目录
+    // 显式声明；未声明或端点协议不匹配时拒绝显式请求，继承值则静默清除（切换到不支持模型）。
+    const providerInterface = providers.get(provider)?.interfaceType;
+    if (requestedServiceTier !== undefined && (typeof requestedServiceTier !== "string" || !SERVICE_TIER.test(requestedServiceTier))) {
+      return reply.code(400).send({ error: "serviceTier must match [A-Za-z0-9][A-Za-z0-9._:-]{0,63}" });
+    }
+    const declaredServiceTiers = profile.capabilities.serviceTiers ?? [];
+    if (serviceTierExplicit && requestedServiceTier !== undefined) {
+      if (providerInterface !== "openai-responses" && providerInterface !== "openai-chat-completions") {
+        return reply.code(400).send({ error: `Provider ${provider} does not support serviceTier` });
+      }
+      if (!declaredServiceTiers.includes(requestedServiceTier)) {
+        return reply.code(400).send({ error: `Model ${model} does not declare serviceTier ${requestedServiceTier}` });
+      }
+    }
+    if (requestedReasoningMode !== undefined && !(REASONING_MODES as readonly string[]).includes(requestedReasoningMode)) {
+      return reply.code(400).send({ error: "reasoningMode must be standard or pro" });
+    }
+    const declaredReasoningModes = profile.capabilities.reasoningModes ?? [];
+    if (reasoningModeExplicit && requestedReasoningMode !== undefined) {
+      if (providerInterface !== "openai-responses") {
+        return reply.code(400).send({ error: `Provider ${provider} does not support reasoningMode` });
+      }
+      if (!declaredReasoningModes.includes(requestedReasoningMode)) {
+        return reply.code(400).send({ error: `Model ${model} does not declare reasoningMode ${requestedReasoningMode}` });
+      }
+    }
+    if (request.body && request.body.persistentReasoning !== undefined && request.body.persistentReasoning !== null && typeof request.body.persistentReasoning !== "boolean") {
+      return reply.code(400).send({ error: "persistentReasoning must be a boolean" });
+    }
+    if (persistentReasoningExplicit && requestedPersistentReasoning) {
+      if (providerInterface !== "openai-responses") {
+        return reply.code(400).send({ error: `Provider ${provider} does not support persistentReasoning` });
+      }
+      if (profile.capabilities.persistentReasoning !== true) {
+        return reply.code(400).send({ error: `Model ${model} does not declare persistentReasoning` });
+      }
+    }
+    if (requestedPersistentReasoning && providerInterface === "openai-responses" && profile.capabilities.persistentReasoning === true) {
+      // 持续思考走 Responses beta 的 24h deadline，库明确禁止与 effort / Pro mode 同时使用；
+      // 用户在 UI 打开时会在同一请求清空这两个值，API 调用方也须显式清除。
+      // 继承值在切到不支持该能力的模型时静默清除，不在此处阻断模型切换。
+      if (requestedEffort !== undefined) {
+        return reply.code(400).send({ error: "persistentReasoning cannot be combined with effort" });
+      }
+      if (requestedReasoningMode === "pro") {
+        return reply.code(400).send({ error: "persistentReasoning cannot be combined with reasoningMode pro" });
+      }
+    }
     // A model/provider switch is atomic from the UI's perspective.  Preserve
     // compatible inherited reasoning settings, and automatically clear stale
     // values that the target profile cannot accept.  Explicit invalid values
@@ -82,6 +137,16 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
       : undefined;
     const effort = requestedEffort !== undefined && (!effortDeclared || profile.capabilities.effort.includes(requestedEffort))
       ? requestedEffort
+      : undefined;
+    const serviceTierSupported = providerInterface === "openai-responses" || providerInterface === "openai-chat-completions";
+    const serviceTier = serviceTierSupported && requestedServiceTier !== undefined && declaredServiceTiers.includes(requestedServiceTier)
+      ? requestedServiceTier
+      : undefined;
+    const reasoningMode = providerInterface === "openai-responses" && requestedReasoningMode !== undefined && declaredReasoningModes.includes(requestedReasoningMode)
+      ? requestedReasoningMode
+      : undefined;
+    const persistentReasoning = providerInterface === "openai-responses" && requestedPersistentReasoning && profile.capabilities.persistentReasoning === true
+      ? true
       : undefined;
     const agentMode = request.body && "agentMode" in request.body ? request.body.agentMode ?? undefined : session.agentMode;
     if (agentMode !== undefined && !["plan", "code", "goal"].includes(agentMode)) {
@@ -208,7 +273,7 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
       // WSB 的启动脚本/模式/网络只在虚拟机启动时生效，切换前先释放旧实例。
       await core.release?.(session.id);
     }
-    await sessions.updateConfig(request.params.id, { provider, model, ...(thinking ? { thinking } : {}), ...(effort ? { effort } : {}), ...(agentMode ? { agentMode } : {}), ...(snapshotMode ? { snapshotMode } : {}), ...(shellBackend ? { shellBackend } : {}), ...(pythonEnv ? { pythonEnv } : {}), ...(nodeEnv ? { nodeEnv } : {}), ...(preset !== undefined ? { preset: preset.trim() } : {}), ...(swarmEnabled === true ? { swarmEnabled: true } : {}), ...(sshCredentials === true ? { sshCredentials: true } : {}), ...(gitCredentials === true ? { gitCredentials: true } : {}), ...(reviewModel ? { reviewModel } : {}), ...(toolsAllow?.length ? { toolsAllow } : {}), ...(toolsDeny?.length ? { toolsDeny } : {}), ...(fallbackModels?.length ? { fallbackModels } : {}) });
+    await sessions.updateConfig(request.params.id, { provider, model, ...(thinking ? { thinking } : {}), ...(effort ? { effort } : {}), ...(serviceTier ? { serviceTier } : {}), ...(reasoningMode ? { reasoningMode } : {}), ...(persistentReasoning ? { persistentReasoning: true } : {}), ...(agentMode ? { agentMode } : {}), ...(snapshotMode ? { snapshotMode } : {}), ...(shellBackend ? { shellBackend } : {}), ...(pythonEnv ? { pythonEnv } : {}), ...(nodeEnv ? { nodeEnv } : {}), ...(preset !== undefined ? { preset: preset.trim() } : {}), ...(swarmEnabled === true ? { swarmEnabled: true } : {}), ...(sshCredentials === true ? { sshCredentials: true } : {}), ...(gitCredentials === true ? { gitCredentials: true } : {}), ...(reviewModel ? { reviewModel } : {}), ...(toolsAllow?.length ? { toolsAllow } : {}), ...(toolsDeny?.length ? { toolsDeny } : {}), ...(fallbackModels?.length ? { fallbackModels } : {}) });
     // 运行中热切主模型：主循环每 turn 现读会话配置，但 fallback 覆盖会遮蔽新主模型，
     // 这里打标让下一轮先丢弃覆盖（见 AgentRunner.resetModelFallbackOverride）。
     // 仅模型/provider 变化触发；只改 thinking/effort 时保留在途的 fallback 覆盖。

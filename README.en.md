@@ -144,6 +144,7 @@ The container listens on `0.0.0.0` and generates an access token on first start.
 ### 2. Models, providers, and web access
 
 - **Native support for four protocols**: Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, and Google Gemini native `generateContent` (streaming SSE, thinking configuration, `thoughtSignature` / `functionCall.id` replay in original order, and `inlineData` media results).
+- **LLM API 0.4 capabilities**: OpenAI protocols expose `service_tier` and Responses `reasoning.mode` (standard/pro), selectable from the composer model menu when declared by the model catalog; audio input can be delivered through `read_media` (Chat `input_audio`, Responses `input_audio`, Gemini `inlineData`); GPT-6.3-class models can enable 24h persistent reasoning, which uses the Responses background `create/wait` lifecycle with a hosted clock and deadline and is mutually exclusive with effort/Pro mode.
 - **Flexible routing and resilience**:
   - **Hot switching**: change the model and thinking level while running without interrupting the in-flight request; effective on the next turn.
   - **Fallback chain**: configure up to 3 fallback models. After the primary model exhausts retries on rate limits, overload, timeouts, or stream failures, the next model continues automatically (authentication, quota exhaustion, and request-shape errors do not switch).
@@ -152,7 +153,7 @@ The container listens on `0.0.0.0` and generates an access token on first start.
 - **14 web search and fetch providers**: `web_search` / `web_fetch` support Jina, Brave, Tavily, Bing, Baidu AI Search (Qianfan), SearXNG, Exa, LinkUp, Bocha, Firecrawl, ScrapingBee, ScraperAPI, ZenRows, and Custom, with independent Search/Fetch configuration. OpenAI Responses additionally supports provider-side built-in search.
 
 > [!NOTE]
-> **Protocol boundaries**: `deferLoading` is effective only for Anthropic Messages; Gemini native does not map built-in Google Search and does not use explicit prompt-cache breakpoints. Provider-side model search is supported only by OpenAI Responses.
+> **Protocol boundaries**: `deferLoading` is effective only for Anthropic Messages; Gemini native does not map built-in Google Search and does not use explicit prompt-cache breakpoints. Provider-side model search is supported only by OpenAI Responses. `service_tier` is limited to OpenAI Chat/Responses, while `reasoning.mode` and persistent reasoning are Responses-only and must be declared by the model catalog; persistent reasoning is a beta background job that may substantially increase tokens and cost.
 
 ### 3. Context governance and cost transparency
 

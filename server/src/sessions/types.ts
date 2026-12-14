@@ -47,7 +47,7 @@ export interface ToolResultContent {
   /** 工具结果附带的媒体块（read_media）：并非所有 provider 都能在 tool 角色内携带媒体，
    * 进 provider 前由各适配层按端点能力投递（anthropic 内联进 tool_result；openai 系拆出
    * 合成 user 消息；见 providers/tool-result-media.ts）。 */
-  media?: Array<ImageContent | VideoContent>;
+  media?: Array<ImageContent | VideoContent | AudioContent>;
   /** Timeline 任务更新回执：只供 UI 渲染进度卡，不进入 provider 请求。 */
   timeline?: TimelineReceipt;
 }
@@ -76,6 +76,17 @@ export interface VideoContent {
   ref?: string;
 }
 
+/**
+ * 音频块（与 ImageContent 同构；当前由 read_media 工具结果携带）。data 为 base64 内联；
+ * ref 为 sessionDir 相对落盘路径。OpenAI Chat 仅支持 wav/mp3，Responses/Gemini 支持更多格式。
+ */
+export interface AudioContent {
+  type: "audio";
+  mediaType: string;
+  data?: string;
+  ref?: string;
+}
+
 export interface WebSearchCallContent {
   type: "web_search_call";
   /** 服务端原始 item JSON（id/status/action）：回放时按文档「Pass back as-is」原样回传，
@@ -89,7 +100,7 @@ export interface WebSearchCallContent {
   provider?: string;
 }
 
-export type MessageContent = TextContent | ThinkingContent | ToolCallContent | ToolResultContent | ImageContent | VideoContent | WebSearchCallContent;
+export type MessageContent = TextContent | ThinkingContent | ToolCallContent | ToolResultContent | ImageContent | VideoContent | AudioContent | WebSearchCallContent;
 
 export interface ChatMessage {
   id: string;
@@ -181,6 +192,12 @@ export interface SessionMeta {
   fallbackModels?: FallbackModelEntry[];
   thinking?: "adaptive" | "enabled" | "disabled";
   effort?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+  /** OpenAI 协议 service_tier（仅模型目录声明且端点支持时下发）。 */
+  serviceTier?: string;
+  /** OpenAI Responses reasoning.mode（仅模型目录声明 Pro 时下发）。 */
+  reasoningMode?: "standard" | "pro";
+  /** OpenAI Responses 持续思考（24h 后台任务；仅模型声明 persistentReasoning 时下发）。 */
+  persistentReasoning?: boolean;
   agentMode?: "plan" | "code" | "goal";
   permissionMode?: PermissionMode;
   /** review 模式的审核模型来源；undefined = fast。 */

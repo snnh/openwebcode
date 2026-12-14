@@ -1,8 +1,8 @@
-import type { ChatMessage, ImageContent, ThinkingContent, ToolCallContent } from "../sessions/types.js";
+import type { AudioContent, ChatMessage, ImageContent, ThinkingContent, ToolCallContent } from "../sessions/types.js";
 import type { ThinkingMode, ThinkingStyle } from "../context/model-profile.js";
 import { normalizeProviderError, ProviderError } from "./provider-error.js";
 import { collectToolOutputs, parseArguments, providerRequestHeaders, requireResponseBody } from "./shared.js";
-import { collectToolMedia, openaiCompatibleMediaMessage, type ToolMediaItem } from "./tool-result-media.js";
+import { chatAudioFormat, collectToolMedia, openaiCompatibleMediaMessage, type ToolMediaItem } from "./tool-result-media.js";
 import type { Provider, ProviderEvent, StreamChatRequest } from "./provider.js";
 
 export interface OpenAICompatibleProviderOptions {
@@ -74,6 +74,8 @@ export function buildOpenAICompatibleBody(
     ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
     ...(request.topP !== undefined ? { top_p: request.topP } : {}),
     ...(options.reasoningEffort !== false && request.effort ? { reasoning_effort: request.effort } : {}),
+    // OpenAI service_tier（llm-api 0.4 双条件门控的宿主侧镜像：路由已按模型目录白名单校验）
+    ...(request.serviceTier ? { service_tier: request.serviceTier } : {}),
     // 思考开关按模型目录声明（thinkingStyle）分发 key；值不设限（用户选什么传什么）：
     // - thinking/fixed：thinking:{type:enabled/disabled}（fixed 用户显式选择时仍尝试发送）
     // - enable_thinking：顶层 enable_thinking:bool（qwen）
@@ -314,19 +316,28 @@ function toOpenAIMessages(system: string, messages: ChatMessage[], providerName?
     if (message.role === "user") {
       const images = message.content.filter((block): block is ImageContent & { data: string } =>
         block.type === "image" && typeof block.data === "string");
+      const audios = message.content.filter((block): block is AudioContent & { data: string } =>
+        block.type === "audio" && typeof block.data === "string");
       const text = message.content
         .filter((block) => block.type === "text")
         .map((block) => block.text)
         .join("");
-      // 无图时维持纯字符串 content（兼容只认字符串的端点）；有图时走 parts 数组
-      // 无图时维持纯字符串 content（兼容只认字符串的端点）；有图时走 parts 数组。
+      // 无媒体时维持纯字符串 content（兼容只认字符串的端点）；有媒体时走 parts 数组。
       // 空正文块不下发（纯附件的历史消息/占位缺失时可能留空串，部分端点会拒收空 text part）。
+      // Chat Completions 的 input_audio 只接受 wav/mp3；其他格式以文本占位，避免整个请求 400。
+      const audioParts = audios.flatMap((block): Record<string, unknown>[] => {
+        const format = chatAudioFormat(block.mediaType);
+        return format
+          ? [{ type: "input_audio", input_audio: { data: block.data, format } }]
+          : [{ type: "text", text: "(audio omitted: chat/completions supports only wav/mp3)" }];
+      });
       result.push({
         role: "user",
-        content: images.length === 0
+        content: images.length === 0 && audioParts.length === 0
           ? text
           : [
               ...images.map((block) => ({ type: "image_url", image_url: { url: `data:${block.mediaType};base64,${block.data}` } })),
+              ...audioParts,
               ...(text ? [{ type: "text", text }] : []),
             ],
       });

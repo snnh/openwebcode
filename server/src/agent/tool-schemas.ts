@@ -256,23 +256,27 @@ export const WEB_FETCH_TOOL: ProviderTool = {
 };
 
 /**
- * read_media（read_file 的媒体对应物）：仅当当前模型声明 image/video 输入模态时下发
- * （agent-runner 按轮门控）。描述按实际支持的模态生成——只支持其一的品种明确告知
- * 另一类不可用，避免模型对不存在的半功能反复试错。
+ * read_media（read_file 的媒体对应物）：仅当当前模型声明 image/video/audio 输入模态时
+ * 下发（agent-runner 按轮门控）。描述按实际支持的模态生成——只支持其中一部分的品种
+ * 明确告知其余类型不可用，避免模型对不存在的半功能反复试错。
  */
-export function readMediaTool(media: { image: boolean; video: boolean }): ProviderTool {
-  const kinds = media.image && media.video ? "an image or video" : media.image ? "an image" : "a video";
-  const limitation = media.image && !media.video
-    ? " Video files are not supported by the current model."
-    : !media.image && media.video
-      ? " Image files are not supported by the current model."
-      : "";
+export function readMediaTool(media: { image: boolean; video: boolean; audio: boolean }): ProviderTool {
+  const supported = [media.image ? "image" : "", media.video ? "video" : "", media.audio ? "audio" : ""].filter(Boolean);
+  const kinds = supported.length > 1
+    ? `${supported.slice(0, -1).join(", ")} or ${supported.at(-1)}`
+    : supported[0] ?? "media";
+  const limitations = [
+    media.image ? "" : "Images are not supported by the current model.",
+    media.video ? "" : "Video files are not supported by the current model.",
+    media.audio ? "" : "Audio files are not supported by the current model.",
+  ].filter(Boolean).join(" ");
   return {
     name: "read_media",
     description:
-      `Read ${kinds} file (a workspace path, or a public http/https URL) and attach it for the model to view. ` +
+      `Read a media file (supported: ${kinds}; a workspace path, or a public http/https URL) and attach it for the model to view. ` +
       "The media type is detected from the file's actual bytes (magic bytes), not the file extension. " +
-      "Use this instead of read_file for images and videos: read_file only returns text." + limitation,
+      "Use this instead of read_file for media: read_file only returns text." +
+      (limitations ? ` ${limitations}` : ""),
     inputSchema: {
       type: "object",
       properties: {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fetchChatImage } from "../src/chat/chat-media.js";
+import { sniffMedia } from "../src/media-sniff.js";
 import { requireReleaseVersion } from "../src/update-checker.js";
 
 /** SSRF / 注入网关回归：模型可控图源 URL 与 release tag 派生的版本号。 */
@@ -31,6 +32,16 @@ describe("chat 图源 SSRF 网关", () => {
     const lookupImpl = async (hostname: string) => [{ address: hostname === "evil.test" ? "10.0.0.5" : "93.184.216.34", family: 4 }];
     await expect(fetchChatImage("https://cdn.example.com/a.png", { fetchImpl, lookupImpl }))
       .rejects.toThrow(/Local or private network/);
+  });
+});
+
+describe("媒体魔数嗅探", () => {
+  it("识别 wav/mp3/m4a 音频，且不与 webp/avi/mp4 视频混淆", () => {
+    expect(sniffMedia(new Uint8Array([...Buffer.from("RIFF"), 0, 0, 0, 0, ...Buffer.from("WAVEfmt ")]))).toEqual({ kind: "audio", mediaType: "audio/wav" });
+    expect(sniffMedia(new Uint8Array([0xff, 0xfb, 0x90, 0x64]))).toEqual({ kind: "audio", mediaType: "audio/mpeg" });
+    expect(sniffMedia(new Uint8Array([0, 0, 0, 0, ...Buffer.from("ftypM4A ")]))).toEqual({ kind: "audio", mediaType: "audio/mp4" });
+    expect(sniffMedia(new Uint8Array([...Buffer.from("RIFF"), 0, 0, 0, 0, ...Buffer.from("WEBP")]))).toEqual({ kind: "image", mediaType: "image/webp" });
+    expect(sniffMedia(new Uint8Array([0, 0, 0, 0, ...Buffer.from("ftypisom")]))).toEqual({ kind: "video", mediaType: "video/mp4" });
   });
 });
 

@@ -7,7 +7,7 @@ import { CoreGateway } from "../core-gateway.js";
 import type { EventBus } from "../events/event-bus.js";
 import { withTimeout } from "../http-utils.js";
 import { fetchMedia } from "../media-fetch.js";
-import { MAX_IMAGE_BASE64_CHARS, MAX_VIDEO_BYTES } from "../media-limits.js";
+import { MAX_AUDIO_BYTES, MAX_IMAGE_BASE64_CHARS, MAX_VIDEO_BYTES } from "../media-limits.js";
 import { sniffMedia } from "../media-sniff.js";
 import { ContextManager, selectCacheBreakpoints, type TurnLedger } from "../context/context-manager.js";
 import { pickSegmentBoundary } from "../context/context-ledger-ops.js";
@@ -556,13 +556,13 @@ function builtInTools(options: {
   timelineEnabled: boolean;
   /** Timeline 启用时是否保留 todo_write（扩展配置 allowTodo）。 */
   timelineAllowTodo: boolean;
-  /** 当前模型的媒体输入模态（按轮从能力档案解析）：两者皆无时不下发 read_media。 */
-  media: { image: boolean; video: boolean };
+  /** 当前模型的媒体输入模态（按轮从能力档案解析）：皆无时不下发 read_media。 */
+  media: { image: boolean; video: boolean; audio: boolean };
 }): ProviderTool[] {
   return [
     bashTool(options.backgroundTasksEnabled, options.shell, options.pythonEnv),
     ...FILE_TOOLS,
-    ...(options.media.image || options.media.video ? [readMediaTool(options.media)] : []),
+    ...(options.media.image || options.media.video || options.media.audio ? [readMediaTool(options.media)] : []),
     REPO_MAP_TOOL,
     CODE_SEARCH_TOOL,
     TEST_RUNNER_TOOL,
@@ -1687,6 +1687,7 @@ export class AgentRunner {
           media: {
             image: profile.capabilities.modalities.includes("image"),
             video: profile.capabilities.modalities.includes("video"),
+            audio: profile.capabilities.modalities.includes("audio"),
           },
         }), session.toolsAllow, session.toolsDeny);
         const shaping = toolsEnabled && this.extensions
@@ -1850,7 +1851,10 @@ export class AgentRunner {
         const providerCallStart = performance.now();
         // thinking/effort 用户优先、不设限透传（1.9.5 起不做模型级白名单过滤；
         // 全局枚举合法性校验在路由层已完成；fallback 模型能力差异不影响此处）
-        const reasoning = {
+        // 持续思考（persistent reasoning 24h）走 Responses 后台生命周期，库禁止与
+        // effort / Pro mode 同时使用；打开时忽略本轮的 thinking/effort，交由模型托管。
+        const persistentReasoning = session.persistentReasoning === true && profile.capabilities.persistentReasoning === true;
+        const reasoning = persistentReasoning ? {} : {
           ...(session.thinking ? { thinking: session.thinking } : {}),
           ...(session.effort ? { effort: session.effort } : {}),
         };
@@ -1868,6 +1872,15 @@ export class AgentRunner {
               model: effectiveModel,
               ...(reasoning.thinking ? { thinking: reasoning.thinking } : {}),
               ...(reasoning.effort ? { effort: reasoning.effort } : {}),
+              // OpenAI 协议 service_tier / Responses reasoning.mode：会话配置经路由按模型
+              // 目录声明白名单校验；fallback 模型未声明时自动跳过（不影响主链路）。
+              ...(session.serviceTier && (profile.capabilities.serviceTiers ?? []).includes(session.serviceTier)
+                ? { serviceTier: session.serviceTier }
+                : {}),
+              ...(!persistentReasoning && session.reasoningMode && (profile.capabilities.reasoningModes ?? []).includes(session.reasoningMode)
+                ? { reasoningMode: session.reasoningMode }
+                : {}),
+              ...(persistentReasoning ? { persistentReasoning: "24h" as const } : {}),
               // 思考方式声明（模型目录 capabilities.thinkingStyle 内置默认，用户可覆盖）：
               // provider 按此分发各端点思考参数 key（thinking:{type} / enable_thinking /
               // effort_only / fixed / anthropic extended-adaptive）
@@ -2092,6 +2105,7 @@ export class AgentRunner {
                         // read_media 执行期门控：本轮有效模型的媒体模态 + provider 接口形态
                         image: profile.capabilities.modalities.includes("image"),
                         video: profile.capabilities.modalities.includes("video"),
+                        audio: profile.capabilities.modalities.includes("audio"),
                         providerInterface: provider.interfaceType,
                       });
                   }
@@ -2666,7 +2680,7 @@ export class AgentRunner {
     sessionId: string,
     toolCallId: string,
     input: Record<string, unknown>,
-    mediaCapability: { image: boolean; video: boolean; providerInterface?: Provider["interfaceType"] },
+    mediaCapability: { image: boolean; video: boolean; audio: boolean; providerInterface?: Provider["interfaceType"] },
     signal: AbortSignal,
   ): Promise<{ result: MessageContent & { type: "tool_result" }; eventResult: Record<string, unknown> }> {
     const requested = typeof input.path === "string" ? input.path.trim() : "";
@@ -2685,29 +2699,41 @@ export class AgentRunner {
       if (!this.core.readFileBase64) throw new Error("The core executor does not support binary media reads (fs.readBase64); upgrade the core binary.");
       const read = await this.core.readFileBase64({ sessionId, path: requested });
       if (read.truncated) {
-        throw new Error(`Media file exceeds the ${MAX_VIDEO_BYTES / (1024 * 1024)} MiB read limit: ${requested}. Downscale or trim the file first, then retry.`);
+        throw new Error(`Media file exceeds the ${MAX_VIDEO_BYTES / (1024 * 1024)} MiB read limit: ${requested}. Downscale, trim, or transcode the file first, then retry.`);
       }
       bytes = Buffer.from(read.base64, "base64");
       base64 = read.base64;
     }
     // 魔数权威（扩展名仅视频兜底）：伪装/错配的扩展名不改变实际投递类型
     const sniffed = sniffMedia(bytes, sniffHint);
-    if (!sniffed) throw new Error(`Unrecognized media format (not a supported image or video): ${requested}`);
+    if (!sniffed) throw new Error(`Unrecognized media format (not a supported image, video, or audio): ${requested}`);
     if (sniffed.kind === "image" && !mediaCapability.image) {
       throw new Error("The current model does not declare image input. Switch to a vision-capable model, or enable the vision-tools extension.");
     }
     if (sniffed.kind === "video" && !mediaCapability.video) {
       throw new Error("The current model does not declare video input. Switch to a video-capable model, or enable the vision-tools extension.");
     }
+    if (sniffed.kind === "audio" && !mediaCapability.audio) {
+      throw new Error("The current model does not declare audio input. Switch to an audio-capable model, or enable the vision-tools extension.");
+    }
     // 视频仅 OpenAI Chat Completions（video_url）与 Gemini 原生（inlineData）可投递；其余端点无视频形态
     if (sniffed.kind === "video" && mediaCapability.providerInterface !== "openai-chat-completions" && mediaCapability.providerInterface !== "gemini-generate-content") {
       throw new Error("Video tool results can only be delivered to OpenAI-compatible (chat/completions) or Gemini native providers. Switch to such a provider, or extract frames and read them as images.");
+    }
+    if (sniffed.kind === "audio" && mediaCapability.providerInterface !== "openai-chat-completions" && mediaCapability.providerInterface !== "openai-responses" && mediaCapability.providerInterface !== "gemini-generate-content") {
+      throw new Error("Audio tool results can only be delivered to OpenAI Chat Completions, OpenAI Responses, or Gemini native providers. Switch to such a provider.");
+    }
+    if (sniffed.kind === "audio" && mediaCapability.providerInterface === "openai-chat-completions" && sniffed.mediaType !== "audio/wav" && sniffed.mediaType !== "audio/wave" && sniffed.mediaType !== "audio/x-wav" && sniffed.mediaType !== "audio/mpeg") {
+      throw new Error("OpenAI Chat Completions only accepts wav/mp3 audio input. Convert the file first, or switch to an OpenAI Responses or Gemini native provider.");
     }
     if (sniffed.kind === "image" && base64.length > MAX_IMAGE_BASE64_CHARS) {
       throw new Error(`Image is too large to attach (${Math.round(bytes.length / 1024)} KB; the limit is about 5 MB). Downscale or crop the image first, then retry.`);
     }
     if (sniffed.kind === "video" && bytes.length > MAX_VIDEO_BYTES) {
       throw new Error(`Video exceeds the ${MAX_VIDEO_BYTES / (1024 * 1024)} MiB limit (${Math.round(bytes.length / (1024 * 1024))} MiB). Trim or transcode the file first, then retry.`);
+    }
+    if (sniffed.kind === "audio" && bytes.length > MAX_AUDIO_BYTES) {
+      throw new Error(`Audio exceeds the ${MAX_AUDIO_BYTES / (1024 * 1024)} MiB limit (${Math.round(bytes.length / (1024 * 1024))} MiB). Trim or transcode the file first, then retry.`);
     }
     const sizeNote = `~${Math.max(1, Math.round(bytes.length / 1024))} KB`;
     const note = `[${sniffed.kind}] ${label} (${sniffed.mediaType}, ${sizeNote}) — attached for the model to view`;
@@ -2962,6 +2988,9 @@ export class AgentRunner {
       agentMode: "code",
       ...(session.thinking ? { thinking: session.thinking } : {}),
       ...(session.effort ? { effort: session.effort } : {}),
+      ...(session.serviceTier ? { serviceTier: session.serviceTier } : {}),
+      ...(session.reasoningMode ? { reasoningMode: session.reasoningMode } : {}),
+      ...(session.persistentReasoning ? { persistentReasoning: true } : {}),
       ...(session.snapshotMode ? { snapshotMode: session.snapshotMode } : {}),
       ...(session.shellBackend ? { shellBackend: session.shellBackend } : {}),
       ...(session.pythonEnv ? { pythonEnv: session.pythonEnv } : {}),
@@ -3068,6 +3097,7 @@ export class AgentRunner {
           // read_media 执行期门控：与本轮调用链一致（本轮均为子代理工具，实际不消费图片/视频模态）
           image: profile.capabilities.modalities.includes("image"),
           video: profile.capabilities.modalities.includes("video"),
+          audio: profile.capabilities.modalities.includes("audio"),
           providerInterface: provider.interfaceType,
         });
       } catch (error) {
@@ -3407,7 +3437,7 @@ export class AgentRunner {
     input: Record<string, unknown>,
     signal: AbortSignal,
     /** 本轮有效模型的媒体输入模态与 provider 接口形态（read_media 执行期门控用）。 */
-    mediaCapability: { image: boolean; video: boolean; providerInterface?: Provider["interfaceType"] } = { image: false, video: false },
+    mediaCapability: { image: boolean; video: boolean; audio: boolean; providerInterface?: Provider["interfaceType"] } = { image: false, video: false, audio: false },
   ): Promise<MessageContent & { type: "tool_result" }> {
     // 工具形态别名回调到内置实现：权限分级/事件/分发统一按内置名。
     name = this.toolAliases.resolveBuiltinToolName(sessionId, name);

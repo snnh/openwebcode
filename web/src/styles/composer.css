@@ -422,3 +422,10 @@
   color: var(--accent);
   animation: model-cycle-in 0.15s ease-out;
 }
+/* 模型弹层：OpenAI service_tier / Responses reasoning.mode 选择 */
+.popover-advanced { display: flex; flex-direction: column; gap: 6px; padding: 0 8px; }
+.popover-select-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.popover-select-row .popover-section-label { margin: 0; }
+.popover-select-row .input { width: 132px; height: 26px; padding: 0 6px; font-size: var(--text-xs); }
+.popover-check-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.popover-check-row .popover-section-label { margin: 0; }
