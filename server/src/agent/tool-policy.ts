@@ -196,6 +196,7 @@ const BUILTIN_TOOL_POLICIES = {
   timeline_tasks: internalPolicy(["internal"], true, "workspace_write"),
   timeline_pull: internalPolicy(["internal"], true, "read_only"),
   timeline_read: internalPolicy(["internal"], true, "read_only"),
+  timeline_reply: internalPolicy(["internal"], true, "workspace_write"),
   remember: internalPolicy(["write"], false, "workspace_write"),
   cron_create: internalPolicy(["internal"], false, "read_only"),
   cron_list: internalPolicy(["internal"], true, "read_only"),

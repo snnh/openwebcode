@@ -57,12 +57,24 @@ export interface TimelineView {
   activeTreeId?: string;
   /** 有界报告历史；旧文件缺省时按空数组处理。 */
   reports?: TimelineReport[];
+  /** 有界任务评论/Agent 回复；旧文件缺省时按空数组处理。 */
+  annotations?: TimelineAnnotation[];
   updatedAt: string;
 }
 
 export interface TimelineReportModel {
   readonly configured: boolean;
   complete(input: { system: string; prompt: string; maxTokens: number }): Promise<{ text: string }>;
+}
+
+export interface TimelineAnnotation {
+  id: string;
+  treeId: string;
+  taskId: string | null;
+  body: string;
+  author: "user" | "agent";
+  createdAt: string;
+  resolved: boolean;
 }
 
 export interface TimelineReportStats {
@@ -163,6 +175,7 @@ export interface TimelineActionResponse {
   view: TimelineView;
   treeId?: string;
   report?: TimelineReport;
+  annotation?: TimelineAnnotation;
 }
 
 /** 用户动作（不包含 Agent 工具写入；工具直接走 TimelineService）。 */
@@ -170,4 +183,6 @@ export type TimelineAction =
   | { action: "create"; title: string; description?: string }
   | { action: "select"; treeId: string }
   | { action: "remove"; treeId: string }
-  | { action: "report"; treeId?: string };
+  | { action: "report"; treeId?: string }
+  | { action: "annotate"; treeId?: string; taskId?: string; body: string }
+  | { action: "resolve"; annotationId: string; resolved: boolean };

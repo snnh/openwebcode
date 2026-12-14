@@ -12,7 +12,7 @@ const OFFICIAL_EXTENSION_EN: Record<string, { name: string; description: string 
   "content-lens": { name: "Content Lens", description: "Translates messages and explains selected text without adding content to the model context." },
   "pdf-to-image": { name: "PDF to Image", description: "Converts PDF pages into image attachments for models that support image input." },
   "session-format-upgrade": { name: "Session Format Upgrade", description: "Offline upgrade of legacy sessions to the latest message format (OpenAI Responses thinking replay fields). Manual trigger, session locked while upgrading, backup before write." },
-  "timeline": { name: "Timeline", description: "Experimental task tree with weighted progress, cross-turn plans, and revision history; replaces Todo when enabled." },
+  "timeline": { name: "Timeline", description: "Experimental task tree with weighted progress, cross-turn plans, task discussions, and revision history; replaces Todo when enabled." },
   "dsh-sync": { name: "dsh Sync", description: "Two-way sync of model configuration and sessions with the dsh (DeepSeek Harness) data directory — manual trigger, diff preview, per-item selection." },
 };
 

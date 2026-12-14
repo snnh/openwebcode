@@ -8,6 +8,7 @@ import {
   readTimelineConfig,
   TIMELINE_STATUSES,
   type TimelineConfig,
+  type TimelineAnnotation,
   type TimelinePriority,
   type TimelineReceipt,
   type TimelineReport,
@@ -122,6 +123,20 @@ function sanitizeTaskParents(tasks: TimelineTask[]): void {
   }
 }
 
+function normalizeAnnotation(value: unknown): TimelineAnnotation | undefined {
+  const raw = asRecord(value);
+  if (!raw || typeof raw.id !== "string" || typeof raw.treeId !== "string" || typeof raw.body !== "string") return undefined;
+  return {
+    id: raw.id,
+    treeId: raw.treeId,
+    taskId: typeof raw.taskId === "string" ? raw.taskId : null,
+    body: raw.body.slice(0, 2000),
+    author: raw.author === "agent" ? "agent" : "user",
+    createdAt: asString(raw.createdAt) || EMPTY_VIEW_AT,
+    resolved: raw.resolved === true,
+  };
+}
+
 function normalizeReport(value: unknown): TimelineReport | undefined {
   const raw = asRecord(value);
   if (!raw || typeof raw.id !== "string" || typeof raw.treeId !== "string" || typeof raw.summary !== "string") return undefined;
@@ -183,11 +198,15 @@ function normalizeView(value: unknown): TimelineView {
   const reports = Array.isArray(raw.reports)
     ? raw.reports.map(normalizeReport).filter((report): report is TimelineReport => report !== undefined).slice(-20)
     : [];
+  const annotations = Array.isArray(raw.annotations)
+    ? raw.annotations.map(normalizeAnnotation).filter((annotation): annotation is TimelineAnnotation => annotation !== undefined).slice(-200)
+    : [];
   return {
     version: 1,
     trees,
     ...(activeTreeId ? { activeTreeId } : {}),
     ...(reports.length > 0 ? { reports } : {}),
+    ...(annotations.length > 0 ? { annotations } : {}),
     updatedAt: asString(raw.updatedAt) || EMPTY_VIEW_AT,
   };
 }
@@ -205,6 +224,14 @@ function normalizeDescription(value: unknown): string {
   const description = value.trim();
   if (description.length > MAX_DESCRIPTION) throw new Error(`Timeline tree description exceeds ${MAX_DESCRIPTION} characters`);
   return description;
+}
+
+function annotationBody(value: unknown): string {
+  if (typeof value !== "string") throw new Error("Annotation body must be a string");
+  const body = value.trim();
+  if (!body) throw new Error("Annotation body must not be empty");
+  if (body.length > 2000) throw new Error("Annotation body exceeds 2000 characters");
+  return body;
 }
 
 function leafTasks(tree: TimelineTree): TimelineTask[] {
@@ -366,6 +393,10 @@ export class TimelineService {
         view.reports = view.reports.filter((report) => report.treeId !== treeId);
         if (view.reports.length === 0) delete view.reports;
       }
+      if (view.annotations) {
+        view.annotations = view.annotations.filter((annotation) => annotation.treeId !== treeId);
+        if (view.annotations.length === 0) delete view.annotations;
+      }
       if (view.activeTreeId === treeId) {
         const next = view.trees.at(-1);
         if (next) view.activeTreeId = next.id;
@@ -417,6 +448,74 @@ export class TimelineService {
       })),
       trees: view.trees.map(({ id, title }) => ({ id, title })),
     };
+  }
+
+  async annotate(sessionId: string, treeId: string | undefined, taskId: string | undefined, bodyValue: unknown): Promise<TimelineAnnotation> {
+    const body = annotationBody(bodyValue);
+    return this.mutate(sessionId, async () => {
+      const view = await this.load(sessionId);
+      const tree = this.findTree(view, treeId);
+      if (taskId !== undefined && !tree.tasks.some((task) => task.id === taskId)) throw new Error("Unknown task");
+      const annotation: TimelineAnnotation = {
+        id: `note-${randomUUID()}`,
+        treeId: tree.id,
+        taskId: taskId ?? null,
+        body,
+        author: "user",
+        createdAt: new Date().toISOString(),
+        resolved: false,
+      };
+      view.annotations = [...(view.annotations ?? []), annotation].slice(-200);
+      view.activeTreeId = tree.id;
+      return { view, result: annotation };
+    });
+  }
+
+  async resolveAnnotation(sessionId: string, annotationId: string, resolved: boolean): Promise<TimelineAnnotation> {
+    return this.mutate(sessionId, async () => {
+      const view = await this.load(sessionId);
+      const annotation = (view.annotations ?? []).find((item) => item.id === annotationId);
+      if (!annotation) throw new Error("Unknown Timeline annotation");
+      annotation.resolved = resolved;
+      return { view, result: annotation };
+    });
+  }
+
+  /** Agent 回复：一次事务内添加回复并（可选）解决用户评论。 */
+  async reply(sessionId: string, treeId: string | undefined, taskId: string | undefined, bodyValue: unknown, resolves: readonly string[]): Promise<{ annotation: TimelineAnnotation; resolved: string[] }> {
+    const body = annotationBody(bodyValue);
+    return this.mutate(sessionId, async () => {
+      const view = await this.load(sessionId);
+      const tree = this.findTree(view, treeId);
+      if (taskId !== undefined && !tree.tasks.some((task) => task.id === taskId)) throw new Error("Unknown task");
+      const annotation: TimelineAnnotation = {
+        id: `note-${randomUUID()}`,
+        treeId: tree.id,
+        taskId: taskId ?? null,
+        body,
+        author: "agent",
+        createdAt: new Date().toISOString(),
+        resolved: false,
+      };
+      view.annotations = [...(view.annotations ?? []), annotation].slice(-200);
+      const resolved: string[] = [];
+      for (const id of resolves.slice(0, 50)) {
+        const target = (view.annotations ?? []).find((item) => item.id === id && item.treeId === tree.id);
+        if (target) {
+          target.resolved = true;
+          resolved.push(target.id);
+        }
+      }
+      view.activeTreeId = tree.id;
+      return { view, result: { annotation, resolved } };
+    });
+  }
+
+  private findTree(view: TimelineView, treeId?: string): TimelineTree {
+    const id = treeId ?? view.activeTreeId;
+    const tree = id ? view.trees.find((item) => item.id === id) : undefined;
+    if (!tree) throw new Error(id ? "Unknown task tree" : "No active task tree");
+    return tree;
   }
 
   async executeTool(name: string, sessionId: string, input: Record<string, unknown>): Promise<TimelineToolOutcome> {
@@ -493,6 +592,13 @@ export class TimelineService {
           }),
         };
       }
+      case "timeline_reply": {
+        const treeId = input.tree === undefined ? undefined : typeof input.tree === "string" ? input.tree : (() => { throw new Error("timeline_reply tree must be a string"); })();
+        const taskId = input.task === undefined ? undefined : typeof input.task === "string" ? input.task : (() => { throw new Error("timeline_reply task must be a string"); })();
+        const resolves = Array.isArray(input.resolves) ? input.resolves.filter((id): id is string => typeof id === "string") : [];
+        const replied = await this.reply(sessionId, treeId, taskId, input.body, resolves);
+        return { content: JSON.stringify({ annotation: replied.annotation, resolved: replied.resolved }) };
+      }
       case "timeline_read": {
         const view = await this.getView(sessionId);
         if (input.tree !== undefined && typeof input.tree !== "string") throw new Error("timeline_read tree must be a string");
@@ -518,6 +624,7 @@ export class TimelineService {
         return {
           content: JSON.stringify({
             tree: this.overview(view, tree),
+            annotations: (view.annotations ?? []).filter((annotation) => annotation.treeId === tree.id).slice(-30),
             measures: tasks.slice(0, limit).map((task) => ({
               id: task.id,
               progress: measure.get(task.id)?.progress ?? 0,
@@ -581,10 +688,16 @@ export class TimelineService {
     }
     const measure = treeMeasure(tree.tasks);
     const leaves = leafTasks(tree).filter((task) => task.status !== "done").slice(0, 8);
+    const taskTitles = new Map(tree.tasks.map((task) => [task.id, task.title]));
+    const notes = (view.annotations ?? [])
+      .filter((annotation) => annotation.treeId === tree.id && annotation.author === "user" && !annotation.resolved)
+      .slice(-5)
+      .map((annotation) => `- [user${annotation.taskId ? ` on ${taskTitles.get(annotation.taskId) ?? annotation.taskId}` : ""}] ${annotation.body.replace(/\s+/g, " ").slice(0, 400)} (${annotation.id})`);
     const lines = [
       "## Timeline",
       `Tree: ${tree.title} — ${(measure.progress * 100).toFixed(1)}% (${measure.status})`,
       ...leaves.map((task) => taskSummary(task)),
+      ...(notes.length > 0 ? ["Open user comments:", ...notes, "Reply with timeline_reply; resolve a comment once addressed."] : []),
       "Use timeline_tasks to update this plan. Groups derive status and progress from their leaves.",
     ];
     if (remind) lines.push("Task progress checkpoint: record a task update now, or start a tree if this is multi-step work.");

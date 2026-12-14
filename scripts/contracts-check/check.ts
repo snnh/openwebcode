@@ -12,8 +12,8 @@
 import type { PresetAlias as ServerPresetAlias, PresetDetail as ServerPresetDetail, AgentPreset as ServerAgentPreset } from "../../server/src/extensions/agent-presets/types.js";
 import type { ExtensionPermission as ServerExtensionPermission } from "../../server/src/extensions/types.js";
 import type { PresetAlias, PresetDetail, PresetInput } from "../../web/src/lib/contracts/session";
-import type { TimelineView as ServerTimelineView, TimelineReceipt as ServerTimelineReceipt, TimelineReport as ServerTimelineReport } from "../../server/src/timeline/types.js";
-import type { TimelineView, TimelineReceipt, TimelineReport } from "../../web/src/lib/contracts/timeline";
+import type { TimelineView as ServerTimelineView, TimelineReceipt as ServerTimelineReceipt, TimelineReport as ServerTimelineReport, TimelineAnnotation as ServerTimelineAnnotation } from "../../server/src/timeline/types.js";
+import type { TimelineView, TimelineReceipt, TimelineReport, TimelineAnnotation } from "../../web/src/lib/contracts/timeline";
 import type { ExtensionPermission } from "../../web/src/lib/contracts/extension";
 
 type Expect<T extends true> = T;
@@ -30,6 +30,7 @@ type _alias_in = Expect<PresetAlias extends ServerPresetAlias ? true : false>;
 type _timeline_view = Expect<ServerTimelineView extends TimelineView ? true : false>;
 type _timeline_receipt = Expect<ServerTimelineReceipt extends TimelineReceipt ? true : false>;
 type _timeline_report = Expect<ServerTimelineReport extends TimelineReport ? true : false>;
+type _timeline_annotation = Expect<ServerTimelineAnnotation extends TimelineAnnotation ? true : false>;
 
 // ── extension：输出方向（server 权限联合是 web 联合的子集） ──
 type _permission = Expect<ServerExtensionPermission extends ExtensionPermission ? true : false>;

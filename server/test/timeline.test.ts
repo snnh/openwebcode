@@ -130,18 +130,20 @@ describe("Timeline Agent 工具", () => {
         yield { type: "tool_call", id: "call-tree", name: "timeline_tree", input: { action: "start", title: "Plan" } };
       } else if (call === 2) {
         yield { type: "tool_call", id: "call-tasks", name: "timeline_tasks", input: { tasks: [{ id: "step", title: "Do it", status: "active", done: [1, 2], priority: "P2", note: "started" }] } };
+      } else if (call === 3) {
+        yield { type: "tool_call", id: "call-reply", name: "timeline_reply", input: { body: "Noted." } };
       } else {
         yield { type: "text_delta", text: "done" };
       }
       yield { type: "usage", inputTokens: 1, outputTokens: 1, cacheRead: 0, cacheWrite: 0 };
-      yield { type: "done", stopReason: call < 3 ? "tool_use" : "end_turn" };
+      yield { type: "done", stopReason: call < 4 ? "tool_use" : "end_turn" };
     });
     const harness = await makeAgentHarness({ provider });
     const service = new TimelineService(harness.sessions, undefined, () => ({ maxTasks: 50 }), () => true);
     harness.agent.setTimelineService(service);
     try {
       await harness.agent.run(harness.session.id, "plan the work");
-      expect(seenTools[0]).toEqual(expect.arrayContaining(["timeline_tree", "timeline_tasks", "timeline_pull", "timeline_read"]));
+      expect(seenTools[0]).toEqual(expect.arrayContaining(["timeline_tree", "timeline_tasks", "timeline_pull", "timeline_read", "timeline_reply"]));
       expect(seenTools[0]).not.toContain("todo_write");
       expect(seenSystems[0]).toContain("## Timeline");
       const view = await service.getView(harness.session.id);
@@ -149,6 +151,7 @@ describe("Timeline Agent 工具", () => {
       const detail = await harness.sessions.get(harness.session.id);
       const receipt = detail?.messages.flatMap((message) => message.content).find((block) => block.type === "tool_result" && block.toolCallId === "call-tasks");
       expect(receipt?.type === "tool_result" ? receipt.timeline : undefined).toMatchObject({ tree: view.trees[0]?.id, title: "Plan" });
+      expect(view.annotations?.some((annotation) => annotation.author === "agent" && annotation.body === "Noted.")).toBe(true);
     } finally {
       await harness.app.close();
     }
@@ -233,5 +236,27 @@ describe("Timeline 报告", () => {
 
     const noModel = new TimelineService(store, undefined, () => ({}), () => true, { configured: false, complete });
     await expect(noModel.generateReport(sessionId, treeId)).rejects.toThrow(/configured fast model/);
+  });
+});
+
+
+describe("Timeline 讨论", () => {
+  it("用户评论注入上下文；Agent 回复并在同一事务内解决", async () => {
+    const { store, sessionId } = await sessionStore();
+    const service = new TimelineService(store, undefined, () => ({ maxTasks: 20 }), () => true);
+    const treeId = await service.createTree(sessionId, "Discuss plan");
+    await service.patchTasks(sessionId, treeId, [{ id: "step", title: "Do it" }]);
+    const note = await service.annotate(sessionId, treeId, "step", "Please verify the cache key");
+    expect(note).toMatchObject({ treeId, taskId: "step", author: "user", resolved: false });
+    const context = await service.renderContext(sessionId, false);
+    expect(context).toContain("Please verify the cache key");
+    expect(context).toContain(note.id);
+
+    const replied = await service.reply(sessionId, treeId, "step", "Verified; using the versioned key.", [note.id]);
+    expect(replied.annotation).toMatchObject({ author: "agent", taskId: "step" });
+    expect(replied.resolved).toEqual([note.id]);
+    const view = await service.getView(sessionId);
+    expect(view.annotations?.find((item) => item.id === note.id)?.resolved).toBe(true);
+    expect(view.annotations?.some((item) => item.id === replied.annotation.id && item.author === "agent")).toBe(true);
   });
 });

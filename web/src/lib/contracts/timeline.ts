@@ -39,6 +39,16 @@ export interface TimelineTree {
   lastTaskUpdate?: string;
 }
 
+export interface TimelineAnnotation {
+  id: string;
+  treeId: string;
+  taskId: string | null;
+  body: string;
+  author: "user" | "agent";
+  createdAt: string;
+  resolved: boolean;
+}
+
 export interface TimelineReportStats {
   total: number;
   done: number;
@@ -64,6 +74,7 @@ export interface TimelineView {
   trees: TimelineTree[];
   activeTreeId?: string;
   reports?: TimelineReport[];
+  annotations?: TimelineAnnotation[];
   updatedAt: string;
 }
 
@@ -91,10 +102,13 @@ export interface TimelineActionResponse {
   view: TimelineView;
   treeId?: string;
   report?: TimelineReport;
+  annotation?: TimelineAnnotation;
 }
 
 export type TimelineAction =
   | { action: "create"; title: string; description?: string }
   | { action: "select"; treeId: string }
   | { action: "remove"; treeId: string }
-  | { action: "report"; treeId?: string };
+  | { action: "report"; treeId?: string }
+  | { action: "annotate"; treeId?: string; taskId?: string; body: string }
+  | { action: "resolve"; annotationId: string; resolved: boolean };

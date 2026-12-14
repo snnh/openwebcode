@@ -50,6 +50,26 @@ const TIMELINE_TASKS_TOOL: ProviderTool = {
   },
 };
 
+const TIMELINE_REPLY_TOOL: ProviderTool = {
+  name: "timeline_reply",
+  description: "Reply to user comments on the active task tree, optionally attaching the reply to a task and resolving comment ids. Use this when the user leaves feedback in the Timeline panel; do not use it for progress updates (timeline_tasks).",
+  inputSchema: {
+    type: "object",
+    properties: {
+      body: { type: "string", description: "Reply text, 1–2000 characters." },
+      tree: { type: "string", description: "Existing tree id; defaults to the selected tree." },
+      task: { type: "string", description: "Optional task id the reply is attached to." },
+      resolves: {
+        type: "array",
+        items: { type: "string" },
+        description: "Optional user comment ids addressed by this reply.",
+      },
+    },
+    required: ["body"],
+    additionalProperties: false,
+  },
+};
+
 const TIMELINE_PULL_TOOL: ProviderTool = {
   name: "timeline_pull",
   description: "Check what remains before closing the current goal. Returns active or pending leaves in priority order; if none are runnable, returns blocked leaves. Paused tasks are counted but not suggested.",
@@ -83,6 +103,7 @@ export const TIMELINE_TOOLS: readonly ProviderTool[] = [
   TIMELINE_TASKS_TOOL,
   TIMELINE_PULL_TOOL,
   TIMELINE_READ_TOOL,
+  TIMELINE_REPLY_TOOL,
 ];
 
 export const TIMELINE_TOOL_NAMES: ReadonlySet<string> = new Set(TIMELINE_TOOLS.map((tool) => tool.name));
@@ -91,5 +112,5 @@ export const TIMELINE_PROMPT_SECTION = [
   "## Timeline",
   "For multi-step work, start a task tree with timeline_tree, add tasks with timeline_tasks, and use timeline_pull/read to choose the next task.",
   "Keep group tasks as containers: update leaf status and progress; groups derive their state. Every state change needs a short note, and exactly one leaf should normally be active at a time.",
-  "Keep the plan current as work completes, gets blocked, or is no longer needed. The plan is session state and persists across turns and restarts.",
+  "Keep the plan current as work completes, gets blocked, or is no longer needed. The plan is session state and persists across turns and restarts.\nWhen the Timeline panel shows open user comments, reply with timeline_reply and resolve comments once addressed.",
 ].join("\n");

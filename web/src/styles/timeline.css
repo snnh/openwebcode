@@ -501,3 +501,90 @@
   color: var(--text-3);
   font-size: var(--text-2xs);
 }
+
+.plan-timeline-thread,
+.plan-timeline-discussion {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.plan-timeline-thread {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--border);
+}
+
+.plan-timeline-thread-title,
+.plan-timeline-discussion h3,
+.plan-timeline-reports h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-xs);
+}
+
+.plan-timeline-discussion {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.plan-timeline-annotations {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.plan-timeline-annotations > .muted {
+  color: var(--text-3);
+  font-size: var(--text-2xs);
+}
+
+.plan-timeline-annotation {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--surface-subtle);
+}
+
+.plan-timeline-annotation.resolved {
+  opacity: 0.6;
+}
+
+.plan-timeline-annotation header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: var(--text-2xs);
+}
+
+.plan-timeline-annotation header b {
+  color: var(--text-2);
+}
+
+.plan-timeline-annotation header .copy-btn {
+  margin-left: auto;
+  opacity: 1;
+}
+
+.plan-timeline-annotation p {
+  margin: 4px 0 0;
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  white-space: pre-wrap;
+}
+
+.plan-timeline-annotation-form {
+  display: flex;
+  align-items: end;
+  gap: 6px;
+}
+
+.plan-timeline-annotation-form textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  resize: vertical;
+}

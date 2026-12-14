@@ -4,7 +4,7 @@ import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { useConfirmDialog } from "../components/ConfirmDialog";
 import { api } from "../lib/api";
-import type { TimelineAction, TimelineReport, TimelineTask, TimelineTaskStatus, TimelineTree } from "../lib/contracts";
+import type { TimelineAction, TimelineAnnotation, TimelineReport, TimelineTask, TimelineTaskStatus, TimelineTree } from "../lib/contracts";
 import { formatDateTime, formatRelativeTime } from "../lib/format";
 import { measureTimelineTree, timelineTaskDepth } from "../lib/timeline";
 import { qk, useTimelineStateQuery } from "../app/queries";
@@ -38,6 +38,57 @@ function ProgressBar({ tree }: { tree: TimelineTree }): ReactElement {
       <i className="timeline-seg-pending" style={{ width: `${progress.parts.pending * 100}%` }} />
       <i className="timeline-seg-blocked" style={{ width: `${progress.parts.blocked * 100}%` }} />
     </span>
+  );
+}
+
+function AnnotationThread({ annotations, onSubmit, onResolve, busy, emptyLabel }: {
+  annotations: TimelineAnnotation[];
+  onSubmit(body: string): Promise<boolean>;
+  onResolve(id: string, resolved: boolean): void;
+  busy: boolean;
+  emptyLabel: string;
+}): ReactElement {
+  const { t, locale } = useI18n();
+  const [body, setBody] = useState("");
+  const [sending, setSending] = useState(false);
+
+  const submit = (event: FormEvent): void => {
+    event.preventDefault();
+    const value = body.trim();
+    if (!value || sending) return;
+    setSending(true);
+    void onSubmit(value).then((ok) => {
+      if (ok) setBody("");
+    }).finally(() => setSending(false));
+  };
+
+  return (
+    <div className="plan-timeline-annotations">
+      {annotations.length === 0 ? <p className="muted">{emptyLabel}</p> : annotations.map((annotation) => (
+        <article key={annotation.id} className={`plan-timeline-annotation${annotation.resolved ? " resolved" : ""}`}>
+          <header>
+            <b>{annotation.author === "agent" ? t("Agent", "Agent") : t("你", "You")}</b>
+            <time dateTime={annotation.createdAt} title={formatDateTime(annotation.createdAt, locale)}>{formatRelativeTime(annotation.createdAt, locale)}</time>
+            {annotation.resolved ? <span className="pill small">{t("已解决", "Resolved")}</span> : (
+              <button type="button" className="copy-btn" disabled={busy} onClick={() => onResolve(annotation.id, true)}>{t("标记解决", "Resolve")}</button>
+            )}
+          </header>
+          <p>{annotation.body}</p>
+        </article>
+      ))}
+      <form className="plan-timeline-annotation-form" onSubmit={submit}>
+        <textarea
+          className="input"
+          rows={2}
+          maxLength={2000}
+          value={body}
+          onChange={(event) => setBody(event.target.value)}
+          placeholder={t("留一条评论给 Agent…", "Leave a comment for the agent…")}
+          disabled={busy || sending}
+        />
+        <button type="submit" className="btn small" disabled={busy || sending || !body.trim()}>{t("评论", "Comment")}</button>
+      </form>
+    </div>
   );
 }
 
@@ -86,6 +137,10 @@ export function TimelinePanel({ sessionId, running }: {
     () => (timeline.data?.reports ?? []).filter((report) => !activeTree || report.treeId === activeTree.id).slice(-3).reverse(),
     [timeline.data?.reports, activeTree],
   );
+  const annotations = useMemo(
+    () => (timeline.data?.annotations ?? []).filter((annotation) => !activeTree || annotation.treeId === activeTree.id),
+    [timeline.data?.annotations, activeTree],
+  );
 
   useEffect(() => { setSelectedTask(undefined); }, [activeTree?.id]);
 
@@ -128,6 +183,16 @@ export function TimelinePanel({ sessionId, running }: {
   const generateReport = (): void => {
     if (!activeTree) return;
     void action({ action: "report", treeId: activeTree.id });
+  };
+
+  const annotate = (body: string, taskId?: string): Promise<boolean> => {
+    if (!activeTree) return Promise.resolve(false);
+    return action({ action: "annotate", treeId: activeTree.id, ...(taskId ? { taskId } : {}), body });
+  };
+
+  const resolveAnnotation = (id: string, resolved: boolean): void => {
+    if (!activeTree) return;
+    void action({ action: "resolve", annotationId: id, resolved });
   };
 
   if (!sessionId) {
@@ -195,6 +260,16 @@ export function TimelinePanel({ sessionId, running }: {
                   </ul>
                 </details>
               )}
+              <div className="plan-timeline-thread">
+                <b className="plan-timeline-thread-title">{t("任务讨论", "Task discussion")}</b>
+                <AnnotationThread
+                  annotations={annotations.filter((annotation) => annotation.taskId === item.id)}
+                  onSubmit={(body) => annotate(body, item.id)}
+                  onResolve={resolveAnnotation}
+                  busy={busy}
+                  emptyLabel={t("暂无评论。", "No comments yet.")}
+                />
+              </div>
             </div>
           )}
         </li>,
@@ -211,7 +286,7 @@ export function TimelinePanel({ sessionId, running }: {
           <button type="button" className="btn small" onClick={() => setCreating((value) => !value)} disabled={busy}>
             <Icon name="plus" size={12} /> {t("新建", "New")}
           </button>
-          {activeTree && (
+          {activeTree && activeTree.tasks.length > 0 && (
             <button type="button" className="btn small" onClick={generateReport} disabled={busy} title={t("用快速模型生成进度报告", "Generate a progress report with the fast model")}>
               <Icon name="file" size={12} /> {t("报告", "Report")}
             </button>
@@ -284,6 +359,16 @@ export function TimelinePanel({ sessionId, running }: {
           ) : (
             <ul className="plan-timeline-tree">{renderTasks(null)}</ul>
           )}
+          <section className="plan-timeline-discussion" aria-label={t("任务树讨论", "Task tree discussion")}>
+            <h3>{t("讨论", "Discussion")}{annotations.some((annotation) => !annotation.resolved) && <span className="pill small accent">{annotations.filter((annotation) => !annotation.resolved).length}</span>}</h3>
+            <AnnotationThread
+              annotations={annotations.filter((annotation) => annotation.taskId === null)}
+              onSubmit={(body) => annotate(body)}
+              onResolve={resolveAnnotation}
+              busy={busy}
+              emptyLabel={t("还没有整体讨论。", "No tree-level comments yet.")}
+            />
+          </section>
           {reports.length > 0 && (
             <section className="plan-timeline-reports" aria-label={t("时间线报告", "Timeline reports")}>
               <h3>{t("报告", "Reports")}</h3>

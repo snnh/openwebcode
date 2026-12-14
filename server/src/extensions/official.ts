@@ -236,7 +236,7 @@ export const OFFICIAL_EXTENSIONS: ExtensionManifest[] = [
     id: "timeline",
     name: "时间线",
     version: "0.1.0",
-    description: "任务树、加权进度与跨轮计划跟踪；启用后由 timeline_* 工具替代 Todo，计划按会话持久化。",
+    description: "任务树、加权进度、任务讨论与跨轮计划跟踪；启用后由 timeline_* 工具替代 Todo，计划按会话持久化。",
     apiVersion: "1",
     permissions: ["tools:register", "ui:panel"],
     official: true,

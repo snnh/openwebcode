@@ -22,6 +22,22 @@ function actionOf(body: unknown): TimelineAction {
     if (record.treeId !== undefined && typeof record.treeId !== "string") throw new Error("report treeId must be a string");
     return { action: "report", ...(record.treeId !== undefined ? { treeId: record.treeId } : {}) };
   }
+  if (record.action === "annotate") {
+    if (typeof record.body !== "string") throw new Error("annotate requires a body");
+    if (record.treeId !== undefined && typeof record.treeId !== "string") throw new Error("annotate treeId must be a string");
+    if (record.taskId !== undefined && typeof record.taskId !== "string") throw new Error("annotate taskId must be a string");
+    return {
+      action: "annotate",
+      body: record.body,
+      ...(record.treeId !== undefined ? { treeId: record.treeId } : {}),
+      ...(record.taskId !== undefined ? { taskId: record.taskId } : {}),
+    };
+  }
+  if (record.action === "resolve") {
+    if (typeof record.annotationId !== "string") throw new Error("resolve requires an annotationId");
+    if (typeof record.resolved !== "boolean") throw new Error("resolve requires a boolean resolved");
+    return { action: "resolve", annotationId: record.annotationId, resolved: record.resolved };
+  }
   throw new Error(`Unknown Timeline action: ${record.action}`);
 }
 
@@ -61,6 +77,14 @@ export function registerTimelineRoutes(app: FastifyInstance, ctx: RouteContext):
       if (action.action === "report") {
         const report = await service.generateReport(sessionId, action.treeId);
         return { view: await service.getView(sessionId), report };
+      }
+      if (action.action === "annotate") {
+        const annotation = await service.annotate(sessionId, action.treeId, action.taskId, action.body);
+        return { view: await service.getView(sessionId), annotation };
+      }
+      if (action.action === "resolve") {
+        const annotation = await service.resolveAnnotation(sessionId, action.annotationId, action.resolved);
+        return { view: await service.getView(sessionId), annotation };
       }
       if (action.action === "select") {
         await service.selectTree(sessionId, action.treeId);

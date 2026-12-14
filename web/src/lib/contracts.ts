@@ -5,7 +5,7 @@ export type { SandboxCapability, SandboxMode, SandboxNetwork, ShellBackend, Pyth
 // ── subagent ──
 export type { SubagentTranscript, SubagentSwarmRef, SubagentStartedEvent, SubagentProgressEvent, SubagentFinishedEvent, SubagentSynthesisEvent, LiveSubagentRun, LiveSubagentSynthesis, AgentInfo, AgentListResponse, StartSubagentResponse } from "./contracts/subagent";
 // ── timeline ──
-export type { TimelineTaskStatus, TimelinePriority, TimelineTaskRevision, TimelineTask, TimelineTree, TimelineView, TimelineReportStats, TimelineReport, TimelineReceipt, TimelineActionResponse, TimelineAction } from "./contracts/timeline";
+export type { TimelineTaskStatus, TimelinePriority, TimelineTaskRevision, TimelineTask, TimelineTree, TimelineView, TimelineAnnotation, TimelineReportStats, TimelineReport, TimelineReceipt, TimelineActionResponse, TimelineAction } from "./contracts/timeline";
 // ── message ──
 export type { MessageContent, ChatMessage, MessageAttachment } from "./contracts/message";
 // ── context ──

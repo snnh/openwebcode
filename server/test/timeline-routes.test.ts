@@ -55,6 +55,14 @@ describe("Timeline REST", () => {
       const selected = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "select", treeId: body.treeId } });
       expect(selected.statusCode).toBe(200);
 
+      const annotated = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "annotate", treeId: body.treeId, body: "Please check this" } });
+      expect(annotated.statusCode).toBe(200);
+      const annotation = (annotated.json() as { annotation: { id: string; resolved: boolean } }).annotation;
+      expect(annotation).toMatchObject({ resolved: false });
+      const resolved = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "resolve", annotationId: annotation.id, resolved: true } });
+      expect(resolved.statusCode).toBe(200);
+      expect((resolved.json() as { annotation: { resolved: boolean } }).annotation.resolved).toBe(true);
+
       const reported = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "report", treeId: body.treeId } });
       expect(reported.statusCode).toBe(200);
       expect(reported.json()).toMatchObject({ report: { treeId: body.treeId, summary: "# Report", stats: { total: 0, progress: 0 } } });

@@ -27,6 +27,7 @@ export const PRESET_TOOLS: PresetToolInfo[] = [
   { name: "timeline_tasks", label: "更新时间线任务", labelEn: "Update Timeline tasks", group: "timeline", description: "Create or update tasks with weighted progress.", optional: true },
   { name: "timeline_pull", label: "查看下一项工作", labelEn: "Pull next work", group: "timeline", description: "List the next eligible Timeline tasks.", optional: true },
   { name: "timeline_read", label: "读取时间线", labelEn: "Read Timeline", group: "timeline", description: "Read the current task tree and progress.", optional: true },
+  { name: "timeline_reply", label: "回复时间线评论", labelEn: "Reply to Timeline comment", group: "timeline", description: "Reply to user comments and resolve them.", optional: true },
   { name: "remember", label: "写入记忆", labelEn: "Remember", group: "workflow", description: "Remember a fact when the user asks." },
   { name: "load_skill", label: "加载技能", labelEn: "Load skill", group: "workflow", description: "Load the full text of a skill.", optional: true },
   { name: "cron_create", label: "创建定时任务", labelEn: "Create cron job", group: "workflow", description: "Schedule a prompt.", optional: true },
@@ -50,6 +51,6 @@ export const PRESET_TOOL_GROUPS: PresetToolGroup[] = [
   { id: "analysis", label: "代码分析", labelEn: "Analysis", tools: ["repo_map", "code_search", "test_runner"], defaultEnabled: false },
   { id: "orchestration", label: "子代理与后台任务", labelEn: "Sub-agents & tasks", tools: ["subagent", "spawn_swarm", "task_output", "task_stop"], defaultEnabled: false },
   { id: "workflow", label: "工作流", labelEn: "Workflow", tools: ["todo_write", "remember", "load_skill", "cron_create", "cron_list", "cron_delete"], defaultEnabled: false },
-  { id: "timeline", label: "时间线", labelEn: "Timeline", tools: ["timeline_tree", "timeline_tasks", "timeline_pull", "timeline_read"], defaultEnabled: false },
+  { id: "timeline", label: "时间线", labelEn: "Timeline", tools: ["timeline_tree", "timeline_tasks", "timeline_pull", "timeline_read", "timeline_reply"], defaultEnabled: false },
   { id: "external", label: "扩展与 MCP", labelEn: "Extensions & MCP", tools: [], defaultEnabled: false },
 ];
