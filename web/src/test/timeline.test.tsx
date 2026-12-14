@@ -76,4 +76,50 @@ describe("TimelinePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "创建" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/sessions/s1/timeline-state/actions", expect.objectContaining({ method: "POST" })));
   });
+
+  it("在面板中手动添加任务并调整状态", async () => {
+    let view: TimelineView = {
+      version: 1,
+      activeTreeId: "tree-1",
+      trees: [tree([task("leaf", { title: "Leaf", status: "active", priority: "P2" })])],
+      updatedAt: now,
+    };
+    const actions: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const json = (body: unknown): Response => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.endsWith("/timeline-state") && (!init || init.method === undefined)) return json(view);
+      if (url.endsWith("/timeline-state/actions") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        actions.push(body);
+        if (body.action === "updateTask") {
+          const tasks = view.trees[0]!.tasks.map((item) => item.id === body.taskId
+            ? { ...item, status: body.status as TimelineTask["status"], note: String(body.note), updatedAt: "2026-01-01T00:01:00.000Z" }
+            : item);
+          view = { ...view, trees: [{ ...view.trees[0]!, tasks }] };
+          return json({ view, taskId: body.taskId });
+        }
+        if (body.action === "addTask") {
+          const added = task("task-new", { title: String(body.title), priority: "P1", weight: 2 });
+          view = { ...view, trees: [{ ...view.trees[0]!, tasks: [...view.trees[0]!.tasks, added] }] };
+          return json({ view, treeId: "tree-1", taskId: added.id });
+        }
+      }
+      return json({ error: "not mocked" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithClient(<TimelinePanel sessionId="s1" running={false} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /Leaf/ }));
+    fireEvent.change(screen.getByLabelText("状态"), { target: { value: "done" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(actions.some((body) => body.action === "updateTask")).toBe(true));
+    await waitFor(() => expect(screen.getByLabelText("状态")).toHaveValue("done"));
+
+    fireEvent.click(screen.getByRole("button", { name: "任务" }));
+    fireEvent.change(screen.getByLabelText("新任务标题"), { target: { value: "Added" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(actions.some((body) => body.action === "addTask" && body.title === "Added")).toBe(true));
+    expect((await screen.findAllByText("Added")).length).toBeGreaterThan(0);
+  });
 });

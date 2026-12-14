@@ -4,12 +4,15 @@ import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { useConfirmDialog } from "../components/ConfirmDialog";
 import { api } from "../lib/api";
-import type { TimelineAction, TimelineAnnotation, TimelineReport, TimelineTask, TimelineTaskStatus, TimelineTree } from "../lib/contracts";
+import type { TimelineAction, TimelineActionResponse, TimelineAnnotation, TimelinePriority, TimelineReport, TimelineTask, TimelineTaskStatus, TimelineTree } from "../lib/contracts";
 import { formatDateTime, formatRelativeTime } from "../lib/format";
 import { measureTimelineTree, timelineTaskDepth } from "../lib/timeline";
 import { qk, useTimelineStateQuery } from "../app/queries";
 import { ui } from "../app/ui-store";
 import { useI18n } from "../i18n";
+
+const PRIORITIES: TimelinePriority[] = ["P0", "P1", "P2", "P3"];
+const EDITABLE_STATUSES: TimelineTaskStatus[] = ["pending", "active", "paused", "blocked", "done"];
 
 const STATUS_LABEL: Record<TimelineTaskStatus, [string, string]> = {
   pending: ["待开始", "Pending"],
@@ -92,6 +95,149 @@ function AnnotationThread({ annotations, onSubmit, onResolve, busy, emptyLabel }
   );
 }
 
+interface TaskUpdate {
+  title?: string;
+  status?: TimelineTaskStatus;
+  priority?: TimelinePriority | null;
+  weight?: number;
+  note?: string;
+}
+
+function TaskCreateForm({ tasks, busy, onCreate, onCancel }: {
+  tasks: TimelineTask[];
+  busy: boolean;
+  onCreate(input: { title: string; parent: string | null; priority: TimelinePriority | null; weight?: number }): Promise<boolean>;
+  onCancel(): void;
+}): ReactElement {
+  const { t } = useI18n();
+  const [title, setTitle] = useState("");
+  const [parent, setParent] = useState("");
+  const [priority, setPriority] = useState<TimelinePriority | "">("");
+  const [weight, setWeight] = useState("1");
+  const [sending, setSending] = useState(false);
+  const parsedWeight = Number(weight);
+  const valid = Boolean(title.trim()) && Number.isFinite(parsedWeight) && parsedWeight > 0;
+
+  const submit = (event: FormEvent): void => {
+    event.preventDefault();
+    if (!valid || sending) return;
+    setSending(true);
+    void onCreate({
+      title: title.trim(),
+      parent: parent || null,
+      priority: priority || null,
+      ...(parsedWeight !== 1 ? { weight: parsedWeight } : {}),
+    }).finally(() => setSending(false));
+  };
+
+  return (
+    <form className="plan-timeline-task-create" onSubmit={submit}>
+      <input
+        className="input"
+        value={title}
+        onChange={(event) => setTitle(event.target.value)}
+        placeholder={t("任务标题", "Task title")}
+        aria-label={t("新任务标题", "New task title")}
+        maxLength={120}
+        autoFocus
+      />
+      <select className="input" value={parent} onChange={(event) => setParent(event.target.value)} aria-label={t("父任务", "Parent task")}>
+        <option value="">{t("根任务", "Root task")}</option>
+        {tasks.filter((task) => task.status !== "retired").map((task) => (
+          <option key={task.id} value={task.id}>{"  ".repeat(timelineTaskDepth(task, tasks))}{task.title}</option>
+        ))}
+      </select>
+      <select className="input" value={priority} onChange={(event) => setPriority(event.target.value as TimelinePriority | "")} aria-label={t("优先级", "Priority")}>
+        <option value="">{t("无优先级", "No priority")}</option>
+        {PRIORITIES.map((value) => <option key={value} value={value}>{value}</option>)}
+      </select>
+      <input
+        className="input plan-timeline-weight-input"
+        type="number"
+        min="0.1"
+        step="0.1"
+        value={weight}
+        onChange={(event) => setWeight(event.target.value)}
+        aria-label={t("权重", "Weight")}
+      />
+      <button type="submit" className="btn small primary" disabled={busy || sending || !valid}>{t("添加", "Add")}</button>
+      <button type="button" className="btn small" onClick={onCancel} disabled={sending}>{t("取消", "Cancel")}</button>
+    </form>
+  );
+}
+
+function TaskEditor({ task, leaf, busy, onSave }: {
+  task: TimelineTask;
+  leaf: boolean;
+  busy: boolean;
+  onSave(patch: TaskUpdate): Promise<boolean>;
+}): ReactElement {
+  const { t } = useI18n();
+  const [title, setTitle] = useState(task.title);
+  const [status, setStatus] = useState<TimelineTaskStatus>(task.status);
+  const [priority, setPriority] = useState<TimelinePriority | "">(task.priority ?? "");
+  const [weight, setWeight] = useState(String(task.weight));
+  const parsedWeight = Number(weight);
+  const valid = Boolean(title.trim()) && Number.isFinite(parsedWeight) && parsedWeight > 0;
+  const statusChanged = status !== task.status;
+  const weightChanged = parsedWeight !== task.weight;
+  const priorityValue = priority || null;
+  const dirty = title.trim() !== task.title || statusChanged || priorityValue !== task.priority || weightChanged;
+  const statusLabel = t(...STATUS_LABEL[status]);
+
+  const submit = (event: FormEvent): void => {
+    event.preventDefault();
+    if (!valid || !dirty || busy) return;
+    const note = statusChanged
+      ? t(`从时间线面板标记为「${statusLabel}」`, `Marked ${statusLabel} from the Timeline panel`)
+      : weightChanged
+        ? t("从时间线面板调整权重", "Weight adjusted from the Timeline panel")
+        : undefined;
+    void onSave({
+      ...(title.trim() !== task.title ? { title: title.trim() } : {}),
+      ...(statusChanged ? { status } : {}),
+      ...(priorityValue !== task.priority ? { priority: priorityValue } : {}),
+      ...(weightChanged ? { weight: parsedWeight } : {}),
+      ...(note ? { note } : {}),
+    });
+  };
+
+  return (
+    <form className="plan-timeline-task-editor" onSubmit={submit}>
+      <label className="plan-timeline-task-editor-title">
+        <span>{t("标题", "Title")}</span>
+        <input className="input" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={120} aria-label={t("任务标题", "Task title")} />
+      </label>
+      <label>
+        <span>{t("状态", "Status")}</span>
+        <select
+          className="input"
+          value={status}
+          onChange={(event) => setStatus(event.target.value as TimelineTaskStatus)}
+          disabled={!leaf}
+          title={leaf ? undefined : t("组任务状态由子任务推导", "Group status derives from its children")}
+          aria-label={t("状态", "Status")}
+        >
+          {EDITABLE_STATUSES.map((value) => <option key={value} value={value}>{t(...STATUS_LABEL[value])}</option>)}
+        </select>
+      </label>
+      <label>
+        <span>{t("优先级", "Priority")}</span>
+        <select className="input" value={priority} onChange={(event) => setPriority(event.target.value as TimelinePriority | "")} aria-label={t("优先级", "Priority")}>
+          <option value="">{t("无", "None")}</option>
+          {PRIORITIES.map((value) => <option key={value} value={value}>{value}</option>)}
+        </select>
+      </label>
+      <label>
+        <span>{t("权重", "Weight")}</span>
+        <input className="input plan-timeline-weight-input" type="number" min="0.1" step="0.1" value={weight} onChange={(event) => setWeight(event.target.value)} aria-label={t("权重", "Weight")} />
+      </label>
+      <button type="submit" className="btn small primary" disabled={busy || !valid || !dirty}>{t("保存", "Save")}</button>
+      {!leaf && <span className="plan-timeline-task-editor-hint">{t("状态由子任务推导", "Status follows children")}</span>}
+    </form>
+  );
+}
+
 function ReportEntry({ report }: { report: TimelineReport }): ReactElement {
   const { t, locale } = useI18n();
   return (
@@ -126,6 +272,7 @@ export function TimelinePanel({ sessionId, running }: {
   const timeline = useTimelineStateQuery(sessionId);
   const [selectedTask, setSelectedTask] = useState<string>();
   const [creating, setCreating] = useState(false);
+  const [addingTask, setAddingTask] = useState(false);
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -143,22 +290,27 @@ export function TimelinePanel({ sessionId, running }: {
     [timeline.data?.annotations, activeTree],
   );
 
-  useEffect(() => { setSelectedTask(undefined); }, [activeTree?.id]);
+  useEffect(() => {
+    setSelectedTask(undefined);
+    setAddingTask(false);
+  }, [activeTree?.id]);
 
-  const action = async (body: TimelineAction): Promise<boolean> => {
-    if (!sessionId) return false;
+  const send = async (body: TimelineAction): Promise<TimelineActionResponse | undefined> => {
+    if (!sessionId) return undefined;
     setBusy(true);
     try {
       const response = await api.timelineAction(sessionId, body);
       queryClient.setQueryData(qk.timelineState(sessionId), response.view);
-      return true;
+      return response;
     } catch (error) {
       ui.notify(error instanceof Error ? error.message : t("时间线操作失败", "Timeline action failed"), "error");
-      return false;
+      return undefined;
     } finally {
       setBusy(false);
     }
   };
+
+  const action = async (body: TimelineAction): Promise<boolean> => (await send(body)) !== undefined;
 
   const create = (event: FormEvent): void => {
     event.preventDefault();
@@ -194,6 +346,32 @@ export function TimelinePanel({ sessionId, running }: {
   const resolveAnnotation = (id: string, resolved: boolean): void => {
     if (!activeTree) return;
     void action({ action: "resolve", annotationId: id, resolved });
+  };
+
+  const addTask = async (input: { title: string; parent: string | null; priority: TimelinePriority | null; weight?: number }): Promise<boolean> => {
+    if (!activeTree) return false;
+    const response = await send({
+      action: "addTask",
+      treeId: activeTree.id,
+      title: input.title,
+      parent: input.parent,
+      priority: input.priority,
+      ...(input.weight !== undefined ? { weight: input.weight } : {}),
+    });
+    if (!response) return false;
+    if (response.taskId) setSelectedTask(response.taskId);
+    setAddingTask(false);
+    return true;
+  };
+
+  const updateTask = (taskId: string, patch: TaskUpdate): Promise<boolean> => {
+    if (!activeTree) return Promise.resolve(false);
+    return action({
+      action: "updateTask",
+      treeId: activeTree.id,
+      taskId,
+      ...patch,
+    });
   };
 
   if (!sessionId) {
@@ -243,6 +421,15 @@ export function TimelinePanel({ sessionId, running }: {
                 <span>{t("权重", "Weight")} {item.weight}</span>
                 <span>{t("更新于", "Updated")} <time dateTime={item.updatedAt} title={formatDateTime(item.updatedAt, locale)}>{formatRelativeTime(item.updatedAt, locale)}</time></span>
               </div>
+              {item.status !== "retired" && (
+                <TaskEditor
+                  key={`${item.id}:${item.updatedAt}`}
+                  task={item}
+                  leaf={leaf}
+                  busy={busy}
+                  onSave={(patch) => updateTask(item.id, patch)}
+                />
+              )}
               {item.description && <p>{item.description}</p>}
               {item.details && <p className="plan-timeline-details">{item.details}</p>}
               {item.note && <p className="plan-timeline-note">{item.note}</p>}
@@ -255,6 +442,7 @@ export function TimelinePanel({ sessionId, running }: {
                         <time dateTime={revision.at} title={formatDateTime(revision.at, locale)}>{formatRelativeTime(revision.at, locale)}</time>
                         <span>{t(...STATUS_LABEL[revision.status])}</span>
                         <span>{(revision.progress * 100).toFixed(0)}%</span>
+                        {revision.priority && <span className={`plan-timeline-task-priority priority-${revision.priority.toLowerCase()}`}>{revision.priority}</span>}
                         {revision.note && <span className="plan-timeline-history-note">{revision.note}</span>}
                       </li>
                     ))}
@@ -287,6 +475,11 @@ export function TimelinePanel({ sessionId, running }: {
           <button type="button" className="btn small" onClick={() => setCreating((value) => !value)} disabled={busy}>
             <Icon name="plus" size={12} /> {t("新建", "New")}
           </button>
+          {activeTree && (
+            <button type="button" className="btn small" onClick={() => setAddingTask((value) => !value)} disabled={busy}>
+              <Icon name="plus" size={12} /> {t("任务", "Task")}
+            </button>
+          )}
           {activeTree && activeTree.tasks.length > 0 && (
             <button type="button" className="btn small" onClick={generateReport} disabled={busy} title={t("用快速模型生成进度报告", "Generate a progress report with the fast model")}>
               <Icon name="file" size={12} /> {t("报告", "Report")}
@@ -334,6 +527,16 @@ export function TimelinePanel({ sessionId, running }: {
             </span>
           )}
         </div>
+      )}
+
+      {addingTask && activeTree && (
+        <TaskCreateForm
+          key={activeTree.id}
+          tasks={tasks}
+          busy={busy}
+          onCreate={addTask}
+          onCancel={() => setAddingTask(false)}
+        />
       )}
 
       {timeline.isPending && <p className="muted-empty panel-empty">{t("加载中…", "Loading…")}</p>}

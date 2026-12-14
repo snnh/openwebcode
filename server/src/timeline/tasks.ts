@@ -155,7 +155,7 @@ function requireNote(patch: TimelineTaskPatch, before: TimelineTask | undefined,
 }
 
 function snapshot(task: TimelineTask): Omit<TimelineTaskRevision, "at" | "previousProgress" | "progress"> {
-  return { title: task.title, status: task.status, done: [...task.done], weight: task.weight, note: task.note };
+  return { title: task.title, status: task.status, done: [...task.done], weight: task.weight, priority: task.priority, note: task.note };
 }
 
 function sameSnapshot(a: TimelineTask, b: TimelineTask): boolean {

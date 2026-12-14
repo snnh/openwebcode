@@ -75,6 +75,7 @@ function normalizeHistory(value: unknown): TimelineTaskRevision[] {
       status: asStatus(raw.status),
       done: asDone(raw.done),
       weight: typeof raw.weight === "number" && Number.isFinite(raw.weight) && raw.weight > 0 ? raw.weight : 1,
+      priority: asPriority(raw.priority),
       note: asString(raw.note).slice(0, 400),
       progress: asProgress(raw.progress),
       previousProgress: raw.previousProgress === null ? null : typeof raw.previousProgress === "number" && Number.isFinite(raw.previousProgress) ? Math.min(1, Math.max(0, raw.previousProgress)) : null,
@@ -426,6 +427,52 @@ export class TimelineService {
         result: { ...applied.receipt, tree: tree.id, title: tree.title },
       };
     });
+  }
+
+  /** 面板手动新增叶子/组任务；ID 由服务端生成，复用 Agent 的 patch 校验。 */
+  async addTask(
+    sessionId: string,
+    treeId: string | undefined,
+    title: string,
+    parent?: string | null,
+    priority?: TimelinePriority | null,
+    weight?: number,
+  ): Promise<{ taskId: string; treeId: string }> {
+    const view = await this.load(sessionId);
+    const tree = this.findTree(view, treeId);
+    const taskId = `task-${randomUUID()}`;
+    const receipt = await this.patchTasks(sessionId, tree.id, [{
+      id: taskId,
+      title,
+      ...(parent !== undefined ? { parent } : {}),
+      ...(priority !== undefined ? { priority } : {}),
+      ...(weight !== undefined ? { weight } : {}),
+    }]);
+    return { taskId, treeId: receipt.tree };
+  }
+
+  /** 面板手动更新任务；状态/权重变化需要备注，未提供时写入可审计的默认说明。 */
+  async updateTask(
+    sessionId: string,
+    treeId: string | undefined,
+    taskId: string,
+    patch: { title?: string; status?: TimelineTaskStatus; priority?: TimelinePriority | null; weight?: number; note?: string },
+  ): Promise<string> {
+    const view = await this.load(sessionId);
+    const tree = this.findTree(view, treeId);
+    const task = tree.tasks.find((item) => item.id === taskId);
+    if (!task) throw new Error("Unknown task");
+    if (task.status === "retired") throw new Error("Retired tasks cannot be edited from the panel");
+    if (patch.title !== undefined && !patch.title.trim()) throw new Error("Task title must not be empty");
+    const changes: Record<string, unknown> = { id: taskId };
+    if (patch.title !== undefined) changes.title = patch.title;
+    if (patch.status !== undefined) changes.status = patch.status;
+    if (patch.priority !== undefined) changes.priority = patch.priority;
+    if (patch.weight !== undefined) changes.weight = patch.weight;
+    if (patch.note !== undefined) changes.note = patch.note;
+    else if (patch.status !== undefined || patch.weight !== undefined) changes.note = "Updated from the Timeline panel";
+    const receipt = await this.patchTasks(sessionId, tree.id, [changes]);
+    return receipt.tree;
   }
 
   private overview(view: TimelineView, tree: TimelineTree): Record<string, unknown> {

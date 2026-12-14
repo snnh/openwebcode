@@ -111,6 +111,20 @@ describe("TimelineService 持久化", () => {
     expect(view.trees).toHaveLength(1);
     expect(view.trees[0]?.tasks[0]).toMatchObject({ id: "step", status: "active", title: "Implement" });
 
+    const added = await service.addTask(sessionId, treeId, "Manual task", null, "P1", 2);
+    expect(added).toMatchObject({ treeId });
+    expect(added.taskId).toMatch(/^task-/);
+    await service.updateTask(sessionId, treeId, added.taskId, { status: "done", priority: "P0", note: "manual done" });
+    const edited = await service.getView(sessionId);
+    expect(edited.trees[0]?.tasks.find((item) => item.id === added.taskId)).toMatchObject({
+      title: "Manual task",
+      status: "done",
+      priority: "P0",
+      weight: 2,
+      note: "manual done",
+    });
+    expect(edited.trees[0]?.tasks.find((item) => item.id === added.taskId)?.history.at(-1)).toMatchObject({ priority: "P0", note: "manual done" });
+
     await reloaded.removeTree(sessionId, treeId);
     expect((await reloaded.getView(sessionId)).trees).toHaveLength(0);
   });

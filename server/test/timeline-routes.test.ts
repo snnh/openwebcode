@@ -55,6 +55,15 @@ describe("Timeline REST", () => {
       const selected = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "select", treeId: body.treeId } });
       expect(selected.statusCode).toBe(200);
 
+      const added = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "addTask", treeId: body.treeId, title: "Manual task", priority: "P2", weight: 2 } });
+      expect(added.statusCode).toBe(200);
+      const addedBody = added.json() as { taskId: string; view: { trees: Array<{ tasks: Array<{ id: string; priority: string; weight: number }> }> } };
+      expect(addedBody.taskId).toMatch(/^task-/);
+      expect(addedBody.view.trees[0]?.tasks[0]).toMatchObject({ id: addedBody.taskId, priority: "P2", weight: 2 });
+      const updated = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "updateTask", treeId: body.treeId, taskId: addedBody.taskId, status: "done", priority: "P0" } });
+      expect(updated.statusCode).toBe(200);
+      expect((updated.json() as { view: { trees: Array<{ tasks: Array<{ status: string; priority: string }> }> } }).view.trees[0]?.tasks[0]).toMatchObject({ status: "done", priority: "P0" });
+
       const annotated = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "annotate", treeId: body.treeId, body: "Please check this" } });
       expect(annotated.statusCode).toBe(200);
       const annotation = (annotated.json() as { annotation: { id: string; resolved: boolean } }).annotation;
@@ -65,7 +74,7 @@ describe("Timeline REST", () => {
 
       const reported = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "report", treeId: body.treeId } });
       expect(reported.statusCode).toBe(200);
-      expect(reported.json()).toMatchObject({ report: { treeId: body.treeId, summary: "# Report", stats: { total: 0, progress: 0 } } });
+      expect(reported.json()).toMatchObject({ report: { treeId: body.treeId, summary: "# Report", stats: { total: 1, progress: 1 } } });
 
       const removed = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "remove", treeId: body.treeId } });
       expect(removed.statusCode).toBe(200);

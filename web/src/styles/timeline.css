@@ -97,7 +97,9 @@
 
 .plan-timeline-head-actions {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
 }
 
@@ -118,6 +120,48 @@
 }
 
 .plan-timeline-create .input { flex: 1 1 auto; min-width: 0; }
+
+.plan-timeline-task-create {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--surface-subtle);
+}
+
+.plan-timeline-task-create > .input:first-child { flex: 1 1 180px; min-width: 0; }
+.plan-timeline-task-create select.input { flex: 0 1 150px; min-width: 0; }
+.plan-timeline-weight-input { flex: 0 1 76px; width: 76px; }
+
+.plan-timeline-task-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 6px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.plan-timeline-task-editor label {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  color: var(--text-3);
+  font-size: var(--text-2xs);
+}
+
+.plan-timeline-task-editor .input { min-width: 0; }
+.plan-timeline-task-editor label.plan-timeline-task-editor-title { flex: 1 1 180px; }
+.plan-timeline-task-editor-title .input { width: 100%; }
+.plan-timeline-task-editor select.input { max-width: 116px; }
+.plan-timeline-task-editor > .btn { margin-bottom: 1px; }
+.plan-timeline-task-editor-hint { color: var(--text-3); font-size: var(--text-2xs); }
 
 .plan-timeline-toolbar {
   display: flex;
@@ -337,6 +381,10 @@
   .timeline-strip { margin-inline: 8px; }
   .plan-timeline-create { flex-wrap: wrap; }
   .plan-timeline-create .input { flex-basis: 100%; }
+  .plan-timeline-task-create > .input:first-child { flex-basis: 100%; }
+  .plan-timeline-task-create select.input { flex: 1 1 120px; }
+  .plan-timeline-task-editor label.plan-timeline-task-editor-title { flex-basis: 100%; }
+  .plan-timeline-task-editor select.input { max-width: none; }
   .plan-timeline-toolbar .input { max-width: none; width: 100%; }
   .plan-timeline-task-note { display: none; }
 }

@@ -9,6 +9,7 @@ export interface TimelineTaskRevision {
   status: TimelineTaskStatus;
   done: [number, number];
   weight: number;
+  priority: TimelinePriority | null;
   note: string;
   progress: number;
   previousProgress: number | null;
@@ -101,6 +102,7 @@ export interface TimelineReceipt {
 export interface TimelineActionResponse {
   view: TimelineView;
   treeId?: string;
+  taskId?: string;
   report?: TimelineReport;
   annotation?: TimelineAnnotation;
 }
@@ -111,4 +113,6 @@ export type TimelineAction =
   | { action: "remove"; treeId: string }
   | { action: "report"; treeId?: string }
   | { action: "annotate"; treeId?: string; taskId?: string; body: string }
-  | { action: "resolve"; annotationId: string; resolved: boolean };
+  | { action: "resolve"; annotationId: string; resolved: boolean }
+  | { action: "addTask"; treeId?: string; title: string; parent?: string | null; priority?: TimelinePriority | null; weight?: number }
+  | { action: "updateTask"; treeId?: string; taskId: string; title?: string; status?: TimelineTaskStatus; priority?: TimelinePriority | null; weight?: number; note?: string };
