@@ -164,7 +164,7 @@ export interface PresetToolInfo {
   name: string;
   label: string;
   labelEn: string;
-  group: "core" | "web" | "media" | "interaction" | "git" | "analysis" | "orchestration" | "workflow" | "external";
+  group: "core" | "web" | "media" | "interaction" | "git" | "analysis" | "orchestration" | "workflow" | "timeline" | "external";
   description: string;
   optional?: boolean;
   advancedOnly?: boolean;

@@ -12,6 +12,7 @@ const OFFICIAL_EXTENSION_EN: Record<string, { name: string; description: string 
   "content-lens": { name: "Content Lens", description: "Translates messages and explains selected text without adding content to the model context." },
   "pdf-to-image": { name: "PDF to Image", description: "Converts PDF pages into image attachments for models that support image input." },
   "session-format-upgrade": { name: "Session Format Upgrade", description: "Offline upgrade of legacy sessions to the latest message format (OpenAI Responses thinking replay fields). Manual trigger, session locked while upgrading, backup before write." },
+  "timeline": { name: "Timeline", description: "Experimental task tree with weighted progress, cross-turn plans, and revision history; replaces Todo when enabled." },
   "dsh-sync": { name: "dsh Sync", description: "Two-way sync of model configuration and sessions with the dsh (DeepSeek Harness) data directory — manual trigger, diff preview, per-item selection." },
 };
 
@@ -36,6 +37,14 @@ const OFFICIAL_FIELD_EN: Record<string, Record<string, { title: string; descript
     maxPages: { title: "Max pages", description: "Maximum PDF pages converted per attachment, also bounded by the attachment slot limit." },
     dpi: { title: "Render DPI", description: "Page rendering resolution; higher is sharper but larger. Capped at 300." },
     maxDimension: { title: "Longest edge (px)", description: "Pixel cap for the longest output edge; larger pages are scaled down. Capped at 2048." },
+  },
+  "timeline": {
+    allowTodo: { title: "Keep Todo tools", description: "Keep todo_write alongside Timeline; off by default so Timeline replaces Todo." },
+    reminderIterations: { title: "Progress reminder interval (iterations)", description: "Remind the agent after this many iterations without a successful task update." },
+    maxTasks: { title: "Max tasks per tree", description: "Upper bound for tasks in one tree." },
+    maxTrees: { title: "Max trees per session", description: "Upper bound for task trees in one session." },
+    progressDecimals: { title: "Progress decimals", description: "Decimal places shown for progress percentages." },
+    autoOpenPanel: { title: "Auto-open Timeline panel", description: "Open the bottom Timeline panel when the first task tree appears on viewports wider than 768px." },
   },
   "dsh-sync": {
     dshHome: { title: "dsh data directory", description: "The dsh data directory (defaults to ~/.dsh)." },

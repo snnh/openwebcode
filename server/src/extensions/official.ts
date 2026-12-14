@@ -233,6 +233,45 @@ export const OFFICIAL_EXTENSIONS: ExtensionManifest[] = [
     },
   },
   {
+    id: "timeline",
+    name: "时间线",
+    version: "0.1.0",
+    description: "任务树、加权进度与跨轮计划跟踪；启用后由 timeline_* 工具替代 Todo，计划按会话持久化。",
+    apiVersion: "1",
+    permissions: ["tools:register", "ui:panel"],
+    official: true,
+    defaultEnabled: false,
+    configSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        allowTodo: {
+          type: "boolean",
+          title: "保留 Todo 工具",
+          description: "启用后 Timeline 与既有 Todo 并存；默认关闭，由 Timeline 替代 Todo。",
+          default: false,
+        },
+        reminderIterations: {
+          type: "integer",
+          minimum: 1,
+          maximum: 1000,
+          title: "进度提醒间隔（迭代）",
+          description: "连续多少次 Agent 迭代没有成功更新任务后，在下一轮提醒记录进度。",
+          default: 24,
+        },
+        maxTasks: { type: "integer", minimum: 1, maximum: 1000, title: "每树任务上限", default: 500 },
+        maxTrees: { type: "integer", minimum: 1, maximum: 100, title: "每会话任务树上限", default: 30 },
+        progressDecimals: { type: "integer", minimum: 0, maximum: 3, title: "进度小数位", default: 2 },
+        autoOpenPanel: {
+          type: "boolean",
+          title: "自动打开时间线面板",
+          description: "会话中出现第一棵任务树且窗口宽度大于 768px 时，自动打开底部时间线面板。",
+          default: true,
+        },
+      },
+    },
+  },
+  {
     id: "dsh-sync",
     name: "dsh 同步",
     version: "0.3.0",
@@ -274,6 +313,7 @@ export const OFFICIAL_DEFAULT_CONFIG: Record<string, Record<string, unknown>> = 
   "agent-presets": { preset: "" },
   "compact-vault": { keepTail: 10, chunkSize: 25, recallMaxTokens: 4096 },
   "vision-tools": { model: "", prompt: "", thinking: true, cacheDescriptions: true, mode: "describe" },
+  "timeline": { allowTodo: false, reminderIterations: 24, maxTasks: 500, maxTrees: 30, progressDecimals: 2, autoOpenPanel: true },
   "dsh-sync": { dshHome: "~/.dsh", profile: "web" },
 };
 

@@ -58,6 +58,7 @@ import { ProviderProfilesRuntime } from "./provider-profiles-runtime.js";
 import { ExtensionManager } from "./extensions/extension-manager.js";
 import { ContentLensService } from "./extensions/content-lens.js";
 import { CompactVaultService } from "./extensions/compact-vault.js";
+import { TimelineService } from "./timeline/service.js";
 import { RemoteSyncScheduler } from "./remote-sync-scheduler.js";
 import { CronScheduler } from "./cron-scheduler.js";
 import { EvalEvaluator } from "./eval/evaluator.js";
@@ -199,6 +200,13 @@ const extensions: ExtensionManager = new ExtensionManager(dataDir, events, {
   },
 });
 await extensions.initialize();
+// Timeline：hostless 官方扩展；服务在 extensions 初始化后接线，配置与开关实时读取。
+const timeline = new TimelineService(
+  sessions,
+  events,
+  () => extensions.configOf("timeline"),
+  () => extensions.isEnabled("timeline"),
+);
 const contentLens = new ContentLensService(sessions, fastModel);
 // Production evaluations share the normal Core boundary, so workspace access
 // keeps the same path policy and sandbox enforcement as ordinary sessions.
@@ -264,6 +272,7 @@ agent.setCompactionThreshold(() => settings.effective().compactionThresholdPerce
 compactor.setCompactMaxTokens(() => settings.effective().compactMaxTokens);
 agent.setWebSearchMode(() => settings.effective().webSearchMode ?? "local");
 agent.setFastModel(fastModel);
+agent.setTimelineService(timeline);
 agent.setVaultService(vaultService);
 agent.setModelRoleResolver(modelRoles);
 // 符号索引（0.4.0 Phase 2）：数据目录 index/ 下，按 workspace-hash 分桶；不进会话历史、不导出
@@ -560,6 +569,7 @@ const app = await buildServer({
   pricing,
   exchangeRates,
   managed,
+  timeline,
   webDist: path.resolve(moduleDirectory, "../../web/dist"),
   defaultCurrency: config.defaultCurrency,
   defaultLanguage: config.defaultLanguage,

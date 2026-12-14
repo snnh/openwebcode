@@ -75,7 +75,7 @@ export interface PresetToolInfo {
   label: string;
   /** 英文短名。 */
   labelEn: string;
-  group: "core" | "web" | "media" | "interaction" | "git" | "analysis" | "orchestration" | "workflow" | "external";
+  group: "core" | "web" | "media" | "interaction" | "git" | "analysis" | "orchestration" | "workflow" | "timeline" | "external";
   description: string;
   /** 条件注入（联网、媒体、cron、后台任务、swarm 等）。 */
   optional?: boolean;

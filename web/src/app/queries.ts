@@ -40,6 +40,7 @@ export const qk = {
   checkpoints: (id: string) => ["checkpoints", id] as const,
   tasks: (id: string) => ["tasks", id] as const,
   timeline: (id: string) => ["timeline", id] as const,
+  timelineState: (id: string) => ["timeline-state", id] as const,
   diagnostics: (id: string) => ["diagnostics", id] as const,
   scmStatus: (id: string) => ["scm-status", id] as const,
   scmWorktrees: (id: string) => ["scm-worktrees", id] as const,
@@ -107,6 +108,15 @@ export function useSkillsQuery(id: string | undefined) {
 
 export function useTodosQuery(id: string | undefined) {
   return useQuery({ queryKey: qk.todos(id ?? ""), queryFn: () => api.todos(id!), enabled: Boolean(id), staleTime: RUNTIME_STALE_MS });
+}
+
+export function useTimelineStateQuery(id: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: qk.timelineState(id ?? ""),
+    queryFn: () => api.timelineState(id!),
+    enabled: Boolean(id) && enabled,
+    staleTime: RUNTIME_STALE_MS,
+  });
 }
 
 export function useExtensionsQuery() {

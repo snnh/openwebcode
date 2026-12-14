@@ -127,7 +127,7 @@ export class ExtensionManager {
 
   /** server 侧内建功能：启用不意味着需要 Extension Host。 */
   private static readonly HOSTLESS_EXTENSIONS = new Set([
-    "agent-presets", "owc-eval", "session-format-upgrade",
+    "agent-presets", "owc-eval", "session-format-upgrade", "timeline",
   ]);
 
   /** 是否有任一需要宿主的启用扩展（延迟启动宿主判据）。 */
@@ -190,6 +190,12 @@ export class ExtensionManager {
   isEnabled(id: string): boolean {
     const manifest = this.manifests.find((item) => item.id === id);
     return manifest ? this.stateFor(manifest).enabled : false;
+  }
+
+  /** 读取扩展当前配置（只读副本）；未安装返回 undefined。 */
+  configOf(id: string): Record<string, unknown> | undefined {
+    const manifest = this.manifests.find((item) => item.id === id);
+    return manifest ? { ...this.stateFor(manifest).config } : undefined;
   }
 
   /** 扩展 id 是否已知（官方或已安装的第三方）；供 REST 层做会话级扩展状态等校验。 */

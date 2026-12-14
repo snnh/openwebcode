@@ -106,6 +106,7 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
       queryClient.invalidateQueries({ queryKey: ["context", targetId] });
       queryClient.invalidateQueries({ queryKey: ["checkpoints", targetId] });
       queryClient.invalidateQueries({ queryKey: ["todos", targetId] });
+      queryClient.invalidateQueries({ queryKey: ["timeline-state", targetId] });
       queryClient.invalidateQueries({ queryKey: ["tasks", targetId] });
       queryClient.invalidateQueries({ queryKey: ["diagnostics", targetId] });
       queryClient.invalidateQueries({ queryKey: ["scm-status", targetId] });
@@ -347,6 +348,10 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
         `Model switched: ${fallback.from.provider}/${fallback.from.model} → ${fallback.to.provider}/${fallback.to.model} (${fallback.message})`,
       ));
     }
+    if (event.type === "timeline.updated") {
+      queryClient.invalidateQueries({ queryKey: qk.timelineState(event.sessionId ?? currentId ?? "") });
+    }
+
     if (event.type === "todos.updated") {
       queryClient.setQueryData<TodoItem[]>(["todos", event.sessionId], (event.payload as { items?: TodoItem[] }).items ?? []);
     }

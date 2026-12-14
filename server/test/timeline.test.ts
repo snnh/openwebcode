@@ -1,0 +1,186 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { SessionStore } from "../src/sessions/session-store.js";
+import { ExtensionManager } from "../src/extensions/extension-manager.js";
+import { TimelineService } from "../src/timeline/service.js";
+import { measureTree, treeMeasure } from "../src/timeline/progress.js";
+import { makeAgentHarness } from "./helpers/agent-harness.js";
+import { makeStubProvider } from "./helpers/stub-provider.js";
+import { applyTaskPatches, parseTaskPatches } from "../src/timeline/tasks.js";
+import type { TimelineTask } from "../src/timeline/types.js";
+import { tempRoot } from "./helpers/temp-roots.js";
+
+const now = "2026-01-01T00:00:00.000Z";
+
+function task(id: string, overrides: Partial<TimelineTask> = {}): TimelineTask {
+  return {
+    id,
+    parent: null,
+    title: id,
+    description: "",
+    status: "pending",
+    done: [0, 1],
+    weight: 1,
+    note: "",
+    details: "",
+    priority: null,
+    history: [],
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+async function sessionStore(): Promise<{ store: SessionStore; sessionId: string }> {
+  const root = await tempRoot("owc-timeline-");
+  const store = new SessionStore(`${root}/sessions`);
+  await store.initialize();
+  const session = await store.create({ cwd: root, provider: "p", model: "m" });
+  return { store, sessionId: session.id };
+}
+
+describe("Timeline 进度", () => {
+  it("按同级最大权重归一化；组状态由子任务推导；未完成封顶 0.9999", () => {
+    const tasks = [
+      task("done-3", { status: "done", done: [1, 1], weight: 3 }),
+      task("pending-1", { weight: 1 }),
+    ];
+    expect(treeMeasure(tasks).progress).toBeCloseTo(0.75);
+    expect(treeMeasure(tasks).status).toBe("pending");
+
+    const group = [
+      task("group", { done: [0, 1], weight: 1 }),
+      task("leaf-a", { parent: "group", status: "done", done: [1, 1], weight: 1 }),
+      task("leaf-b", { parent: "group", status: "active", done: [1, 2], weight: 1 }),
+    ];
+    const measure = measureTree(group);
+    expect(measure.get("group")?.progress).toBeCloseTo(0.75);
+    expect(measure.get("group")?.status).toBe("active");
+
+    const capped = [task("almost", { status: "active", done: [9, 10] })];
+    expect(treeMeasure(capped).progress).toBeCloseTo(0.9);
+    expect(treeMeasure([task("all", { status: "done", done: [1, 1] })]).progress).toBe(1);
+  });
+});
+
+describe("Timeline 任务 patch", () => {
+  it("新任务/组进度/更新历史与原子校验", () => {
+    const created = applyTaskPatches([], parseTaskPatches([
+      { id: "group", title: "Group" },
+      { id: "leaf", parent: "group", title: "Leaf", weight: 3 },
+    ], 50), now, 50);
+    expect(created.tasks).toHaveLength(2);
+    expect(created.tasks.find((item) => item.id === "group")?.status).toBe("pending");
+
+    const updated = applyTaskPatches(created.tasks, parseTaskPatches([
+      { id: "leaf", done: [1, 2], status: "active", note: "half done" },
+    ], 50), "2026-01-01T00:01:00.000Z", 50);
+    const leaf = updated.tasks.find((item) => item.id === "leaf")!;
+    const group = updated.tasks.find((item) => item.id === "group")!;
+    expect(leaf.done).toEqual([1, 2]);
+    expect(leaf.history.at(-1)?.note).toBe("half done");
+    expect(group.status).toBe("active");
+    expect(group.done).toEqual([0, 1]);
+
+    expect(() => applyTaskPatches(created.tasks, parseTaskPatches([
+      { id: "leaf", done: [2, 2] },
+    ], 50), now, 50)).toThrow(/needs a note/);
+    expect(() => applyTaskPatches(created.tasks, parseTaskPatches([
+      { id: "group", status: "done", note: "finish group" },
+    ], 50), now, 50)).toThrow(/Group .* derives/);
+    expect(() => applyTaskPatches(created.tasks, parseTaskPatches([
+      { id: "leaf", parent: "leaf", note: "self" },
+    ], 50), now, 50)).toThrow(/own parent|cycle/);
+  });
+});
+
+describe("TimelineService 持久化", () => {
+  it("建树/写任务/重启后恢复/删除树", async () => {
+    const { store, sessionId } = await sessionStore();
+    const service = new TimelineService(store, undefined, () => ({ maxTasks: 50, maxTrees: 5 }), () => true);
+    const treeId = await service.createTree(sessionId, "Fix cache", "desc");
+    const receipt = await service.patchTasks(sessionId, treeId, [
+      { id: "step", title: "Implement", status: "active", done: [0, 1], note: "start" },
+    ]);
+    expect(receipt.tree).toBe(treeId);
+    expect(receipt.after).toBe(0);
+
+    const reloaded = new TimelineService(store, undefined, () => ({}), () => true);
+    const view = await reloaded.getView(sessionId);
+    expect(view.trees).toHaveLength(1);
+    expect(view.trees[0]?.tasks[0]).toMatchObject({ id: "step", status: "active", title: "Implement" });
+
+    await reloaded.removeTree(sessionId, treeId);
+    expect((await reloaded.getView(sessionId)).trees).toHaveLength(0);
+  });
+});
+
+
+describe("Timeline Agent 工具", () => {
+  it("启用后注入 timeline_* 并替代 todo_write；工具写入落盘", async () => {
+    const seenTools: string[][] = [];
+    const seenSystems: string[] = [];
+    let call = 0;
+    const provider = makeStubProvider("timeline-stub", async function* (request) {
+      seenTools.push(request.tools.map((tool) => tool.name));
+      seenSystems.push(request.system);
+      call += 1;
+      if (call === 1) {
+        yield { type: "tool_call", id: "call-tree", name: "timeline_tree", input: { action: "start", title: "Plan" } };
+      } else if (call === 2) {
+        yield { type: "tool_call", id: "call-tasks", name: "timeline_tasks", input: { tasks: [{ id: "step", title: "Do it", status: "active", done: [1, 2], note: "started" }] } };
+      } else {
+        yield { type: "text_delta", text: "done" };
+      }
+      yield { type: "usage", inputTokens: 1, outputTokens: 1, cacheRead: 0, cacheWrite: 0 };
+      yield { type: "done", stopReason: call < 3 ? "tool_use" : "end_turn" };
+    });
+    const harness = await makeAgentHarness({ provider });
+    const service = new TimelineService(harness.sessions, undefined, () => ({ maxTasks: 50 }), () => true);
+    harness.agent.setTimelineService(service);
+    try {
+      await harness.agent.run(harness.session.id, "plan the work");
+      expect(seenTools[0]).toEqual(expect.arrayContaining(["timeline_tree", "timeline_tasks", "timeline_pull", "timeline_read"]));
+      expect(seenTools[0]).not.toContain("todo_write");
+      expect(seenSystems[0]).toContain("## Timeline");
+      const view = await service.getView(harness.session.id);
+      expect(view.trees[0]?.tasks[0]).toMatchObject({ id: "step", status: "active", done: [1, 2] });
+      const detail = await harness.sessions.get(harness.session.id);
+      const receipt = detail?.messages.flatMap((message) => message.content).find((block) => block.type === "tool_result" && block.toolCallId === "call-tasks");
+      expect(receipt?.type === "tool_result" ? receipt.timeline : undefined).toMatchObject({ tree: view.trees[0]?.id, title: "Plan" });
+    } finally {
+      await harness.app.close();
+    }
+  });
+});
+
+
+describe("Timeline 官方扩展", () => {
+  it("hostless、默认关闭，配置可读且不拉起 Extension Host", async () => {
+    const dataDir = await tempRoot("owc-timeline-extension-");
+    await mkdir(path.join(dataDir, "extensions"), { recursive: true });
+    await writeFile(path.join(dataDir, "extensions", "extensions.json"), JSON.stringify({
+      version: 1,
+      extensions: {
+        "context-saver": { enabled: false },
+        "attention-optimizer": { enabled: false },
+        "pdf-to-image": { enabled: false },
+        "timeline": { enabled: true, config: { allowTodo: true, reminderIterations: 7 } },
+      },
+    }));
+    const manager = new ExtensionManager(dataDir);
+    await manager.initialize();
+    try {
+      expect(manager.list().find((item) => item.id === "timeline")).toMatchObject({
+        enabled: true,
+        status: "running",
+        config: { allowTodo: true, reminderIterations: 7 },
+      });
+      expect(manager.configOf("timeline")?.allowTodo).toBe(true);
+      expect(await manager.hostMemory()).toBeNull();
+    } finally {
+      await manager.close();
+    }
+  });
+});

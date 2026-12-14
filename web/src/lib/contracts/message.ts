@@ -22,6 +22,8 @@ export interface MessageContent {
   signature?: string;
   /** web_search_call 块：状态（in_progress/completed/failed） */
   status?: string;
+  /** Timeline 任务更新回执：仅展示，不进入 provider 请求。 */
+  timeline?: import("./timeline").TimelineReceipt;
 }
 
 export interface ChatMessage {

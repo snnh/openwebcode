@@ -1,4 +1,4 @@
-import type { AgentListResponse, AgentRun, BackgroundTaskInfo, CatalogSyncStatus, Checkpoint, CompletePathResponse, ContextView, CostReport, ExtensionInfo, FileEntry, ManagedWorkspaceCapability, MessageAttachment, MessagesPage, ModelProfile, PendingPermission, PermissionMode, PresetDetail, PresetSummary, PricingDocument, ProviderConcurrencyStats, ProviderConnectionTestResult, ProviderProfilesView, SandboxCapabilities, SandboxMode, SandboxNetwork, Session, SessionDetail, SessionSandboxStatus, SettingsView, SettingValue, SkillInfo, SnapshotCapabilityInfo, StartSubagentResponse, SubagentTranscript, SyncResult, TodoItem, WebCapability } from "./contracts";
+import type { AgentListResponse, AgentRun, BackgroundTaskInfo, CatalogSyncStatus, Checkpoint, CompletePathResponse, ContextView, CostReport, ExtensionInfo, FileEntry, ManagedWorkspaceCapability, MessageAttachment, MessagesPage, ModelProfile, PendingPermission, PermissionMode, PresetDetail, PresetSummary, PricingDocument, ProviderConcurrencyStats, ProviderConnectionTestResult, ProviderProfilesView, SandboxCapabilities, SandboxMode, SandboxNetwork, Session, SessionDetail, SessionSandboxStatus, SettingsView, SettingValue, SkillInfo, SnapshotCapabilityInfo, StartSubagentResponse, SubagentTranscript, SyncResult, TimelineAction, TimelineActionResponse, TimelineView, TodoItem, WebCapability } from "./contracts";
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string, readonly code?: string) {
@@ -141,6 +141,9 @@ export const api = {
     request<{ accepted: boolean }>(`/api/sessions/${id}/permissions/respond`, { method: "POST", body: JSON.stringify(body) }),
   pendingPermissions: (id: string) => request<PendingPermission[]>(`/api/sessions/${id}/permissions`),
   todos: (id: string) => request<TodoItem[]>(`/api/sessions/${id}/todos`),
+  timelineState: (id: string) => request<TimelineView>(`/api/sessions/${id}/timeline-state`),
+  timelineAction: (id: string, body: TimelineAction) =>
+    request<TimelineActionResponse>(`/api/sessions/${id}/timeline-state/actions`, { method: "POST", body: JSON.stringify(body) }),
   updateSession: (id: string, body: Record<string, unknown>) =>
     request<Session>(`/api/sessions/${id}/config`, { method: "PUT", body: JSON.stringify(body) }),
   context: (id: string) => request<ContextView>(`/api/sessions/${id}/context`),

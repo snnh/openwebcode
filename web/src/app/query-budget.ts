@@ -22,6 +22,7 @@ const SESSION_SCOPED_PREFIXES = new Set([
   "scm-worktrees",
   "scm-diff",
   "timeline",
+  "timeline-state",
   "subagent-transcript",
 ]);
 

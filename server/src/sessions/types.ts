@@ -1,3 +1,5 @@
+import type { TimelineReceipt } from "../timeline/types.js";
+
 export type MessageRole = "user" | "assistant" | "tool";
 
 export interface TextContent {
@@ -46,6 +48,8 @@ export interface ToolResultContent {
    * 进 provider 前由各适配层按端点能力投递（anthropic 内联进 tool_result；openai 系拆出
    * 合成 user 消息；见 providers/tool-result-media.ts）。 */
   media?: Array<ImageContent | VideoContent>;
+  /** Timeline 任务更新回执：只供 UI 渲染进度卡，不进入 provider 请求。 */
+  timeline?: TimelineReceipt;
 }
 
 /**

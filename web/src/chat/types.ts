@@ -34,6 +34,8 @@ export interface ChatActions {
   onOpenDiff(spec: DiffSpec): void;
   /** 产出文件行/工具卡的文件路径在编辑器打开（工作台装配提供；未提供时降级为静态展示） */
   onOpenFile?(path: string): void;
+  /** Timeline 进度卡「打开任务树」；未提供时不显示入口 */
+  onOpenTimeline?(): void;
   /** shell 快捷命令结果卡的「发给 agent」 */
   onSendToAgent(cmd: string, output: string): void;
   /** 会话树操作：编辑重发 / 重新生成 / 分叉（仅 user 消息卡片） */

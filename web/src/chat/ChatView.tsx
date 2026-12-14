@@ -12,11 +12,14 @@ import { formatCurrency } from "../lib/format";
 import { deriveWindowInfo } from "../lib/context-window";
 import { INACTIVE_STATES, isBusyState } from "../lib/agent-state";
 import { useStore } from "../app/store";
-import { qk, useContextViewQuery, useInteractionsQuery, useModelsQuery, usePendingPermissionsQuery, useQueueQuery, useSessionQuery, useTodosQuery, useExtensionsQuery } from "../app/queries";
+import { qk, useContextViewQuery, useInteractionsQuery, useModelsQuery, usePendingPermissionsQuery, useQueueQuery, useSessionQuery, useTodosQuery, useExtensionsQuery, useTimelineStateQuery } from "../app/queries";
 import { sessionMeta, sessionStore } from "../app/session-store";
 import { deriveActivityInfo, live, useHiddenSubagentTasks, useLiveActivityEntry, useLiveCompactions, useLiveSubagentRuns, type LiveActivityInfo } from "../app/live-store";
 import { deriveRestoredCompactions, mergeCompactionMarkers } from "../lib/compaction";
 import { auxViews } from "../workbench/aux-views";
+import { layout } from "../workbench/layout";
+import { TimelineProgressStrip } from "./TimelineProgressStrip";
+import { activeTimelineTree } from "../lib/timeline";
 import { ui } from "../app/ui-store";
 import { chatBridge } from "../app/chat-bridge";
 import { deriveSubagentRunsFromMessages, filterHiddenSubagentRuns, mergeSubagentRuns } from "../lib/subagent-runs";
@@ -70,6 +73,29 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
   const serverPermissions = usePendingPermissionsQuery(sessionId);
   const extensions = useExtensionsQuery();
   const contentLens = useMemo(() => extensions.data?.find((extension) => extension.id === "content-lens" && extension.enabled), [extensions.data]);
+  const timelineExtension = useMemo(() => extensions.data?.find((extension) => extension.id === "timeline" && extension.enabled), [extensions.data]);
+  const timelineEnabled = timelineExtension !== undefined;
+  const timelineAllowTodo = timelineExtension?.config.allowTodo === true;
+  const timelineDecimals = typeof timelineExtension?.config.progressDecimals === "number"
+    ? Math.max(0, Math.min(3, timelineExtension.config.progressDecimals))
+    : 2;
+  const timelineState = useTimelineStateQuery(sessionId, timelineEnabled);
+  const activeTimeline = useMemo(() => activeTimelineTree(timelineState.data), [timelineState.data]);
+  const autoOpenedTimeline = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!timelineEnabled || !activeTimeline || timelineExtension?.config.autoOpenPanel === false) return;
+    if (typeof window !== "undefined" && window.matchMedia(MOBILE_BREAKPOINT).matches) return;
+    const key = `${sessionId}:${activeTimeline.id}`;
+    if (autoOpenedTimeline.current === key) return;
+    autoOpenedTimeline.current = key;
+    layout.setBottomTab("taskTimeline");
+    layout.setBottomOpen(true);
+  }, [sessionId, timelineEnabled, activeTimeline, timelineExtension?.config.autoOpenPanel]);
+
+  const openTimeline = useCallback((): void => {
+    layout.setBottomTab("taskTimeline");
+    layout.setBottomOpen(true);
+  }, []);
 
   const current = detail.data;
   const agentState = useStore(sessionStore, (state) => state.agentStates[sessionId]);
@@ -444,11 +470,12 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
     onOpenDiff: (spec) => auxViews.openDiff(spec),
     // 产出文件行/工具卡文件路径 → 编辑器分栏打开
     onOpenFile: (path) => auxViews.openEditor(path),
+    onOpenTimeline: openTimeline,
     onSendToAgent: sendShellToAgent,
     onEditMessage: startEditMessage,
     onRegenerate: regenerateMessage,
     onFork: forkMessage,
-  }), [sessionId, running, contentLens, notify, sendShellToAgent, startEditMessage, regenerateMessage, forkMessage]);
+  }), [sessionId, running, contentLens, notify, openTimeline, sendShellToAgent, startEditMessage, regenerateMessage, forkMessage]);
 
   if (!current) {
     // 会话详情首次加载中：渲染对话骨架，避免欢迎页闪烁
@@ -485,7 +512,7 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
         runs={subagentRuns}
         selected={selectedSubagentTab}
         {...(terminalOpen ? { terminal: { selected: terminalSelected } } : {})}
-        {...(todos.data && todos.data.length > 0 ? { todoItems: todos.data } : {})}
+        {...(!timelineEnabled || timelineAllowTodo ? (todos.data && todos.data.length > 0 ? { todoItems: todos.data } : {}) : {})}
         onSelect={onSelectTab}
         onClose={(toolCallId) => subagentTabs.closeTab(sessionId, toolCallId)}
         onSelectTerminal={onSelectTerminal}
@@ -567,6 +594,9 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
           />
         )}
       </div>
+      {timelineEnabled && activeTimeline && (
+        <TimelineProgressStrip tree={activeTimeline} decimals={timelineDecimals} onOpen={openTimeline} />
+      )}
       <Composer
         session={current}
         running={running}

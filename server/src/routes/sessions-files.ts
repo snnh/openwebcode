@@ -399,6 +399,7 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
       // cron 定时任务级联删除（提交⑫）
       await dependencies.cron?.deleteForSession(request.params.id).catch(() => undefined);
       if (!(await sessions.delete(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+      dependencies.timeline?.forget(request.params.id);
       // 清理 agent/诊断侧按会话键控的无界小 Map（perf 环形缓冲、MCP 告警签名、提示词覆盖缓存、失败签名）；
       // 测试里注入的部分 agent 可能未实现该方法
       agent.discardSession?.(request.params.id, detail.cwd);

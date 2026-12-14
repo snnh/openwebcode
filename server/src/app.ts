@@ -42,6 +42,7 @@ import type { CompactVaultService } from "./extensions/compact-vault.js";
 import type { ProviderProfilesService } from "./provider-profiles.js";
 import type { ProviderProfilesRuntime } from "./provider-profiles-runtime.js";
 import type { EvalEvaluator } from "./eval/evaluator.js";
+import type { TimelineService } from "./timeline/service.js";
 
 import {
   parseCookies, safeTokenEqual, requestToken,
@@ -61,6 +62,7 @@ import { registerSessionFileRoutes } from "./routes/sessions-files.js";
 import { registerSessionRunRoutes } from "./routes/sessions-run.js";
 import { registerEvalRoutes } from "./routes/eval.js";
 import { registerSessionFormatUpgradeRoutes } from "./routes/session-format-upgrade.js";
+import { registerTimelineRoutes } from "./routes/timeline.js";
 
 export interface ServerDependencies {
   core: CoreClientLike;
@@ -114,6 +116,8 @@ export interface ServerDependencies {
   scm?: ScmService;
   /** 评测 harness（0.5.0 Phase 3a）；扩展禁用时 eval/* 路由 503 */
   evalEvaluator?: EvalEvaluator;
+  /** Timeline 任务树服务；扩展禁用时 timeline-state 路由 404 */
+  timeline?: TimelineService;
   /** 更新检查（0.5.x）；未注入时 /api/update-check 返回 501 */
   updateChecker?: UpdateChecker;
   /** 在线更新执行器；未注入时 /api/update/apply 返回 501 */
@@ -579,6 +583,7 @@ export async function buildServer(dependencies: ServerDependencies): Promise<Fas
   registerSessionInspectRoutes(app, ctx);
   registerSessionFileRoutes(app, ctx);
   registerSessionRunRoutes(app, ctx);
+  registerTimelineRoutes(app, ctx);
 
   app.get<{ Querystring: { after?: string; sessionId?: string } }>("/api/events", { websocket: true }, (socket, request) => {
     const origin = typeof request.headers.origin === "string" ? request.headers.origin : undefined;

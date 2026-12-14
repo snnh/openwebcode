@@ -972,6 +972,28 @@ export class SessionStore {
     return path.join(this.sessionPath(id), "todos.json");
   }
 
+  private timelinePath(id: string): string {
+    return path.join(this.sessionPath(id), "timeline.json");
+  }
+
+  /**
+   * Timeline 任务树侧文件：与 todos.json 同族，原子写、0600，不混入聊天消息。
+   * 读取失败/损坏返回 undefined，由 TimelineService 归一为空视图；写入失败必须冒泡，
+   * 让工具调用如实失败，避免 Agent 以为计划已持久化。
+   */
+  async readTimeline(id: string): Promise<unknown | undefined> {
+    try {
+      return JSON.parse(await readFile(this.timelinePath(id), "utf8")) as unknown;
+    } catch {
+      return undefined;
+    }
+  }
+
+  async writeTimeline(id: string, value: unknown): Promise<void> {
+    await ensureDirWithMode(this.sessionPath(id), 0o700);
+    await writeUtf8Atomically(this.timelinePath(id), `${JSON.stringify(value)}\n`, { mode: 0o600 });
+  }
+
   /**
    * 任务清单（todo_write 的状态）：会话级、与消息历史分离的侧文件。
    *
@@ -1076,6 +1098,13 @@ export class SessionStore {
     const meta = await this.create({ cwd: source.cwd, provider: source.provider, model: source.model, title: `${source.title} (分支)`, ...(source.agentMode ? { agentMode: source.agentMode } : {}), ...(source.sandboxMode ? { sandboxMode: source.sandboxMode } : {}), ...(source.setupScript ? { setupScript: source.setupScript } : {}) });
     if (source.thinking !== undefined || source.effort !== undefined || source.snapshotMode !== undefined || source.shellBackend !== undefined || source.pythonEnv !== undefined || source.nodeEnv !== undefined || source.persona !== undefined || source.swarmEnabled !== undefined || source.reviewModel !== undefined || source.toolsAllow !== undefined || source.toolsDeny !== undefined) await this.updateConfig(meta.id, { provider: source.provider, model: source.model, ...(source.thinking ? { thinking: source.thinking } : {}), ...(source.effort ? { effort: source.effort } : {}), ...(source.agentMode ? { agentMode: source.agentMode } : {}), ...(source.snapshotMode ? { snapshotMode: source.snapshotMode } : {}), ...(source.shellBackend ? { shellBackend: source.shellBackend } : {}), ...(source.pythonEnv ? { pythonEnv: source.pythonEnv } : {}), ...(source.nodeEnv ? { nodeEnv: source.nodeEnv } : {}), ...(source.persona ? { persona: source.persona } : {}), ...(source.swarmEnabled ? { swarmEnabled: true } : {}), ...(source.reviewModel ? { reviewModel: source.reviewModel } : {}), ...(source.toolsAllow?.length ? { toolsAllow: source.toolsAllow } : {}), ...(source.toolsDeny?.length ? { toolsDeny: source.toolsDeny } : {}) });
     for (const message of activePath) await this.appendMessage(meta.id, message.role, message.content, { ...(message.runId ? { runId: message.runId } : {}), ...(message.turnId ? { turnId: message.turnId } : {}) });
+    // Timeline 是会话侧文件（不在 messages.jsonl 内）：分支时复制当前计划，
+    // 让新会话能继续同一棵任务树；按消息节点回放历史计划留到后续阶段。
+    try {
+      await copyFile(this.timelinePath(id), this.timelinePath(meta.id));
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+    }
     return (await this.get(meta.id))!;
   }
 

@@ -8,6 +8,7 @@ import { useChatActions, type DiffSpec } from "./types";
 import type { ToolResultIndex } from "./message-groups";
 import type { ToolCallStatus } from "./MessageCard";
 import { ToolResultMedia } from "./MessageCard";
+import { TimelineUpdateCard } from "./TimelineUpdateCard";
 
 /** 组内一行的归一化视图：历史（参数 JSON + 配对结果）与流式（参数增量原文）共用。 */
 /** 结果体超过该字符数时默认限高内滚，给「展开全部」 */
@@ -28,14 +29,14 @@ export interface ToolGroupCall {
   /** write_file/edit_file 的文件变化规格，经 ChatActions.onOpenDiff 在统一 diff 视图打开 */
   diffSpec?: DiffSpec | undefined;
   /** 配对的 tool_result（按 toolCallId 合并到同一行） */
-  result?: { error: boolean; summary?: string | undefined; body: string; media?: NonNullable<MessageContent["media"]> } | undefined;
+  result?: { error: boolean; summary?: string | undefined; body: string; media?: NonNullable<MessageContent["media"]>; timeline?: NonNullable<MessageContent["timeline"]> } | undefined;
 }
 
 function resultViewOf(block: MessageContent): NonNullable<ToolGroupCall["result"]> {
   const error = Boolean(block.isError);
   const content = block.content ?? "";
   const formatted = error ? undefined : formatToolContent(content);
-  return { error, summary: formatted?.summary, body: formatted ? formatted.body : content, media: block.media };
+  return { error, summary: formatted?.summary, body: formatted ? formatted.body : content, media: block.media, ...(block.timeline ? { timeline: block.timeline } : {}) };
 }
 
 /**
@@ -165,6 +166,7 @@ export function ToolCallGroupRow({ call }: { call: ToolGroupCall }): ReactElemen
                 {call.result.error ? t("执行失败", "Execution failed") : t("执行结果", "Result")}
                 {call.result.summary ? ` · ${call.result.summary}` : ""}
               </p>
+              {call.result.timeline && <TimelineUpdateCard receipt={call.result.timeline} />}
               {call.result.body && <pre className={`mono${longResult && !resultExpanded ? " limited" : ""}`}>{call.result.body}</pre>}
               {longResult && (
                 <button type="button" className="tool-row-view" onClick={() => setResultExpanded((value) => !value)}>

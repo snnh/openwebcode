@@ -14,6 +14,7 @@ import { ErrorBoundary } from "../components/ErrorBoundary";
 
 // 底部面板标签各自独立 chunk，仅在打开对应标签页时加载
 const ContextPanel = lazy(() => import("../panels/ContextPanel").then((m) => ({ default: m.ContextPanel })));
+const CheckpointsPanel = lazy(() => import("../panels/CheckpointsPanel").then((m) => ({ default: m.CheckpointsPanel })));
 const TimelinePanel = lazy(() => import("../panels/TimelinePanel").then((m) => ({ default: m.TimelinePanel })));
 const SubagentsPanel = lazy(() => import("../panels/SubagentsPanel").then((m) => ({ default: m.SubagentsPanel })));
 const SandboxPanel = lazy(() => import("../panels/SandboxPanel").then((m) => ({ default: m.SandboxPanel })));
@@ -23,11 +24,12 @@ const EvalPanel = lazy(() => import("../panels/EvalPanel").then((m) => ({ defaul
 const DshSyncPanel = lazy(() => import("../panels/DshSyncPanel").then((m) => ({ default: m.DshSyncPanel })));
 
 /** 移动端常驻标签（其余折叠进第二行，默认收起） */
-const PRIMARY_TABS: BottomTab[] = ["context", "timeline", "cost"];
+const PRIMARY_TABS: BottomTab[] = ["context", "taskTimeline", "cost"];
 
 const TAB_META: Record<BottomTab, { zh: string; en: string; icon: IconName }> = {
   context: { zh: "上下文", en: "Context", icon: "layers" },
-  timeline: { zh: "时间线", en: "Timeline", icon: "history" },
+  taskTimeline: { zh: "时间线", en: "Timeline", icon: "list" },
+  timeline: { zh: "检查点", en: "Checkpoints", icon: "history" },
   cost: { zh: "成本", en: "Cost", icon: "chart" },
   subagents: { zh: "子代理", en: "Subagents", icon: "git" },
   sandbox: { zh: "沙盒", en: "Sandbox", icon: "shield" },
@@ -108,10 +110,11 @@ export function BottomPanel({ sessionId, agentState, mobile = false }: BottomPan
   const extensions = useExtensionsQuery();
   const evalEnabled = extensions.data?.some((extension) => extension.id === "owc-eval" && extension.enabled) === true;
   const dshSyncEnabled = extensions.data?.some((extension) => extension.id === "dsh-sync" && extension.enabled) === true;
+  const timelineEnabled = extensions.data?.some((extension) => extension.id === "timeline" && extension.enabled) === true;
 
   // 扩展未启用时对应页签不出现（allTabs 过滤 + 下方兜底复位当前页签）
   const allTabs = (Object.keys(TAB_META) as BottomTab[]).filter((item) =>
-    (item !== "eval" || evalEnabled) && (item !== "dshSync" || dshSyncEnabled));
+    (item !== "eval" || evalEnabled) && (item !== "dshSync" || dshSyncEnabled) && (item !== "taskTimeline" || timelineEnabled));
   const primaryTabs = mobile ? allTabs.filter((item) => PRIMARY_TABS.includes(item)) : allTabs;
   const secondaryTabs = mobile ? allTabs.filter((item) => !PRIMARY_TABS.includes(item)) : [];
   // 第二行显隐只看 tabsExpanded：当前标签在折叠区也不强制展开，保证「收起」永远可用
@@ -125,7 +128,8 @@ export function BottomPanel({ sessionId, agentState, mobile = false }: BottomPan
     if (!extensions.isSuccess) return;
     if (!evalEnabled && tab === "eval") layout.setBottomTab("context");
     if (!dshSyncEnabled && tab === "dshSync") layout.setBottomTab("context");
-  }, [extensions.isSuccess, evalEnabled, dshSyncEnabled, tab]);
+    if (!timelineEnabled && tab === "taskTimeline") layout.setBottomTab("context");
+  }, [extensions.isSuccess, evalEnabled, dshSyncEnabled, timelineEnabled, tab]);
 
   // 顶部拖拽调高：向上拖增大高度；键盘 ArrowUp/Down 每次 40px
   const startDrag = (event: ReactMouseEvent): void => {
@@ -230,7 +234,8 @@ export function BottomPanel({ sessionId, agentState, mobile = false }: BottomPan
           <ErrorBoundary label="面板" resetKey={tab}>
           <Suspense fallback={<div className="panel-loading">{t("加载中…", "Loading…")}</div>}>
           {tab === "context" && <ContextPanel sessionId={sessionId} running={running} />}
-          {tab === "timeline" && <TimelinePanel sessionId={sessionId} running={running} />}
+          {tab === "timeline" && <CheckpointsPanel sessionId={sessionId} running={running} />}
+          {tab === "taskTimeline" && timelineEnabled && <TimelinePanel sessionId={sessionId} running={running} />}
           {tab === "subagents" && <SubagentsPanel sessionId={sessionId} />}
           {tab === "sandbox" && <SandboxPanel sessionId={sessionId} />}
           {tab === "cost" && <CostPanel />}

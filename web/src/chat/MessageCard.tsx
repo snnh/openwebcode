@@ -14,6 +14,7 @@ import { useChatActions, type MessageCardProps } from "./types";
 import type { ToolResultIndex } from "./message-groups";
 import { groupCallsFromBlocks, ToolCallGroupRow, ToolCallListGroup } from "./ToolCallGroups";
 import { SubagentRunCard, SubagentTranscriptDetails } from "./SubagentRunCard";
+import { TimelineUpdateCard } from "./TimelineUpdateCard";
 
 /** 工具调用终态（由配对的 tool_result 推导；无结果且会话运行中为 running）。 */
 export type ToolCallStatus = "running" | "done" | "error";
@@ -76,6 +77,7 @@ function ToolResultCard({ block, sessionId }: { block: MessageContent; sessionId
       </div>
       {open && (
         <div className="tool-row-body">
+          {block.timeline && <TimelineUpdateCard receipt={block.timeline} />}
           <pre className="mono">{body || summary || content}</pre>
           <ToolResultMedia media={block.media} />
           {block.subagentTaskIds && block.subagentTaskIds.length > 0 && (

@@ -25,6 +25,7 @@ import "./styles/chat-mode.css";
 import "./styles/composer.css";
 import "./styles/sidebar.css";
 import "./styles/panels.css";
+import "./styles/timeline.css";
 import "./styles/editor.css";
 import "./styles/dialogs.css";
 import "./styles/settings.css";

@@ -1,19 +1,51 @@
-import { useEffect, useRef, useState, type ReactElement } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../lib/api";
+import { useEffect, useMemo, useState, type FormEvent, type ReactElement } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Icon } from "../components/Icon";
-import { CodeBlock } from "../components/Markdown";
 import { useConfirmDialog } from "../components/ConfirmDialog";
-import { qk } from "../app/queries";
-import { ui } from "../app/ui-store";
-import { auxViews } from "../workbench/aux-views";
+import { api } from "../lib/api";
+import type { TimelineAction, TimelineTask, TimelineTaskStatus, TimelineTree } from "../lib/contracts";
 import { formatDateTime, formatRelativeTime } from "../lib/format";
+import { measureTimelineTree, timelineTaskDepth } from "../lib/timeline";
+import { qk, useTimelineStateQuery } from "../app/queries";
+import { ui } from "../app/ui-store";
 import { useI18n } from "../i18n";
 
-/** 会话树节点展示上限（超出时只保留最新 N 个，滚动查看；当前叶节点打开时滚动可见） */
-const TIMELINE_TREE_LIMIT = 50;
+const STATUS_LABEL: Record<TimelineTaskStatus, [string, string]> = {
+  pending: ["待开始", "Pending"],
+  active: ["进行中", "Active"],
+  paused: ["已暂停", "Paused"],
+  blocked: ["已阻塞", "Blocked"],
+  done: ["已完成", "Done"],
+  retired: ["已移除", "Retired"],
+};
 
-/** 时间线面板：会话树（检出/分叉）+ 检查点（新建/回滚/删除/diff 视图）。数据自取，提示走 ui.notify，diff 走 auxViews。 */
+function statusIcon(status: TimelineTaskStatus): ReactElement {
+  if (status === "done") return <Icon name="check" size={12} />;
+  if (status === "active") return <span className="timeline-status-dot status-active" aria-hidden />;
+  if (status === "blocked") return <Icon name="alert" size={12} />;
+  if (status === "paused") return <Icon name="clock" size={12} />;
+  if (status === "retired") return <Icon name="x" size={12} />;
+  return <Icon name="circle" size={12} />;
+}
+
+function ProgressBar({ tree }: { tree: TimelineTree }): ReactElement {
+  const progress = measureTimelineTree(tree.tasks);
+  return (
+    <span className="plan-timeline-bar" aria-hidden>
+      <i className="timeline-seg-done" style={{ width: `${progress.parts.done * 100}%` }} />
+      <i className="timeline-seg-active" style={{ width: `${progress.parts.active * 100}%` }} />
+      <i className="timeline-seg-pending" style={{ width: `${progress.parts.pending * 100}%` }} />
+      <i className="timeline-seg-blocked" style={{ width: `${progress.parts.blocked * 100}%` }} />
+    </span>
+  );
+}
+
+/**
+ * 底部面板「时间线」：任务树、加权进度、任务详情与历史。
+ *
+ * Agent 通过 timeline_* 工具写任务；面板只提供建树、选树、删树与查看。
+ * 用户的优先级/讨论动作在后续阶段接入。
+ */
 export function TimelinePanel({ sessionId, running }: {
   sessionId?: string | undefined;
   running: boolean;
@@ -21,228 +53,211 @@ export function TimelinePanel({ sessionId, running }: {
   const { t, locale } = useI18n();
   const confirm = useConfirmDialog();
   const queryClient = useQueryClient();
-  const [selectedCheckpoint, setSelectedCheckpoint] = useState<string>();
-  const checkpoints = useQuery({
-    queryKey: qk.checkpoints(sessionId ?? ""),
-    // 与其他会话级运行态查询同档：切回会话时先用缓存（事件驱动失效立即刷新）
-    staleTime: 10_000,
-    queryFn: () => api.checkpoints(sessionId!),
-    enabled: Boolean(sessionId),
-  });
-  const timeline = useQuery({ queryKey: qk.timeline(sessionId ?? ""), queryFn: () => api.timeline(sessionId!), enabled: Boolean(sessionId) });
-  const capability = useQuery({
-    queryKey: ["snapshot-capability", sessionId],
-    queryFn: () => api.snapshotCapability(sessionId!),
-    enabled: Boolean(sessionId),
-  });
-  const diff = useQuery({
-    queryKey: ["checkpoint-diff", sessionId, selectedCheckpoint],
-    queryFn: () => api.checkpointDiff(sessionId!, selectedCheckpoint!),
-    enabled: Boolean(sessionId && selectedCheckpoint),
-  });
-  const treeRef = useRef<HTMLDivElement>(null);
-  const canDelete = capability.data !== undefined && capability.data.supportsDelete !== false;
-  const activeLeafId = timeline.data?.activeLeafId;
-  const treeEntryCount = timeline.data?.entries.length ?? 0;
-  // 会话树加载/检出后，只滚动树容器让当前叶节点可见；
-  // 不能用 scrollIntoView——它会把外层 .panel-content 一起滚走，连面板标题都看不见。
-  useEffect(() => {
-    const tree = treeRef.current;
-    const active = tree?.querySelector<HTMLElement>(".timeline-node.active");
-    if (!tree || !active) return;
-    const treeRect = tree.getBoundingClientRect();
-    const activeRect = active.getBoundingClientRect();
-    if (activeRect.top < treeRect.top) tree.scrollTop += activeRect.top - treeRect.top - 4;
-    else if (activeRect.bottom > treeRect.bottom) tree.scrollTop += activeRect.bottom - treeRect.bottom + 4;
-  }, [activeLeafId, treeEntryCount]);
+  const timeline = useTimelineStateQuery(sessionId);
+  const [selectedTask, setSelectedTask] = useState<string>();
+  const [creating, setCreating] = useState(false);
+  const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  if (!sessionId) return <div className="inspector-body"><p className="muted-empty panel-empty">{t("选择会话以查看检查点。", "Select a session to view checkpoints.")}</p></div>;
+  const activeTree = useMemo(
+    () => timeline.data?.trees.find((tree) => tree.id === timeline.data?.activeTreeId),
+    [timeline.data],
+  );
+  const progress = useMemo(() => activeTree ? measureTimelineTree(activeTree.tasks) : undefined, [activeTree]);
 
-  const roleLabel = (role: "user" | "assistant" | "tool"): string =>
-    role === "user" ? t("你", "You") : role === "assistant" ? t("助手", "Assistant") : t("工具", "Tool");
+  useEffect(() => { setSelectedTask(undefined); }, [activeTree?.id]);
 
-  const refresh = (): void => {
-    void queryClient.invalidateQueries({ queryKey: qk.checkpoints(sessionId) });
-    void queryClient.invalidateQueries({ queryKey: qk.session(sessionId) });
+  const action = async (body: TimelineAction): Promise<boolean> => {
+    if (!sessionId) return false;
+    setBusy(true);
+    try {
+      const response = await api.timelineAction(sessionId, body);
+      queryClient.setQueryData(qk.timelineState(sessionId), response.view);
+      return true;
+    } catch (error) {
+      ui.notify(error instanceof Error ? error.message : t("时间线操作失败", "Timeline action failed"), "error");
+      return false;
+    } finally {
+      setBusy(false);
+    }
   };
 
-  // 检出到任意树节点并从那里继续（运行中 409，由按钮禁用拦截；服务端兜底错误进 toast）
-  const checkout = (messageId: string): void => {
-    api.checkoutSession(sessionId, messageId)
-      .then(() => {
-        void queryClient.invalidateQueries({ queryKey: qk.timeline(sessionId) });
-        void queryClient.invalidateQueries({ queryKey: qk.session(sessionId) });
-        ui.notify(t("已检出到该节点", "Checked out to this node"));
-      })
-      .catch((error: unknown) => ui.notify(error instanceof Error ? error.message : t("检出失败", "Checkout failed"), "error"));
+  const create = (event: FormEvent): void => {
+    event.preventDefault();
+    const value = title.trim();
+    if (!value) return;
+    void action({ action: "create", title: value }).then((ok) => {
+      if (!ok) return;
+      setTitle("");
+      setCreating(false);
+    });
   };
 
-  // 从任意树节点分叉为新会话（运行中允许），成功后切换过去
-  const fork = (messageId: string): void => {
-    api.forkSession(sessionId, { messageId })
-      .then(({ sessionId: newSessionId }) => {
-        void queryClient.invalidateQueries({ queryKey: qk.sessions });
-        ui.notify(t("已分叉到新会话", "Forked into a new session"));
-        ui.selectSession(newSessionId);
-      })
-      .catch((error: unknown) => ui.notify(error instanceof Error ? error.message : t("分叉失败", "Fork failed"), "error"));
+  const remove = (): void => {
+    if (!activeTree) return;
+    confirm.ask({
+      title: t("删除任务树", "Delete task tree"),
+      body: t(`删除「${activeTree.title}」及其全部任务与历史？此操作不可撤销。`, `Delete “${activeTree.title}” with all tasks and history? This cannot be undone.`),
+      confirmLabel: t("删除", "Delete"),
+      onConfirm: () => { void action({ action: "remove", treeId: activeTree.id }); },
+    });
+  };
+
+  if (!sessionId) {
+    return <div className="inspector-body"><p className="muted-empty panel-empty">{t("选择会话以查看时间线。", "Select a session to view Timeline.")}</p></div>;
+  }
+
+  const tasks = activeTree?.tasks ?? [];
+  const byParent = new Map<string | null, TimelineTask[]>();
+  for (const item of tasks) {
+    const siblings = byParent.get(item.parent);
+    if (siblings) siblings.push(item);
+    else byParent.set(item.parent, [item]);
+  }
+
+  const renderTasks = (parent: string | null): ReactElement[] => {
+    const rows = byParent.get(parent) ?? [];
+    return rows.flatMap((item) => {
+      const depth = timelineTaskDepth(item, tasks);
+      const selected = selectedTask === item.id;
+      const children = renderTasks(item.id);
+      const leaf = !byParent.has(item.id);
+      const detailId = `timeline-task-${item.id}`;
+      return [
+        <li key={item.id} className={`plan-timeline-task${selected ? " selected" : ""}${item.status === "retired" ? " retired" : ""}`}>
+          <button
+            type="button"
+            className="plan-timeline-task-row"
+            style={{ paddingLeft: `${8 + depth * 16}px` }}
+            aria-expanded={selected}
+            aria-controls={detailId}
+            onClick={() => setSelectedTask(selected ? undefined : item.id)}
+          >
+            <span className={`plan-timeline-task-status status-${item.status}`} title={t(...STATUS_LABEL[item.status])} aria-label={t(...STATUS_LABEL[item.status])}>
+              {statusIcon(item.status)}
+            </span>
+            <span className="plan-timeline-task-title">{item.title}</span>
+            {leaf && item.done[1] > 1 && <span className="plan-timeline-task-count">{item.done[0]}/{item.done[1]}</span>}
+            {item.note && <span className="plan-timeline-task-note" title={item.note}>{item.note}</span>}
+            <Icon name={selected ? "chevron-down" : "chevron-right"} size={11} />
+          </button>
+          {selected && (
+            <div className="plan-timeline-task-detail" id={detailId}>
+              <div className="plan-timeline-task-meta">
+                <span className={`pill small${item.status === "active" ? " accent" : item.status === "blocked" ? " danger" : ""}`}>{t(...STATUS_LABEL[item.status])}</span>
+                <span>{t("权重", "Weight")} {item.weight}</span>
+                <span>{t("更新于", "Updated")} <time dateTime={item.updatedAt} title={formatDateTime(item.updatedAt, locale)}>{formatRelativeTime(item.updatedAt, locale)}</time></span>
+              </div>
+              {item.description && <p>{item.description}</p>}
+              {item.details && <p className="plan-timeline-details">{item.details}</p>}
+              {item.note && <p className="plan-timeline-note">{item.note}</p>}
+              {item.history.length > 0 && (
+                <details className="plan-timeline-history">
+                  <summary>{t(`更新历史（${item.history.length}）`, `History (${item.history.length})`)}</summary>
+                  <ul>
+                    {item.history.slice(-8).reverse().map((revision, index) => (
+                      <li key={`${revision.at}-${index}`}>
+                        <time dateTime={revision.at} title={formatDateTime(revision.at, locale)}>{formatRelativeTime(revision.at, locale)}</time>
+                        <span>{t(...STATUS_LABEL[revision.status])}</span>
+                        <span>{(revision.progress * 100).toFixed(0)}%</span>
+                        {revision.note && <span className="plan-timeline-history-note">{revision.note}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+            </div>
+          )}
+        </li>,
+        ...children,
+      ];
+    });
   };
 
   return (
-    <div className="inspector-body">
+    <div className="inspector-body plan-timeline-panel">
       <div className="panel-head">
-        <h2>{t("时间线与检查点", "Timeline & checkpoints")}</h2>
-        <button
-          className="btn small"
-          disabled={running}
-          title={running ? t("运行中无法创建检查点", "Cannot create a checkpoint while running") : t("以当前状态创建检查点", "Create a checkpoint from the current state")}
-          onClick={() => {
-            api.createCheckpoint(sessionId, t("手动检查点", "Manual checkpoint"))
-              .then(() => { refresh(); ui.notify(t("已创建检查点", "Checkpoint created")); })
-              .catch((error: unknown) => ui.notify(error instanceof Error ? error.message : t("创建检查点失败", "Could not create checkpoint"), "error"));
-          }}
-        >
-          <Icon name="plus" size={12} /> {t("新建", "New")}
-        </button>
-      </div>
-      {timeline.data && (
-        <div className="timeline-summary" aria-label={t("会话树", "Conversation tree")}>
-          <small>{t(`会话树 · ${timeline.data.entries.length} 个节点`, `Conversation tree · ${timeline.data.entries.length} nodes`)}</small>
-          <div className="timeline-tree" ref={treeRef}>
-            {timeline.data.entries.slice(-TIMELINE_TREE_LIMIT).map((entry) => (
-              <div
-                key={entry.id}
-                className={`timeline-node${entry.id === activeLeafId ? " active" : ""}${entry.onActivePath === false ? " off-path" : ""}`}
-              >
-                <span>{roleLabel(entry.role)}</span>
-                {entry.runId && <code>{entry.turnId ?? entry.runId}</code>}
-                {/* 相对时间扫读更快、也更省行宽（绝对时间进 title）；<time> 保留机器可读时间 */}
-                <time className="timeline-node-time" dateTime={entry.createdAt} title={formatDateTime(entry.createdAt, locale)}>
-                  {formatRelativeTime(entry.createdAt, locale)}
-                </time>
-                {entry.id === activeLeafId && <b>{t("当前", "Current")}</b>}
-                <span className="timeline-node-actions">
-                  <button
-                    type="button"
-                    className="copy-btn"
-                    disabled={running || entry.id === activeLeafId}
-                    title={running ? t("运行中不可用", "Unavailable while running") : t("检出到该节点并从这里继续", "Check out this node and continue from here")}
-                    onClick={() => checkout(entry.id)}
-                  >
-                    {t("继续", "Continue")}
-                  </button>
-                  <button
-                    type="button"
-                    className="copy-btn"
-                    title={t("从该节点分叉为新会话", "Fork a new session from this node")}
-                    onClick={() => fork(entry.id)}
-                  >
-                    {t("分叉", "Fork")}
-                  </button>
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-      {capability.data && (
-        <p className="backend-badge-row">
-          <span className="pill small accent" title={capability.data.detail ?? capability.data.backend}>
-            {capability.data.backend} · {capability.data.costHint === "instant" ? t("即时 CoW", "Instant CoW") : t("线性拷贝", "Linear copy")}
-            {capability.data.requiresAdmin ? t(" · 需管理员", " · Administrator required") : ""}
-          </span>
-        </p>
-      )}
-      {capability.data?.backend === "overlayfs" && (
-        <p className="muted-empty panel-empty">{t("源目录只读：改动在 merged 视图中进行，需在文件面板确认后手动同步回源。", "The source directory is read-only: changes live in the merged view and must be synced back manually from the Files panel.")}</p>
-      )}
-      {checkpoints.isPending && <p className="muted-empty panel-empty">{t("加载中…", "Loading…")}</p>}
-      {checkpoints.data && checkpoints.data.length === 0 && <p className="muted-empty panel-empty">{t("暂无检查点。", "No checkpoints yet.")}</p>}
-      {checkpoints.data?.map((checkpoint) => (
-        <div className="checkpoint" key={checkpoint.id}>
-          <button
-            className="checkpoint-label"
-            onClick={() => setSelectedCheckpoint((value) => (value === checkpoint.id ? undefined : checkpoint.id))}
-          >
-            {checkpoint.label}
+        <h2>{t("时间线", "Timeline")}{running && <span className="pill small accent">{t("运行中", "Running")}</span>}</h2>
+        <div className="plan-timeline-head-actions">
+          <button type="button" className="btn small" onClick={() => setCreating((value) => !value)} disabled={busy}>
+            <Icon name="plus" size={12} /> {t("新建", "New")}
           </button>
-          <small>
-            <time dateTime={checkpoint.createdAt} title={formatDateTime(checkpoint.createdAt, locale)}>
-              {formatRelativeTime(checkpoint.createdAt, locale)}
-            </time>
-            {" · "}{t(`${checkpoint.messageCount} 条消息`, `${checkpoint.messageCount} messages`)}
-          </small>
-          <div className="checkpoint-actions">
-            <button
-              className="btn small"
-              disabled={running}
-              onClick={() => confirm.ask({
-                title: t("完整回滚", "Full rollback"),
-                body: t(`完整回滚到「${checkpoint.label}」？文件和对话将同步恢复。`, `Fully roll back to “${checkpoint.label}”? Files and conversation will both be restored.`),
-                confirmLabel: t("回滚", "Roll back"),
-                onConfirm: () => {
-                  api.restoreCheckpoint(sessionId, checkpoint.id)
-                    .then(() => { refresh(); ui.notify(t("已完整恢复检查点", "Checkpoint fully restored")); })
-                    .catch((error: unknown) => ui.notify(error instanceof Error ? error.message : t("回滚失败", "Rollback failed"), "error"));
-                },
-              })}
-            >
-              {t("完整回滚", "Full rollback")}
+          {activeTree && (
+            <button type="button" className="btn small danger-outline" onClick={remove} disabled={busy} title={t("删除当前任务树", "Delete the current task tree")}>
+              <Icon name="trash" size={12} />
             </button>
-            <button
-              className="btn small"
-              disabled={running}
-              onClick={() => confirm.ask({
-                title: t("仅恢复文件", "Restore files only"),
-                body: t(`仅恢复「${checkpoint.label}」的文件？对话不会截断。`, `Restore only files from “${checkpoint.label}”? The conversation will not be truncated.`),
-                confirmLabel: t("恢复", "Restore"),
-                onConfirm: () => {
-                  api.restoreCheckpoint(sessionId, checkpoint.id, true)
-                    .then(() => { refresh(); ui.notify(t("已仅恢复文件", "Files restored")); })
-                    .catch((error: unknown) => ui.notify(error instanceof Error ? error.message : t("回滚失败", "Rollback failed"), "error"));
-                },
-              })}
-            >
-              {t("仅文件", "Files only")}
-            </button>
-            {canDelete && (
-              <button
-                className="btn small danger-outline"
-                disabled={running}
-                title={t("删除该检查点", "Delete this checkpoint")}
-                onClick={() => confirm.ask({
-                  title: t("删除检查点", "Delete checkpoint"),
-                  body: t(`删除检查点「${checkpoint.label}」？工作区当前文件不受影响。`, `Delete checkpoint “${checkpoint.label}”? Current workspace files are not affected.`),
-                  confirmLabel: t("删除", "Delete"),
-                  onConfirm: () => {
-                    api.deleteCheckpoint(sessionId, checkpoint.id)
-                      .then(() => {
-                        setSelectedCheckpoint((value) => (value === checkpoint.id ? undefined : value));
-                        refresh();
-                        ui.notify(t("已删除检查点", "Checkpoint deleted"));
-                      })
-                      .catch((error: unknown) => ui.notify(error instanceof Error ? error.message : t("删除检查点失败", "Could not delete checkpoint"), "error"));
-                  },
-                })}
-              >
-                <Icon name="trash" size={12} />
-              </button>
-            )}
-          </div>
-          {selectedCheckpoint === checkpoint.id && (
-            <>
-              <button
-                className="btn small"
-                onClick={() => auxViews.openDiff({ source: "checkpoint", checkpointId: checkpoint.id, label: checkpoint.label })}
-                aria-label={t("在 diff 视图中打开（支持 hunk 级恢复）", "Open in diff view (hunk-level restore)")}
-              >
-                {t("在 diff 视图中打开", "Open in diff view")}
-              </button>
-              {diff.data ? <CodeBlock lang="diff" code={diff.data.diff || t("（无差异）", "(No differences)")} /> : <p className="muted-empty panel-empty">{t("加载 diff…", "Loading diff…")}</p>}
-            </>
           )}
         </div>
-      ))}
+      </div>
+
+      {creating && (
+        <form className="plan-timeline-create" onSubmit={create}>
+          <input
+            className="input"
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder={t("任务树标题，例如：修复缓存统计", "Tree title, e.g. Fix cache stats")}
+            aria-label={t("任务树标题", "Task tree title")}
+            autoFocus
+          />
+          <button type="submit" className="btn small primary" disabled={busy || !title.trim()}>{t("创建", "Create")}</button>
+          <button type="button" className="btn small" onClick={() => { setCreating(false); setTitle(""); }} disabled={busy}>{t("取消", "Cancel")}</button>
+        </form>
+      )}
+
+      {timeline.data && timeline.data.trees.length > 0 && (
+        <div className="plan-timeline-toolbar">
+          <label>
+            <span>{t("任务树", "Task tree")}</span>
+            <select
+              className="input"
+              value={activeTree?.id ?? ""}
+              disabled={busy}
+              onChange={(event) => { if (event.target.value) void action({ action: "select", treeId: event.target.value }); }}
+            >
+              {timeline.data.trees.map((tree) => <option key={tree.id} value={tree.id}>{tree.title}</option>)}
+            </select>
+          </label>
+          {activeTree?.lastTaskUpdate && (
+            <span className="plan-timeline-updated" title={formatDateTime(activeTree.lastTaskUpdate, locale)}>
+              {t("更新于", "Updated")} {formatRelativeTime(activeTree.lastTaskUpdate, locale)}
+            </span>
+          )}
+        </div>
+      )}
+
+      {timeline.isPending && <p className="muted-empty panel-empty">{t("加载中…", "Loading…")}</p>}
+      {timeline.isError && <p className="panel-error">{t("无法加载时间线。", "Could not load Timeline.")}</p>}
+
+      {activeTree ? (
+        <>
+          <section className="plan-timeline-summary" aria-label={t("任务树进度", "Task tree progress")}>
+            <div className="plan-timeline-summary-title">
+              <b>{activeTree.title}</b>
+              <span>{((progress?.progress ?? 0) * 100).toFixed(2)}%</span>
+            </div>
+            {activeTree.description && <p>{activeTree.description}</p>}
+            <ProgressBar tree={activeTree} />
+            <div className="plan-timeline-legend">
+              <span><i className="timeline-seg-done" />{t("已完成", "Done")}</span>
+              <span><i className="timeline-seg-active" />{t("进行中", "Active")}</span>
+              <span><i className="timeline-seg-pending" />{t("待开始", "Pending")}</span>
+              <span><i className="timeline-seg-blocked" />{t("已阻塞", "Blocked")}</span>
+            </div>
+          </section>
+          {tasks.length === 0 ? (
+            <p className="muted-empty panel-empty">{t("任务树为空。让 Agent 继续时记录任务，或先发送一个多步任务。", "This tree is empty. Ask the agent to record tasks while working, or send a multi-step task first.")}</p>
+          ) : (
+            <ul className="plan-timeline-tree">{renderTasks(null)}</ul>
+          )}
+        </>
+      ) : timeline.data && (
+        <div className="plan-timeline-empty">
+          <Icon name="list" size={20} />
+          <p>{t("还没有任务树。开始一个多步骤任务，或手动创建一棵树。", "No task tree yet. Start a multi-step task, or create a tree manually.")}</p>
+          <button type="button" className="btn small primary" onClick={() => setCreating(true)}>{t("新建任务树", "New task tree")}</button>
+        </div>
+      )}
       {confirm.dialogElement}
     </div>
   );

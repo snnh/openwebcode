@@ -1,0 +1,77 @@
+/** Timeline 任务树契约（与 server/src/timeline/types.ts 对齐）。 */
+
+export type TimelineTaskStatus = "pending" | "active" | "paused" | "blocked" | "done" | "retired";
+export type TimelinePriority = "P0" | "P1" | "P2" | "P3";
+
+export interface TimelineTaskRevision {
+  at: string;
+  title: string;
+  status: TimelineTaskStatus;
+  done: [number, number];
+  weight: number;
+  note: string;
+  progress: number;
+  previousProgress: number | null;
+}
+
+export interface TimelineTask {
+  id: string;
+  parent: string | null;
+  title: string;
+  description: string;
+  status: TimelineTaskStatus;
+  done: [number, number];
+  weight: number;
+  note: string;
+  details: string;
+  priority: TimelinePriority | null;
+  history: TimelineTaskRevision[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TimelineTree {
+  id: string;
+  title: string;
+  description: string;
+  tasks: TimelineTask[];
+  createdAt: string;
+  lastTaskUpdate?: string;
+}
+
+export interface TimelineView {
+  version: 1;
+  trees: TimelineTree[];
+  activeTreeId?: string;
+  updatedAt: string;
+}
+
+interface TimelineReceiptTask {
+  id: string;
+  title: string;
+  status: TimelineTaskStatus;
+  note: string;
+  before: number;
+  after: number;
+}
+
+export interface TimelineReceipt {
+  version: 1;
+  tree: string;
+  title: string;
+  at: string;
+  before: number;
+  after: number;
+  total: number;
+  tasks: TimelineReceiptTask[];
+}
+
+export interface TimelineActionResponse {
+  view: TimelineView;
+  treeId?: string;
+}
+
+export type TimelineAction =
+  | { action: "create"; title: string; description?: string }
+  | { action: "select"; treeId: string }
+  | { action: "remove"; treeId: string };

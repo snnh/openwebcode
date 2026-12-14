@@ -64,6 +64,8 @@ import {
   WEB_FETCH_TOOL,
   WEB_SEARCH_TOOL,
 } from "./tool-schemas.js";
+import { TIMELINE_PROMPT_SECTION, TIMELINE_TOOLS, TIMELINE_TOOL_NAMES } from "./timeline-tools.js";
+import type { TimelineService } from "../timeline/service.js";
 import type { CronScheduler } from "../cron-scheduler.js";
 import { checkpointSummary } from "../snapshots/backend.js";
 import { getSnapshotBackend } from "../snapshots/index.js";
@@ -550,6 +552,10 @@ function builtInTools(options: {
   swarmEnabled: boolean;
   /** cron 定时任务（提交⑫）：调度器注入后下发 cron_create/cron_list/cron_delete。 */
   cronEnabled: boolean;
+  /** Timeline 官方扩展启用：用 timeline_* 任务树工具替代 Todo。 */
+  timelineEnabled: boolean;
+  /** Timeline 启用时是否保留 todo_write（扩展配置 allowTodo）。 */
+  timelineAllowTodo: boolean;
   /** 当前模型的媒体输入模态（按轮从能力档案解析）：两者皆无时不下发 read_media。 */
   media: { image: boolean; video: boolean };
 }): ProviderTool[] {
@@ -569,7 +575,8 @@ function builtInTools(options: {
     ...(options.skillsAvailable ? [LOAD_SKILL_TOOL] : []),
     SPAWN_SUBAGENT_TOOL,
     ...(options.swarmEnabled ? [SPAWN_SWARM_TOOL] : []),
-    TODO_WRITE_TOOL,
+    ...(options.timelineEnabled ? TIMELINE_TOOLS : []),
+    ...(options.timelineEnabled && !options.timelineAllowTodo ? [] : [TODO_WRITE_TOOL]),
     REMEMBER_TOOL,
     ASK_USER_TOOL,
     ...(options.fetchAvailable ? [WEB_FETCH_TOOL] : []),
@@ -666,7 +673,9 @@ function workDisciplineSection(toolNames: ReadonlySet<string>): string {
     lines.push("- For exploration, use read_file, glob, and grep instead of bash when they suffice.");
     lines.push("- Group independent read-only calls in one tool turn.");
   }
-  if (toolNames.has("todo_write")) {
+  if (toolNames.has("timeline_tasks")) {
+    lines.push("- For multi-step work, use timeline_tree/timeline_tasks to keep the task tree current; after an error, adjust rather than retrying the identical call.");
+  } else if (toolNames.has("todo_write")) {
     lines.push("- For multi-step work, use todo_write; after an error, adjust rather than retrying the identical call.");
   } else if (toolNames.size > 0) {
     lines.push("- After a tool error, adjust using the returned error rather than retrying the identical call.");
@@ -845,6 +854,8 @@ export class AgentRunner {
   private readonly repeatedCalls = new Map<string, { signature: string; count: number }>();
   /** read_artifact 粘性注入集：视图出现 artifact 引用后该会话持续注入（防工具表逐轮翻转击穿前缀缓存）。 */
   private readonly artifactToolSticky = new Set<string>();
+  /** 本轮是否成功更新过 Timeline：下一轮重置进度提醒计数。 */
+  private readonly timelineTouched = new Set<string>();
   private readonly mcpWarningSignatures = new Map<string, string>();
   /** 自动快照跳过原因（sessionId → reason）：同类原因只提示一次，避免每轮 toast。 */
   private readonly autoSnapshotSkipNotified = new Map<string, string>();
@@ -917,6 +928,13 @@ export class AgentRunner {
   /** 注入子代理角色档解析器：subagent/spawn_swarm 的 role 参数与提示词角色映射段（未注入时 role 输入仅校验不生效）。 */
   setModelRoleResolver(modelRoles: ModelRoleResolver): void {
     this.modelRoles = modelRoles;
+  }
+
+  private timeline?: TimelineService;
+
+  /** 注入 Timeline 服务：启用后注入 timeline_* 工具、当前计划摘要与进度提醒。 */
+  setTimelineService(timeline: TimelineService): void {
+    this.timeline = timeline;
   }
 
   /** 提示词覆盖更新后清空缓存，下次构建提示词时重新读取覆盖文件。 */
@@ -1250,8 +1268,11 @@ export class AgentRunner {
     this.sessions.pinMessages(sessionId);
     // 上一 run 结束时未被消费的切换标记不得泄漏到本次 run（否则会误清本次的 fallback 覆盖）
     this.modelOverrideResets.delete(sessionId);
+    this.timelineTouched.delete(sessionId);
     let followUpQueueItemId = options?.queueItemId;
     let scheduleFollowUp = false;
+    // Timeline 进度提醒：连续多少个 agent 迭代没有成功更新任务树。
+    let timelineStaleIterations = 0;
     // 0.5.0 Phase 2d：性能采样累加器（声明在 try 外层，finally 可访问）
     let perfStartedAt = 0;
     let perfStartedAtIso = "";
@@ -1437,6 +1458,11 @@ export class AgentRunner {
       for (let turnIndex = 0; turnIndex < maxTurns; turnIndex++) {
         controller.signal.throwIfAborted();
         this.setTurnIndex(sessionId, turnIndex);
+        const timelineOn = this.timeline?.enabled() === true;
+        if (timelineOn) {
+          if (this.timelineTouched.delete(sessionId)) timelineStaleIterations = 0;
+          else timelineStaleIterations += 1;
+        }
         const context = new ContextManager(this.sessions.contextRoot(sessionId));
         // 轮级共享句柄：一轮 load 一次（克隆 1 次），本轮 budgetStatus/buildView/记账/驱逐共用，
         // 出口处 commitTurn 统一落盘（有变更才写）——替代过去每轮 ~6 次全量克隆 + 2 次落盘。
@@ -1655,6 +1681,8 @@ export class AgentRunner {
           pythonEnv: effectivePythonEnv(session.pythonEnv, this.getPythonEnvDefault()),
           swarmEnabled: session.swarmEnabled === true,
           cronEnabled: Boolean(this.cronScheduler),
+          timelineEnabled: this.timeline?.enabled() === true,
+          timelineAllowTodo: this.timeline?.config().allowTodo === true,
           // read_media 按当前模型的媒体输入模态门控（fallback 切换后下一轮自动跟随）
           media: {
             image: profile.capabilities.modalities.includes("image"),
@@ -1766,10 +1794,15 @@ export class AgentRunner {
         // 避免首轮形态泄漏后台信息。
         const bgNotices = toolsEnabled && !minimalPromptTurn ? (this.backgroundTasks?.drainNotices(sessionId) ?? []) : [];
         const bgNoticeSection = bgNotices.join("\n\n");
+        const timelineToolsActive = timelineOn && toolsEnabled && availableToolNames.has("timeline_tasks");
+        const timelineContext = timelineToolsActive
+          ? await this.timeline!.renderContext(sessionId, timelineStaleIterations >= this.timeline!.config().reminderIterations)
+          : "";
 
         const baseProductSections = [
           workDisciplineSection(availableToolNames),
           communicationSection(this.defaultLanguage),
+          timelineToolsActive ? TIMELINE_PROMPT_SECTION : "",
           availableToolNames.has("spawn_swarm")
             ? "## Parallel exploration\nspawn_swarm is enabled: when a task fans out into many independent subtasks of the same kind, launch them in one spawn_swarm call instead of serial subagent calls. " +
               "Members coordinate via the shared discussion board (swarm_board_post/swarm_board_read/swarm_wait): structured kinds, private messages (to=<member>), replies (replyTo), and swarm_wait to block on a reply. " +
@@ -1846,10 +1879,10 @@ export class AgentRunner {
               // 联网搜索模式：model-api 时下发请求级标记（仅 OpenAI Responses 接口消费，其他 provider 忽略）
               serverWebSearch: this.getWebSearchMode() === "model-api",
               system,
-              // 动态尾块（repo map 段 + 后台任务完成提示）独立于稳定 system 前缀下发，
+              // 动态尾块（repo map / 后台完成提示 / Timeline 当前计划）独立于稳定 system 前缀下发，
               // 其逐 turn 变化不会污染稳定前缀的缓存断点。
-              ...(repoMapSection || bgNoticeSection.trim()
-                ? { systemSuffix: [repoMapSection, bgNoticeSection.trim()].filter(Boolean).join("\n\n") }
+              ...(repoMapSection || bgNoticeSection.trim() || timelineContext
+                ? { systemSuffix: [repoMapSection, bgNoticeSection.trim(), timelineContext].filter(Boolean).join("\n\n") }
                 : {}),
               messages: view.messages,
               cacheBreakpoints,
@@ -2183,6 +2216,7 @@ export class AgentRunner {
       // GC 经 gc-utils 解析：--expose-gc 缺失时运行时兜底（Windows launcher 未注入）。
       setImmediate(() => { maybeGc(); });
       this.repeatedCalls.delete(sessionId);
+      this.timelineTouched.delete(sessionId);
       this.toolAliases.discard(sessionId);
       // abort 与正常结束都保留未消费队列；queue.json 是用户可恢复状态。
       // 任务清单不随 run 结束清除：保留到下一次 run 的 setTodos 整组替换（或会话删除），
@@ -3796,6 +3830,32 @@ export class AgentRunner {
           isError: true,
           ...(ids.length > 0 ? { subagentTaskIds: ids, subagentTasks: [...subagentTasks].sort((a, b) => a.index - b.index) } : {}),
         };
+      }
+    }
+    if (TIMELINE_TOOL_NAMES.has(name)) {
+      this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
+      void this.state(sessionId, "tool_running");
+      try {
+        if (!this.timeline) throw new Error("Timeline extension is not configured on this server");
+        const outcome = await this.timeline.executeTool(name, sessionId, input);
+        if (name === "timeline_tasks" || name === "timeline_tree") this.timelineTouched.add(sessionId);
+        this.events.publish({
+          source: "agent",
+          type: "tool.end",
+          sessionId,
+          payload: { toolCallId, result: { chars: outcome.content.length, ...(outcome.receipt ? { tree: outcome.receipt.tree } : {}) } },
+        });
+        return {
+          type: "tool_result",
+          toolCallId,
+          content: outcome.content,
+          isError: false,
+          ...(outcome.receipt ? { timeline: outcome.receipt } : {}),
+        };
+      } catch (error) {
+        const content = errorMessage(error);
+        this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId, error: content } });
+        return { type: "tool_result", toolCallId, content, isError: true };
       }
     }
     if (name === "todo_write") {
