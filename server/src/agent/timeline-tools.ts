@@ -22,14 +22,14 @@ const TASK_INPUT = {
 
 const TIMELINE_TREE_TOOL: ProviderTool = {
   name: "timeline_tree",
-  description: "Start a new task tree for the current goal, or select an existing tree. Add or update tasks with timeline_tasks. Use a tree for multi-step work; it persists across turns and survives restarts.",
+  description: "Start a new task tree for the current goal, select an existing tree, or update its title/description. Add or update tasks with timeline_tasks. Use a tree for multi-step work; it persists across turns and survives restarts.",
   inputSchema: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["start", "select"] },
-      id: { type: "string", description: "Existing tree id (required for select)." },
-      title: { type: "string", description: "For start only: short goal label, 2–5 words, at most 120 characters." },
-      description: { type: "string", description: "For start only: optional purpose, at most 320 characters." },
+      action: { type: "string", enum: ["start", "select", "update"] },
+      id: { type: "string", description: "Existing tree id (required for select/update)." },
+      title: { type: "string", description: "For start/update: short goal label, 2–5 words, at most 120 characters." },
+      description: { type: "string", description: "For start/update: optional purpose, at most 320 characters." },
     },
     required: ["action"],
     additionalProperties: false,

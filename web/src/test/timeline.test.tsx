@@ -138,4 +138,49 @@ describe("TimelinePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /显示已移除/ }));
     expect(await screen.findByText("Added")).toBeInTheDocument();
   });
+
+  it("编辑任务树元数据并导入完整时间线", async () => {
+    let view: TimelineView = {
+      version: 1,
+      activeTreeId: "tree-1",
+      trees: [tree([task("leaf", { title: "Leaf", status: "active" })])],
+      updatedAt: now,
+    };
+    const actions: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const json = (body: unknown): Response => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.endsWith("/timeline-state") && (!init || init.method === undefined)) return json(view);
+      if (url.endsWith("/timeline-state/actions") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        actions.push(body);
+        if (body.action === "updateTree") {
+          view = { ...view, trees: [{ ...view.trees[0]!, title: String(body.title), description: String(body.description) }] };
+          return json({ view, treeId: "tree-1" });
+        }
+      }
+      if (url.endsWith("/timeline-state/import") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as { data: TimelineView };
+        view = { ...body.data, trees: body.data.trees.map((item) => ({ ...item, title: "Imported" })) };
+        return json({ view });
+      }
+      return json({ error: "not mocked" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderWithClient(<TimelinePanel sessionId="s1" running={false} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "编辑任务树" }));
+    fireEvent.change(screen.getByLabelText("任务树标题"), { target: { value: "Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(actions.some((body) => body.action === "updateTree" && body.title === "Renamed")).toBe(true));
+    expect((await screen.findAllByText("Renamed")).length).toBeGreaterThan(0);
+
+    const file = { size: 100, text: async () => JSON.stringify(view) } as File;
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+    const dialog = await screen.findByRole("dialog", { name: "导入时间线" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "导入" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/sessions/s1/timeline-state/import", expect.objectContaining({ method: "POST" })));
+    expect((await screen.findAllByText("Imported")).length).toBeGreaterThan(0);
+  });
 });

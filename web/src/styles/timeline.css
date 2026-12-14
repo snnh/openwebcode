@@ -121,6 +121,23 @@
 
 .plan-timeline-create .input { flex: 1 1 auto; min-width: 0; }
 
+.plan-timeline-data-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.plan-timeline-tree-edit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.plan-timeline-tree-edit .input:first-child { flex: 0 1 220px; }
+.plan-timeline-tree-edit .input:nth-child(2) { flex: 1 1 240px; min-width: 0; }
+
 .plan-timeline-task-create {
   display: flex;
   flex-wrap: wrap;
@@ -219,6 +236,11 @@
   color: var(--text-2);
   font-family: var(--font-mono);
   font-size: var(--text-s);
+}
+
+.plan-timeline-summary-title .copy-btn {
+  flex: none;
+  color: var(--text-3);
 }
 
 .plan-timeline-summary p {
@@ -387,6 +409,8 @@
   .plan-timeline-task-create select.input { flex: 1 1 120px; }
   .plan-timeline-task-editor label.plan-timeline-task-editor-title { flex-basis: 100%; }
   .plan-timeline-task-editor select.input { max-width: none; }
+  .plan-timeline-tree-edit .input:first-child,
+  .plan-timeline-tree-edit .input:nth-child(2) { flex-basis: 100%; }
   .plan-timeline-toolbar .input { max-width: none; width: 100%; }
   .plan-timeline-task-note { display: none; }
 }
@@ -507,6 +531,11 @@
   margin: 0;
   color: var(--text-2);
   font-size: var(--text-s);
+}
+
+.plan-timeline-reports > .muted {
+  margin: 0;
+  font-size: var(--text-2xs);
 }
 
 .plan-timeline-report {

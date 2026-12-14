@@ -144,6 +144,9 @@ export const api = {
   timelineState: (id: string) => request<TimelineView>(`/api/sessions/${id}/timeline-state`),
   timelineAction: (id: string, body: TimelineAction) =>
     request<TimelineActionResponse>(`/api/sessions/${id}/timeline-state/actions`, { method: "POST", body: JSON.stringify(body) }),
+  timelineExport: (id: string) => request<TimelineView>(`/api/sessions/${id}/timeline-state/export`),
+  timelineImport: (id: string, data: unknown) =>
+    request<{ view: TimelineView }>(`/api/sessions/${id}/timeline-state/import`, { method: "POST", body: JSON.stringify({ data }) }),
   updateSession: (id: string, body: Record<string, unknown>) =>
     request<Session>(`/api/sessions/${id}/config`, { method: "PUT", body: JSON.stringify(body) }),
   context: (id: string) => request<ContextView>(`/api/sessions/${id}/context`),

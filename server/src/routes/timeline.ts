@@ -9,6 +9,8 @@ import {
   type TimelineTaskStatus,
 } from "../timeline/types.js";
 
+const TIMELINE_IMPORT_BODY_LIMIT = 16 * 1024 * 1024;
+
 function recordOf(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
@@ -83,6 +85,18 @@ function actionOf(body: unknown): TimelineAction {
       ...(weight !== undefined ? { weight } : {}),
     };
   }
+  if (record.action === "updateTree") {
+    if (record.treeId !== undefined && typeof record.treeId !== "string") throw new Error("updateTree treeId must be a string");
+    if (record.title !== undefined && typeof record.title !== "string") throw new Error("updateTree title must be a string");
+    if (record.description !== undefined && typeof record.description !== "string") throw new Error("updateTree description must be a string");
+    if (record.title === undefined && record.description === undefined) throw new Error("updateTree requires a title or description");
+    return {
+      action: "updateTree",
+      ...(record.treeId !== undefined ? { treeId: record.treeId } : {}),
+      ...(record.title !== undefined ? { title: record.title } : {}),
+      ...(record.description !== undefined ? { description: record.description } : {}),
+    };
+  }
   if (record.action === "retireTask") {
     if (typeof record.taskId !== "string") throw new Error("retireTask requires a taskId");
     if (record.treeId !== undefined && typeof record.treeId !== "string") throw new Error("retireTask treeId must be a string");
@@ -141,6 +155,39 @@ export function registerTimelineRoutes(app: FastifyInstance, ctx: RouteContext):
     }
   });
 
+  app.get<{ Params: { id: string } }>("/api/sessions/:id/timeline-state/export", async (request, reply) => {
+    try {
+      const service = await requireTimeline(request.params.id);
+      const view = await service.getView(request.params.id);
+      return reply
+        .header("content-disposition", `attachment; filename="timeline-${request.params.id}.json"`)
+        .type("application/json")
+        .send(JSON.stringify(view, null, 2));
+    } catch (error) {
+      const status = typeof (error as { statusCode?: unknown }).statusCode === "number"
+        ? (error as { statusCode: number }).statusCode
+        : 400;
+      return reply.code(status).send({ error: error instanceof Error ? error.message : "Timeline export failed" });
+    }
+  });
+
+  app.post<{ Params: { id: string }; Body: unknown }>("/api/sessions/:id/timeline-state/import", { bodyLimit: TIMELINE_IMPORT_BODY_LIMIT }, async (request, reply) => {
+    try {
+      const sessionId = request.params.id;
+      const service = await requireTimeline(sessionId);
+      if (ctx.agent.isRunning(sessionId)) throw Object.assign(new Error("Timeline cannot be imported while the agent is running"), { statusCode: 409 });
+      const body = recordOf(request.body);
+      const value = body && body.data !== undefined ? body.data : request.body;
+      const view = await service.importView(sessionId, value);
+      return { view };
+    } catch (error) {
+      const status = typeof (error as { statusCode?: unknown }).statusCode === "number"
+        ? (error as { statusCode: number }).statusCode
+        : 400;
+      return reply.code(status).send({ error: error instanceof Error ? error.message : "Timeline import failed" });
+    }
+  });
+
   app.post<{ Params: { id: string }; Body: unknown }>("/api/sessions/:id/timeline-state/actions", async (request, reply) => {
     try {
       const sessionId = request.params.id;
@@ -167,6 +214,10 @@ export function registerTimelineRoutes(app: FastifyInstance, ctx: RouteContext):
       if (action.action === "select") {
         await service.selectTree(sessionId, action.treeId);
         return { view: await service.getView(sessionId), treeId: action.treeId };
+      }
+      if (action.action === "updateTree") {
+        const treeId = await service.updateTree(sessionId, action.treeId, action.title, action.description);
+        return { view: await service.getView(sessionId), treeId };
       }
       if (action.action === "addTask") {
         const result = await service.addTask(sessionId, action.treeId, action.title, action.parent, action.priority, action.weight);

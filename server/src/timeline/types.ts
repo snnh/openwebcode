@@ -51,7 +51,7 @@ export interface TimelineTree {
   lastTaskUpdate?: string;
 }
 
-/** 会话级 Timeline 投影；M1 只有任务树，报告/讨论在后续阶段扩展。 */
+/** 会话级 Timeline 投影：任务树、报告与讨论。 */
 export interface TimelineView {
   version: 1;
   trees: TimelineTree[];
@@ -194,4 +194,5 @@ export type TimelineAction =
   | { action: "resolve"; annotationId: string; resolved: boolean }
   | { action: "addTask"; treeId?: string; title: string; parent?: string | null; priority?: TimelinePriority | null; weight?: number }
   | { action: "updateTask"; treeId?: string; taskId: string; title?: string; status?: TimelineTaskStatus; priority?: TimelinePriority | null; weight?: number; note?: string }
-  | { action: "retireTask"; treeId?: string; taskId: string; note?: string };
+  | { action: "retireTask"; treeId?: string; taskId: string; note?: string }
+  | { action: "updateTree"; treeId?: string; title?: string; description?: string };

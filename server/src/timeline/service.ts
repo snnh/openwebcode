@@ -359,6 +359,42 @@ export class TimelineService {
     return this.load(sessionId);
   }
 
+  /** 用导出的完整视图覆盖当前会话；只接受合法、去重后的树，并清理悬空评论/报告引用。 */
+  async importView(sessionId: string, value: unknown): Promise<TimelineView> {
+    const raw = asRecord(value);
+    if (!raw || raw.version !== 1 || !Array.isArray(raw.trees)) throw new Error("Invalid Timeline export");
+    const config = this.config();
+    if (raw.trees.length > config.maxTrees) throw new Error(`Timeline import contains more than ${config.maxTrees} trees`);
+    if (raw.reports !== undefined && !Array.isArray(raw.reports)) throw new Error("Timeline import reports must be an array");
+    if (raw.annotations !== undefined && !Array.isArray(raw.annotations)) throw new Error("Timeline import annotations must be an array");
+    for (const [index, entry] of raw.trees.entries()) {
+      const tree = asRecord(entry);
+      if (!tree || typeof tree.id !== "string" || !TREE_ID.test(tree.id)) throw new Error(`Timeline import tree[${index}] has an invalid id`);
+      if (typeof tree.title !== "string" || !tree.title.trim()) throw new Error(`Timeline import tree[${index}] has an invalid title`);
+      if (tree.description !== undefined && typeof tree.description !== "string") throw new Error(`Timeline import tree[${index}] description must be a string`);
+      if (tree.tasks !== undefined && !Array.isArray(tree.tasks)) throw new Error(`Timeline import tree[${index}] tasks must be an array`);
+      if (Array.isArray(tree.tasks) && tree.tasks.length > config.maxTasks) throw new Error(`Timeline import tree[${index}] contains more than ${config.maxTasks} tasks`);
+    }
+    const view = normalizeView(raw);
+    if (view.trees.length !== raw.trees.length) throw new Error("Timeline import contains invalid or duplicate trees");
+    const taskIds = new Map(view.trees.map((tree) => [tree.id, new Set(tree.tasks.map((task) => task.id))]));
+    for (const [index, entry] of raw.trees.entries()) {
+      const normalized = view.trees.find((tree) => tree.id === (entry as { id?: string }).id);
+      const rawTasks = (entry as { tasks?: unknown[] }).tasks;
+      if (!normalized || (Array.isArray(rawTasks) && normalized.tasks.length !== rawTasks.length)) {
+        throw new Error(`Timeline import tree[${index}] contains invalid or duplicate tasks`);
+      }
+    }
+    view.reports = (view.reports ?? []).filter((report) => taskIds.has(report.treeId));
+    view.annotations = (view.annotations ?? []).filter((annotation) => {
+      const treeTasks = taskIds.get(annotation.treeId);
+      return treeTasks !== undefined && (annotation.taskId === null || treeTasks.has(annotation.taskId));
+    });
+    if (view.reports.length === 0) delete view.reports;
+    if (view.annotations.length === 0) delete view.annotations;
+    return this.mutate(sessionId, async () => ({ view, result: view }));
+  }
+
   async createTree(sessionId: string, titleValue: unknown, descriptionValue: unknown): Promise<string> {
     const title = normalizeTitle(titleValue);
     const description = normalizeDescription(descriptionValue);
@@ -371,6 +407,21 @@ export class TimelineService {
       view.trees.push({ id, title, description, tasks: [], createdAt: now });
       view.activeTreeId = id;
       return { view, result: id };
+    });
+  }
+
+  /** 任务树元数据编辑（标题/描述）；任务内容仍由 timeline_tasks 维护。 */
+  async updateTree(sessionId: string, treeId: string | undefined, titleValue?: unknown, descriptionValue?: unknown): Promise<string> {
+    const title = titleValue === undefined ? undefined : normalizeTitle(titleValue);
+    const description = descriptionValue === undefined ? undefined : normalizeDescription(descriptionValue);
+    if (title === undefined && description === undefined) throw new Error("Timeline tree update requires a title or description");
+    return this.mutate(sessionId, async () => {
+      const view = await this.load(sessionId);
+      const tree = this.findTree(view, treeId);
+      if (title !== undefined) tree.title = title;
+      if (description !== undefined) tree.description = description;
+      view.activeTreeId = tree.id;
+      return { view, result: tree.id };
     });
   }
 
@@ -600,7 +651,14 @@ export class TimelineService {
           const tree = view.trees.find((item) => item.id === input.id)!;
           return { content: JSON.stringify(this.overview(view, tree)) };
         }
-        throw new Error("timeline_tree action must be start or select");
+        if (action === "update") {
+          if (typeof input.id !== "string") throw new Error("timeline_tree update requires an id");
+          await this.updateTree(sessionId, input.id, input.title, input.description);
+          const view = await this.getView(sessionId);
+          const tree = view.trees.find((item) => item.id === input.id)!;
+          return { content: JSON.stringify(this.overview(view, tree)) };
+        }
+        throw new Error("timeline_tree action must be start, select, or update");
       }
       case "timeline_tasks": {
         const treeId = typeof input.tree === "string" ? input.tree : undefined;

@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactElement } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
 import { useConfirmDialog } from "../components/ConfirmDialog";
 import { api } from "../lib/api";
-import type { TimelineAction, TimelineActionResponse, TimelineAnnotation, TimelinePriority, TimelineReport, TimelineTask, TimelineTaskStatus, TimelineTree } from "../lib/contracts";
+import type { TimelineAction, TimelineActionResponse, TimelineAnnotation, TimelinePriority, TimelineReport, TimelineTask, TimelineTaskStatus, TimelineTree, TimelineView } from "../lib/contracts";
 import { formatDateTime, formatRelativeTime } from "../lib/format";
 import { measureTimelineTree, timelineTaskDepth } from "../lib/timeline";
 import { qk, useTimelineStateQuery } from "../app/queries";
@@ -13,6 +13,31 @@ import { useI18n } from "../i18n";
 
 const PRIORITIES: TimelinePriority[] = ["P0", "P1", "P2", "P3"];
 const EDITABLE_STATUSES: TimelineTaskStatus[] = ["pending", "active", "paused", "blocked", "done"];
+const MAX_TIMELINE_IMPORT_BYTES = 16 * 1024 * 1024;
+
+function downloadTimeline(view: TimelineView, sessionId: string): void {
+  const blob = new Blob([`${JSON.stringify(view, null, 2)}\n`], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `timeline-${sessionId.slice(0, 8)}.json`;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function importSummary(value: unknown): { trees: number; tasks: number } | undefined {
+  const record = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+  if (!record || record.version !== 1 || !Array.isArray(record.trees)) return undefined;
+  let tasks = 0;
+  for (const entry of record.trees) {
+    const tree = entry && typeof entry === "object" && !Array.isArray(entry) ? entry as Record<string, unknown> : undefined;
+    if (!tree || !Array.isArray(tree.tasks)) return undefined;
+    tasks += tree.tasks.length;
+  }
+  return { trees: record.trees.length, tasks };
+}
 
 const STATUS_LABEL: Record<TimelineTaskStatus, [string, string]> = {
   pending: ["待开始", "Pending"],
@@ -261,8 +286,8 @@ function ReportEntry({ report }: { report: TimelineReport }): ReactElement {
 /**
  * 底部面板「时间线」：任务树、加权进度、任务详情与历史。
  *
- * Agent 通过 timeline_* 工具写任务；面板只提供建树、选树、删树与查看。
- * 用户的优先级/讨论动作在后续阶段接入。
+ * Agent 通过 timeline_* 工具写任务；面板提供建树/选树/删树、任务增改移除、
+ * 树元数据、评论、报告以及完整时间线的导入导出。
  */
 export function TimelinePanel({ sessionId, running }: {
   sessionId?: string | undefined;
@@ -276,8 +301,12 @@ export function TimelinePanel({ sessionId, running }: {
   const [creating, setCreating] = useState(false);
   const [addingTask, setAddingTask] = useState(false);
   const [showRetired, setShowRetired] = useState(false);
+  const [editingTree, setEditingTree] = useState(false);
+  const [treeTitle, setTreeTitle] = useState("");
+  const [treeDescription, setTreeDescription] = useState("");
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const activeTree = useMemo(
     () => timeline.data?.trees.find((tree) => tree.id === timeline.data?.activeTreeId),
@@ -285,7 +314,7 @@ export function TimelinePanel({ sessionId, running }: {
   );
   const progress = useMemo(() => activeTree ? measureTimelineTree(activeTree.tasks) : undefined, [activeTree]);
   const reports = useMemo(
-    () => (timeline.data?.reports ?? []).filter((report) => !activeTree || report.treeId === activeTree.id).slice(-3).reverse(),
+    () => (timeline.data?.reports ?? []).filter((report) => !activeTree || report.treeId === activeTree.id).slice(-20).reverse(),
     [timeline.data?.reports, activeTree],
   );
   const annotations = useMemo(
@@ -297,6 +326,7 @@ export function TimelinePanel({ sessionId, running }: {
     setSelectedTask(undefined);
     setAddingTask(false);
     setShowRetired(false);
+    setEditingTree(false);
   }, [activeTree?.id]);
 
   const send = async (body: TimelineAction): Promise<TimelineActionResponse | undefined> => {
@@ -340,6 +370,90 @@ export function TimelinePanel({ sessionId, running }: {
   const generateReport = (): void => {
     if (!activeTree) return;
     void action({ action: "report", treeId: activeTree.id });
+  };
+
+  const startTreeEdit = (): void => {
+    if (!activeTree) return;
+    setTreeTitle(activeTree.title);
+    setTreeDescription(activeTree.description);
+    setEditingTree(true);
+  };
+
+  const saveTree = (event: FormEvent): void => {
+    event.preventDefault();
+    if (!activeTree) return;
+    const value = treeTitle.trim();
+    if (!value) return;
+    void send({
+      action: "updateTree",
+      treeId: activeTree.id,
+      title: value,
+      description: treeDescription.trim(),
+    }).then((response) => {
+      if (response) setEditingTree(false);
+    });
+  };
+
+  const exportTimeline = async (): Promise<void> => {
+    if (!sessionId) return;
+    setBusy(true);
+    try {
+      const view = await api.timelineExport(sessionId);
+      downloadTimeline(view, sessionId);
+      ui.notify(t("时间线已导出", "Timeline exported"));
+    } catch (error) {
+      ui.notify(error instanceof Error ? error.message : t("时间线导出失败", "Timeline export failed"), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const importTimeline = async (value: unknown): Promise<void> => {
+    if (!sessionId) return;
+    setBusy(true);
+    try {
+      const response = await api.timelineImport(sessionId, value);
+      queryClient.setQueryData(qk.timelineState(sessionId), response.view);
+      setSelectedTask(undefined);
+      setEditingTree(false);
+      setAddingTask(false);
+      setShowRetired(false);
+      ui.notify(t("时间线已导入", "Timeline imported"));
+    } catch (error) {
+      ui.notify(error instanceof Error ? error.message : t("时间线导入失败", "Timeline import failed"), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onImportFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    if (file.size > MAX_TIMELINE_IMPORT_BYTES) {
+      ui.notify(t("文件超过 16 MB 上限", "File exceeds the 16 MB limit"), "error");
+      return;
+    }
+    try {
+      const value = JSON.parse(await file.text()) as unknown;
+      const summary = importSummary(value);
+      if (!summary) {
+        ui.notify(t("不是有效的 Timeline 导出文件", "Not a valid Timeline export"), "error");
+        return;
+      }
+      confirm.ask({
+        title: t("导入时间线", "Import Timeline"),
+        body: t(
+          `将用所选文件覆盖当前时间线：${summary.trees} 棵树、${summary.tasks} 个任务，包含评论与报告。`,
+          `Replace the current Timeline with the selected file: ${summary.trees} tree(s), ${summary.tasks} task(s), including comments and reports.`,
+        ),
+        warning: t("当前会话的时间线数据会被替换。", "The current Timeline data will be replaced."),
+        confirmLabel: t("导入", "Import"),
+        onConfirm: () => { void importTimeline(value); },
+      });
+    } catch {
+      ui.notify(t("无法解析 Timeline 文件", "Could not parse the Timeline file"), "error");
+    }
   };
 
   const annotate = (body: string, taskId?: string): Promise<boolean> => {
@@ -556,6 +670,16 @@ export function TimelinePanel({ sessionId, running }: {
         </div>
       )}
 
+      <div className="plan-timeline-data-actions">
+        <button type="button" className="btn small" onClick={() => { void exportTimeline(); }} disabled={busy || !timeline.data} title={t("导出完整时间线 JSON", "Export full Timeline JSON")}>
+          <Icon name="download" size={12} /> {t("导出", "Export")}
+        </button>
+        <button type="button" className="btn small" onClick={() => fileInputRef.current?.click()} disabled={busy || running || !timeline.data} title={running ? t("运行结束后才能导入", "Stop the run before importing") : t("导入时间线 JSON", "Import Timeline JSON")}>
+          <Icon name="upload" size={12} /> {t("导入", "Import")}
+        </button>
+        <input ref={fileInputRef} className="sr-only" type="file" accept=".json,application/json" onChange={(event) => { void onImportFile(event); }} />
+      </div>
+
       {retiredCount > 0 && (
         <button type="button" className="btn small plan-timeline-retired-toggle" onClick={() => setShowRetired((value) => !value)}>
           <Icon name={showRetired ? "x" : "history"} size={12} /> {showRetired ? t("隐藏已移除", "Hide retired") : t(`显示已移除（${retiredCount}）`, `Show retired (${retiredCount})`)}
@@ -578,11 +702,40 @@ export function TimelinePanel({ sessionId, running }: {
       {activeTree ? (
         <>
           <section className="plan-timeline-summary" aria-label={t("任务树进度", "Task tree progress")}>
-            <div className="plan-timeline-summary-title">
-              <b>{activeTree.title}</b>
-              <span>{((progress?.progress ?? 0) * 100).toFixed(2)}%</span>
-            </div>
-            {activeTree.description && <p>{activeTree.description}</p>}
+            {editingTree ? (
+              <form className="plan-timeline-tree-edit" onSubmit={saveTree}>
+                <input
+                  className="input"
+                  value={treeTitle}
+                  onChange={(event) => setTreeTitle(event.target.value)}
+                  maxLength={120}
+                  aria-label={t("任务树标题", "Task tree title")}
+                  placeholder={t("任务树标题", "Task tree title")}
+                  autoFocus
+                />
+                <input
+                  className="input"
+                  value={treeDescription}
+                  onChange={(event) => setTreeDescription(event.target.value)}
+                  maxLength={320}
+                  aria-label={t("任务树描述", "Task tree description")}
+                  placeholder={t("任务树描述（可选）", "Task tree description (optional)")}
+                />
+                <button type="submit" className="btn small primary" disabled={busy || !treeTitle.trim()}>{t("保存", "Save")}</button>
+                <button type="button" className="btn small" onClick={() => setEditingTree(false)} disabled={busy}>{t("取消", "Cancel")}</button>
+              </form>
+            ) : (
+              <>
+                <div className="plan-timeline-summary-title">
+                  <b>{activeTree.title}</b>
+                  <span>{((progress?.progress ?? 0) * 100).toFixed(2)}%</span>
+                  <button type="button" className="copy-btn" onClick={startTreeEdit} disabled={busy} title={t("编辑任务树标题与描述", "Edit tree title and description")} aria-label={t("编辑任务树", "Edit task tree")}>
+                    <Icon name="edit" size={12} />
+                  </button>
+                </div>
+                {activeTree.description && <p>{activeTree.description}</p>}
+              </>
+            )}
             <ProgressBar tree={activeTree} />
             <div className="plan-timeline-legend">
               <span><i className="timeline-seg-done" />{t("已完成", "Done")}</span>
@@ -606,14 +759,14 @@ export function TimelinePanel({ sessionId, running }: {
               emptyLabel={t("还没有整体讨论。", "No tree-level comments yet.")}
             />
           </section>
-          {reports.length > 0 && (
-            <section className="plan-timeline-reports" aria-label={t("时间线报告", "Timeline reports")}>
-              <h3>{t("报告", "Reports")}</h3>
-              {reports.map((report) => (
-                <ReportEntry key={report.id} report={report} />
-              ))}
-            </section>
-          )}
+          <section className="plan-timeline-reports" aria-label={t("时间线报告", "Timeline reports")}>
+            <h3>{t("报告", "Reports")}{reports.length > 0 && <span className="pill small">{reports.length}</span>}</h3>
+            {reports.length === 0 ? (
+              <p className="muted">{t("还没有报告。点击「报告」生成，或配置快速模型后自动生成。", "No reports yet. Use Report to generate one, or configure a fast model for automatic reports.")}</p>
+            ) : reports.map((report) => (
+              <ReportEntry key={report.id} report={report} />
+            ))}
+          </section>
         </>
       ) : timeline.data && (
         <div className="plan-timeline-empty">

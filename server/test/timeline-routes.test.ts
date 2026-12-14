@@ -55,6 +55,10 @@ describe("Timeline REST", () => {
       const selected = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "select", treeId: body.treeId } });
       expect(selected.statusCode).toBe(200);
 
+      const editedTree = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "updateTree", treeId: body.treeId, description: "Imported plan purpose" } });
+      expect(editedTree.statusCode).toBe(200);
+      expect((editedTree.json() as { view: { trees: Array<{ description: string }> } }).view.trees[0]?.description).toBe("Imported plan purpose");
+
       const added = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "addTask", treeId: body.treeId, title: "Manual task", priority: "P2", weight: 2 } });
       expect(added.statusCode).toBe(200);
       const addedBody = added.json() as { taskId: string; view: { trees: Array<{ tasks: Array<{ id: string; priority: string; weight: number }> }> } };
@@ -75,6 +79,24 @@ describe("Timeline REST", () => {
       const reported = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "report", treeId: body.treeId } });
       expect(reported.statusCode).toBe(200);
       expect(reported.json()).toMatchObject({ report: { treeId: body.treeId, summary: "# Report", stats: { total: 1, progress: 1 } } });
+
+      const exported = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/timeline-state/export` });
+      expect(exported.statusCode).toBe(200);
+      expect(exported.headers["content-disposition"]).toContain("timeline-");
+      const exportedBody = exported.json() as { version: 1; trees: Array<{ id: string; title: string }> };
+      expect(exportedBody.trees[0]).toMatchObject({ id: body.treeId, title: "Plan" });
+      const imported = await app.inject({
+        method: "POST",
+        url: `/api/sessions/${sessionId}/timeline-state/import`,
+        payload: { data: { ...exportedBody, trees: exportedBody.trees.map((tree) => ({ ...tree, title: "Imported title" })) } },
+      });
+      expect(imported.statusCode).toBe(200);
+      const importedView = (imported.json() as { view: { trees: Array<{ title: string }>; reports?: unknown[]; annotations?: unknown[] } }).view;
+      expect(importedView.trees[0]?.title).toBe("Imported title");
+      expect(importedView.reports).toHaveLength(1);
+      expect(importedView.annotations).toHaveLength(1);
+      const invalidImport = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/import`, payload: { data: { version: 1, trees: [{ id: "bad" }] } } });
+      expect(invalidImport.statusCode).toBe(400);
 
       const retired = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "retireTask", treeId: body.treeId, taskId: addedBody.taskId } });
       expect(retired.statusCode).toBe(200);

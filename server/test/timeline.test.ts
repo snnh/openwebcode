@@ -100,6 +100,7 @@ describe("TimelineService 持久化", () => {
     const { store, sessionId } = await sessionStore();
     const service = new TimelineService(store, undefined, () => ({ maxTasks: 50, maxTrees: 5 }), () => true);
     const treeId = await service.createTree(sessionId, "Fix cache", "desc");
+    await service.updateTree(sessionId, treeId, "Fix cache v2", "updated desc");
     const receipt = await service.patchTasks(sessionId, treeId, [
       { id: "step", title: "Implement", status: "active", done: [0, 1], note: "start" },
     ]);
@@ -109,6 +110,7 @@ describe("TimelineService 持久化", () => {
     const reloaded = new TimelineService(store, undefined, () => ({}), () => true);
     const view = await reloaded.getView(sessionId);
     expect(view.trees).toHaveLength(1);
+    expect(view.trees[0]).toMatchObject({ title: "Fix cache v2", description: "updated desc" });
     expect(view.trees[0]?.tasks[0]).toMatchObject({ id: "step", status: "active", title: "Implement" });
 
     const added = await service.addTask(sessionId, treeId, "Manual task", null, "P1", 2);
@@ -132,6 +134,17 @@ describe("TimelineService 持久化", () => {
     expect(retired).toMatchObject({ status: "retired", note: "manual retire" });
     expect(retired?.history.at(-1)).toMatchObject({ status: "retired", note: "manual retire" });
     expect(retiredTasks.find((item) => item.id === child.taskId)?.status).toBe("retired");
+
+    const exported = await service.getView(sessionId);
+    const imported = await service.importView(sessionId, {
+      ...exported,
+      trees: exported.trees.map((tree) => ({ ...tree, title: "Imported title" })),
+    });
+    expect(imported.trees[0]?.title).toBe("Imported title");
+    expect((await service.getView(sessionId)).trees[0]?.title).toBe("Imported title");
+
+    await expect(service.importView(sessionId, { version: 1, trees: [{ id: "bad", tasks: [] }] })).rejects.toThrow(/invalid id/);
+    await expect(service.importView(sessionId, { version: 1, trees: [{ id: "tree-12345678", title: "Duplicate", tasks: [{ id: "x" }, { id: "x" }] }] })).rejects.toThrow(/duplicate tasks/);
 
     await reloaded.removeTree(sessionId, treeId);
     expect((await reloaded.getView(sessionId)).trees).toHaveLength(0);
