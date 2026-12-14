@@ -83,6 +83,17 @@ function actionOf(body: unknown): TimelineAction {
       ...(weight !== undefined ? { weight } : {}),
     };
   }
+  if (record.action === "retireTask") {
+    if (typeof record.taskId !== "string") throw new Error("retireTask requires a taskId");
+    if (record.treeId !== undefined && typeof record.treeId !== "string") throw new Error("retireTask treeId must be a string");
+    if (record.note !== undefined && typeof record.note !== "string") throw new Error("retireTask note must be a string");
+    return {
+      action: "retireTask",
+      taskId: record.taskId,
+      ...(record.treeId !== undefined ? { treeId: record.treeId } : {}),
+      ...(record.note !== undefined ? { note: record.note } : {}),
+    };
+  }
   if (record.action === "updateTask") {
     if (typeof record.taskId !== "string") throw new Error("updateTask requires a taskId");
     if (record.treeId !== undefined && typeof record.treeId !== "string") throw new Error("updateTask treeId must be a string");
@@ -169,6 +180,10 @@ export function registerTimelineRoutes(app: FastifyInstance, ctx: RouteContext):
           ...(action.weight !== undefined ? { weight: action.weight } : {}),
           ...(action.note !== undefined ? { note: action.note } : {}),
         });
+        return { view: await service.getView(sessionId), treeId, taskId: action.taskId };
+      }
+      if (action.action === "retireTask") {
+        const treeId = await service.retireTask(sessionId, action.treeId, action.taskId, action.note);
         return { view: await service.getView(sessionId), treeId, taskId: action.taskId };
       }
       await service.removeTree(sessionId, action.treeId);

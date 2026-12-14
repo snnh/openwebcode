@@ -163,6 +163,8 @@
 .plan-timeline-task-editor > .btn { margin-bottom: 1px; }
 .plan-timeline-task-editor-hint { color: var(--text-3); font-size: var(--text-2xs); }
 
+.plan-timeline-retired-toggle { align-self: flex-end; }
+
 .plan-timeline-toolbar {
   display: flex;
   align-items: end;

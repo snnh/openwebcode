@@ -115,4 +115,5 @@ export type TimelineAction =
   | { action: "annotate"; treeId?: string; taskId?: string; body: string }
   | { action: "resolve"; annotationId: string; resolved: boolean }
   | { action: "addTask"; treeId?: string; title: string; parent?: string | null; priority?: TimelinePriority | null; weight?: number }
-  | { action: "updateTask"; treeId?: string; taskId: string; title?: string; status?: TimelineTaskStatus; priority?: TimelinePriority | null; weight?: number; note?: string };
+  | { action: "updateTask"; treeId?: string; taskId: string; title?: string; status?: TimelineTaskStatus; priority?: TimelinePriority | null; weight?: number; note?: string }
+  | { action: "retireTask"; treeId?: string; taskId: string; note?: string };

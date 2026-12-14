@@ -125,6 +125,14 @@ describe("TimelineService 持久化", () => {
     });
     expect(edited.trees[0]?.tasks.find((item) => item.id === added.taskId)?.history.at(-1)).toMatchObject({ priority: "P0", note: "manual done" });
 
+    const child = await service.addTask(sessionId, treeId, "Child task", added.taskId);
+    await service.retireTask(sessionId, treeId, added.taskId, "manual retire");
+    const retiredTasks = (await service.getView(sessionId)).trees[0]?.tasks ?? [];
+    const retired = retiredTasks.find((item) => item.id === added.taskId);
+    expect(retired).toMatchObject({ status: "retired", note: "manual retire" });
+    expect(retired?.history.at(-1)).toMatchObject({ status: "retired", note: "manual retire" });
+    expect(retiredTasks.find((item) => item.id === child.taskId)?.status).toBe("retired");
+
     await reloaded.removeTree(sessionId, treeId);
     expect((await reloaded.getView(sessionId)).trees).toHaveLength(0);
   });

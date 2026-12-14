@@ -166,11 +166,12 @@ function TaskCreateForm({ tasks, busy, onCreate, onCancel }: {
   );
 }
 
-function TaskEditor({ task, leaf, busy, onSave }: {
+function TaskEditor({ task, leaf, busy, onSave, onRemove }: {
   task: TimelineTask;
   leaf: boolean;
   busy: boolean;
   onSave(patch: TaskUpdate): Promise<boolean>;
+  onRemove(): void;
 }): ReactElement {
   const { t } = useI18n();
   const [title, setTitle] = useState(task.title);
@@ -233,6 +234,7 @@ function TaskEditor({ task, leaf, busy, onSave }: {
         <input className="input plan-timeline-weight-input" type="number" min="0.1" step="0.1" value={weight} onChange={(event) => setWeight(event.target.value)} aria-label={t("权重", "Weight")} />
       </label>
       <button type="submit" className="btn small primary" disabled={busy || !valid || !dirty}>{t("保存", "Save")}</button>
+      <button type="button" className="btn small danger-outline" disabled={busy} onClick={onRemove}>{t("移除", "Retire")}</button>
       {!leaf && <span className="plan-timeline-task-editor-hint">{t("状态由子任务推导", "Status follows children")}</span>}
     </form>
   );
@@ -273,6 +275,7 @@ export function TimelinePanel({ sessionId, running }: {
   const [selectedTask, setSelectedTask] = useState<string>();
   const [creating, setCreating] = useState(false);
   const [addingTask, setAddingTask] = useState(false);
+  const [showRetired, setShowRetired] = useState(false);
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -293,6 +296,7 @@ export function TimelinePanel({ sessionId, running }: {
   useEffect(() => {
     setSelectedTask(undefined);
     setAddingTask(false);
+    setShowRetired(false);
   }, [activeTree?.id]);
 
   const send = async (body: TimelineAction): Promise<TimelineActionResponse | undefined> => {
@@ -374,13 +378,35 @@ export function TimelinePanel({ sessionId, running }: {
     });
   };
 
+  const removeTask = (task: TimelineTask): void => {
+    if (!activeTree) return;
+    confirm.ask({
+      title: t("移除任务", "Retire task"),
+      body: t(`从当前视图移除「${task.title}」及其所有子任务？修订历史仍保留。`, `Hide “${task.title}” and all its children from the current view? Revision history is preserved.`),
+      confirmLabel: t("移除", "Retire"),
+      onConfirm: () => {
+        void send({
+          action: "retireTask",
+          treeId: activeTree.id,
+          taskId: task.id,
+          note: t("从时间线面板移除", "Retired from the Timeline panel"),
+        }).then((response) => {
+          if (response) setSelectedTask(undefined);
+        });
+      },
+    });
+  };
+
   if (!sessionId) {
     return <div className="inspector-body"><p className="muted-empty panel-empty">{t("选择会话以查看时间线。", "Select a session to view Timeline.")}</p></div>;
   }
 
   const tasks = activeTree?.tasks ?? [];
+  const retiredCount = tasks.filter((item) => item.status === "retired").length;
+  const visibleTasks = showRetired ? tasks : tasks.filter((item) => item.status !== "retired");
+  const activeParents = new Set(tasks.filter((item) => item.parent !== null && item.status !== "retired").map((item) => item.parent!));
   const byParent = new Map<string | null, TimelineTask[]>();
-  for (const item of tasks) {
+  for (const item of visibleTasks) {
     const siblings = byParent.get(item.parent);
     if (siblings) siblings.push(item);
     else byParent.set(item.parent, [item]);
@@ -392,7 +418,7 @@ export function TimelinePanel({ sessionId, running }: {
       const depth = timelineTaskDepth(item, tasks);
       const selected = selectedTask === item.id;
       const children = renderTasks(item.id);
-      const leaf = !byParent.has(item.id);
+      const leaf = !activeParents.has(item.id);
       const detailId = `timeline-task-${item.id}`;
       return [
         <li key={item.id} className={`plan-timeline-task${selected ? " selected" : ""}${item.status === "retired" ? " retired" : ""}`}>
@@ -428,6 +454,7 @@ export function TimelinePanel({ sessionId, running }: {
                   leaf={leaf}
                   busy={busy}
                   onSave={(patch) => updateTask(item.id, patch)}
+                  onRemove={() => removeTask(item)}
                 />
               )}
               {item.description && <p>{item.description}</p>}
@@ -480,7 +507,7 @@ export function TimelinePanel({ sessionId, running }: {
               <Icon name="plus" size={12} /> {t("任务", "Task")}
             </button>
           )}
-          {activeTree && activeTree.tasks.length > 0 && (
+          {activeTree && activeTree.tasks.some((task) => task.status !== "retired") && (
             <button type="button" className="btn small" onClick={generateReport} disabled={busy} title={t("用快速模型生成进度报告", "Generate a progress report with the fast model")}>
               <Icon name="file" size={12} /> {t("报告", "Report")}
             </button>
@@ -527,6 +554,12 @@ export function TimelinePanel({ sessionId, running }: {
             </span>
           )}
         </div>
+      )}
+
+      {retiredCount > 0 && (
+        <button type="button" className="btn small plan-timeline-retired-toggle" onClick={() => setShowRetired((value) => !value)}>
+          <Icon name={showRetired ? "x" : "history"} size={12} /> {showRetired ? t("隐藏已移除", "Hide retired") : t(`显示已移除（${retiredCount}）`, `Show retired (${retiredCount})`)}
+        </button>
       )}
 
       {addingTask && activeTree && (

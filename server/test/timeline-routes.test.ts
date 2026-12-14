@@ -76,6 +76,10 @@ describe("Timeline REST", () => {
       expect(reported.statusCode).toBe(200);
       expect(reported.json()).toMatchObject({ report: { treeId: body.treeId, summary: "# Report", stats: { total: 1, progress: 1 } } });
 
+      const retired = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "retireTask", treeId: body.treeId, taskId: addedBody.taskId } });
+      expect(retired.statusCode).toBe(200);
+      expect((retired.json() as { view: { trees: Array<{ tasks: Array<{ status: string }> }> } }).view.trees[0]?.tasks[0]?.status).toBe("retired");
+
       const removed = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "remove", treeId: body.treeId } });
       expect(removed.statusCode).toBe(200);
       expect((removed.json() as { view: { trees: unknown[] } }).view.trees).toHaveLength(0);

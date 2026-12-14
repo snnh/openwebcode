@@ -475,6 +475,22 @@ export class TimelineService {
     return receipt.tree;
   }
 
+  /** 面板移除任务：退休整棵子树以保留修订历史；默认从面板视图隐藏。 */
+  async retireTask(sessionId: string, treeId: string | undefined, taskId: string, note?: string): Promise<string> {
+    const view = await this.load(sessionId);
+    const tree = this.findTree(view, treeId);
+    const task = tree.tasks.find((item) => item.id === taskId);
+    if (!task) throw new Error("Unknown task");
+    if (task.status === "retired") return tree.id;
+    const receipt = await this.patchTasks(sessionId, tree.id, [{
+      id: taskId,
+      status: "retired",
+      subtree: true,
+      note: note ?? "Removed from the Timeline panel",
+    }]);
+    return receipt.tree;
+  }
+
   private overview(view: TimelineView, tree: TimelineTree): Record<string, unknown> {
     const measure = treeMeasure(tree.tasks);
     const leaves = tree.tasks.filter((task) => task.status !== "retired" && !tree.tasks.some((child) => child.parent === task.id && child.status !== "retired"));
@@ -730,7 +746,7 @@ export class TimelineService {
     if (interval <= 0 || !this.reportModel?.configured || this.reportInFlight.has(sessionId)) return;
     const view = await this.load(sessionId);
     const tree = view.trees.find((item) => item.id === view.activeTreeId);
-    if (!tree || tree.tasks.length === 0) return;
+    if (!tree || !tree.tasks.some((task) => task.status !== "retired")) return;
     const latest = (view.reports ?? []).filter((report) => report.treeId === tree.id).at(-1);
     if (latest && Date.now() - Date.parse(latest.createdAt) < interval * 60_000) return;
     this.reportInFlight.add(sessionId);

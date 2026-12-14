@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { TimelinePanel } from "../panels/TimelinePanel";
 import { TimelineProgressStrip } from "../chat/TimelineProgressStrip";
 import type { TimelineTask, TimelineTree, TimelineView } from "../lib/contracts";
@@ -104,6 +104,13 @@ describe("TimelinePanel", () => {
           view = { ...view, trees: [{ ...view.trees[0]!, tasks: [...view.trees[0]!.tasks, added] }] };
           return json({ view, treeId: "tree-1", taskId: added.id });
         }
+        if (body.action === "retireTask") {
+          const tasks = view.trees[0]!.tasks.map((item) => item.id === body.taskId
+            ? { ...item, status: "retired" as const, note: String(body.note), updatedAt: "2026-01-01T00:02:00.000Z" }
+            : item);
+          view = { ...view, trees: [{ ...view.trees[0]!, tasks }] };
+          return json({ view, taskId: body.taskId });
+        }
       }
       return json({ error: "not mocked" });
     });
@@ -121,5 +128,14 @@ describe("TimelinePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "添加" }));
     await waitFor(() => expect(actions.some((body) => body.action === "addTask" && body.title === "Added")).toBe(true));
     expect((await screen.findAllByText("Added")).length).toBeGreaterThan(0);
+
+    const removeButtons = screen.getAllByRole("button", { name: "移除" });
+    fireEvent.click(removeButtons[removeButtons.length - 1]!);
+    const dialog = await screen.findByRole("dialog", { name: "移除任务" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "移除" }));
+    await waitFor(() => expect(actions.some((body) => body.action === "retireTask")).toBe(true));
+    await waitFor(() => expect(screen.queryByText("Added")).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /显示已移除/ }));
+    expect(await screen.findByText("Added")).toBeInTheDocument();
   });
 });
