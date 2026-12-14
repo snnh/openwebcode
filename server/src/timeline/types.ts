@@ -55,7 +55,35 @@ export interface TimelineView {
   version: 1;
   trees: TimelineTree[];
   activeTreeId?: string;
+  /** 有界报告历史；旧文件缺省时按空数组处理。 */
+  reports?: TimelineReport[];
   updatedAt: string;
+}
+
+export interface TimelineReportModel {
+  readonly configured: boolean;
+  complete(input: { system: string; prompt: string; maxTokens: number }): Promise<{ text: string }>;
+}
+
+export interface TimelineReportStats {
+  total: number;
+  done: number;
+  active: number;
+  pending: number;
+  paused: number;
+  blocked: number;
+  progress: number;
+}
+
+/** 一次 Timeline 报告（当前为手动触发；trigger 预留 timer）。 */
+export interface TimelineReport {
+  id: string;
+  treeId: string;
+  treeTitle: string;
+  createdAt: string;
+  trigger: "manual" | "timer";
+  summary: string;
+  stats: TimelineReportStats;
 }
 
 /** 工具结果附带的对话内进度卡数据（持久化在 tool_result.timeline 中）。 */
@@ -94,6 +122,8 @@ export interface TimelineConfig {
   progressDecimals: number;
   /** 首个任务树出现时是否自动打开底部时间线面板。 */
   autoOpenPanel: boolean;
+  /** 手动/定时报告的最大输出 tokens。 */
+  reportMaxTokens: number;
 }
 
 const DEFAULT_TIMELINE_CONFIG: TimelineConfig = {
@@ -103,6 +133,7 @@ const DEFAULT_TIMELINE_CONFIG: TimelineConfig = {
   maxTrees: 30,
   progressDecimals: 2,
   autoOpenPanel: true,
+  reportMaxTokens: 1200,
 };
 
 function boolValue(value: unknown, fallback: boolean): boolean {
@@ -123,6 +154,7 @@ export function readTimelineConfig(raw: Record<string, unknown> | undefined): Ti
     maxTrees: intValue(raw?.maxTrees, DEFAULT_TIMELINE_CONFIG.maxTrees, 1, 100),
     progressDecimals: intValue(raw?.progressDecimals, DEFAULT_TIMELINE_CONFIG.progressDecimals, 0, 3),
     autoOpenPanel: boolValue(raw?.autoOpenPanel, DEFAULT_TIMELINE_CONFIG.autoOpenPanel),
+    reportMaxTokens: intValue(raw?.reportMaxTokens, DEFAULT_TIMELINE_CONFIG.reportMaxTokens, 256, 4096),
   };
 }
 
@@ -130,10 +162,12 @@ export function readTimelineConfig(raw: Record<string, unknown> | undefined): Ti
 export interface TimelineActionResponse {
   view: TimelineView;
   treeId?: string;
+  report?: TimelineReport;
 }
 
 /** 用户动作（不包含 Agent 工具写入；工具直接走 TimelineService）。 */
 export type TimelineAction =
   | { action: "create"; title: string; description?: string }
   | { action: "select"; treeId: string }
-  | { action: "remove"; treeId: string };
+  | { action: "remove"; treeId: string }
+  | { action: "report"; treeId?: string };

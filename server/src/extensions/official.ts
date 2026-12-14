@@ -268,6 +268,14 @@ export const OFFICIAL_EXTENSIONS: ExtensionManifest[] = [
           description: "会话中出现第一棵任务树且窗口宽度大于 768px 时，自动打开底部时间线面板。",
           default: true,
         },
+        reportMaxTokens: {
+          type: "integer",
+          minimum: 256,
+          maximum: 4096,
+          title: "报告输出上限（tokens）",
+          description: "手动生成进度报告时快速模型的最大输出 tokens。",
+          default: 1200,
+        },
       },
     },
   },
@@ -313,7 +321,7 @@ export const OFFICIAL_DEFAULT_CONFIG: Record<string, Record<string, unknown>> = 
   "agent-presets": { preset: "" },
   "compact-vault": { keepTail: 10, chunkSize: 25, recallMaxTokens: 4096 },
   "vision-tools": { model: "", prompt: "", thinking: true, cacheDescriptions: true, mode: "describe" },
-  "timeline": { allowTodo: false, reminderIterations: 24, maxTasks: 500, maxTrees: 30, progressDecimals: 2, autoOpenPanel: true },
+  "timeline": { allowTodo: false, reminderIterations: 24, maxTasks: 500, maxTrees: 30, progressDecimals: 2, autoOpenPanel: true, reportMaxTokens: 1200 },
   "dsh-sync": { dshHome: "~/.dsh", profile: "web" },
 };
 

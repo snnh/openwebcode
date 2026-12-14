@@ -39,10 +39,31 @@ export interface TimelineTree {
   lastTaskUpdate?: string;
 }
 
+export interface TimelineReportStats {
+  total: number;
+  done: number;
+  active: number;
+  pending: number;
+  paused: number;
+  blocked: number;
+  progress: number;
+}
+
+export interface TimelineReport {
+  id: string;
+  treeId: string;
+  treeTitle: string;
+  createdAt: string;
+  trigger: "manual" | "timer";
+  summary: string;
+  stats: TimelineReportStats;
+}
+
 export interface TimelineView {
   version: 1;
   trees: TimelineTree[];
   activeTreeId?: string;
+  reports?: TimelineReport[];
   updatedAt: string;
 }
 
@@ -69,9 +90,11 @@ export interface TimelineReceipt {
 export interface TimelineActionResponse {
   view: TimelineView;
   treeId?: string;
+  report?: TimelineReport;
 }
 
 export type TimelineAction =
   | { action: "create"; title: string; description?: string }
   | { action: "select"; treeId: string }
-  | { action: "remove"; treeId: string };
+  | { action: "remove"; treeId: string }
+  | { action: "report"; treeId?: string };

@@ -10,7 +10,11 @@ import {
   type TimelineConfig,
   type TimelinePriority,
   type TimelineReceipt,
+  type TimelineReport,
+  type TimelineReportModel,
+  type TimelineReportStats,
   type TimelineTask,
+  type TimelineTaskRevision,
   type TimelineTaskStatus,
   type TimelineToolOutcome,
   type TimelineTree,
@@ -19,6 +23,7 @@ import {
 
 const EMPTY_VIEW_AT = new Date(0).toISOString();
 const TREE_ID = /^tree-[0-9a-f-]{8,64}$/;
+const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
 const MAX_TITLE = 120;
 const MAX_DESCRIPTION = 320;
 const MAX_CONTEXT_CHARS = 2_400;
@@ -53,11 +58,33 @@ function asPriority(value: unknown): TimelinePriority | null {
   return value === "P0" || value === "P1" || value === "P2" || value === "P3" ? value : null;
 }
 
+function asProgress(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
+}
+
+function normalizeHistory(value: unknown): TimelineTaskRevision[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry): TimelineTaskRevision[] => {
+    const raw = asRecord(entry);
+    if (!raw) return [];
+    const at = asString(raw.at) || EMPTY_VIEW_AT;
+    return [{
+      at,
+      title: asString(raw.title).slice(0, MAX_TITLE),
+      status: asStatus(raw.status),
+      done: asDone(raw.done),
+      weight: typeof raw.weight === "number" && Number.isFinite(raw.weight) && raw.weight > 0 ? raw.weight : 1,
+      note: asString(raw.note).slice(0, 400),
+      progress: asProgress(raw.progress),
+      previousProgress: raw.previousProgress === null ? null : typeof raw.previousProgress === "number" && Number.isFinite(raw.previousProgress) ? Math.min(1, Math.max(0, raw.previousProgress)) : null,
+    }];
+  }).slice(-100);
+}
+
 function normalizeTask(value: unknown): TimelineTask | undefined {
   const raw = asRecord(value);
-  if (!raw || typeof raw.id !== "string" || !raw.id) return undefined;
+  if (!raw || typeof raw.id !== "string" || !TASK_ID.test(raw.id)) return undefined;
   const now = asString(raw.createdAt) || EMPTY_VIEW_AT;
-  const history = Array.isArray(raw.history) ? raw.history.filter((entry) => asRecord(entry) !== undefined).slice(-100) as TimelineTask["history"] : [];
   return {
     id: raw.id,
     parent: typeof raw.parent === "string" ? raw.parent : null,
@@ -69,16 +96,67 @@ function normalizeTask(value: unknown): TimelineTask | undefined {
     note: asString(raw.note).slice(0, 400),
     details: asString(raw.details).slice(0, 4000),
     priority: asPriority(raw.priority),
-    history,
+    history: normalizeHistory(raw.history),
     createdAt: now,
     updatedAt: asString(raw.updatedAt) || now,
+  };
+}
+
+/** 修复损坏/手改的连接：未知父节点与环一律落回根，避免进度递归栈溢出。 */
+function sanitizeTaskParents(tasks: TimelineTask[]): void {
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  for (const task of tasks) {
+    if (task.parent !== null && (!byId.has(task.parent) || task.parent === task.id)) task.parent = null;
+  }
+  for (const task of tasks) {
+    const seen = new Set<string>([task.id]);
+    let parent = task.parent;
+    while (parent !== null) {
+      if (seen.has(parent)) {
+        task.parent = null;
+        break;
+      }
+      seen.add(parent);
+      parent = byId.get(parent)?.parent ?? null;
+    }
+  }
+}
+
+function normalizeReport(value: unknown): TimelineReport | undefined {
+  const raw = asRecord(value);
+  if (!raw || typeof raw.id !== "string" || typeof raw.treeId !== "string" || typeof raw.summary !== "string") return undefined;
+  const stats = asRecord(raw.stats);
+  return {
+    id: raw.id,
+    treeId: raw.treeId,
+    treeTitle: asString(raw.treeTitle).slice(0, MAX_TITLE),
+    createdAt: asString(raw.createdAt) || EMPTY_VIEW_AT,
+    trigger: raw.trigger === "timer" ? "timer" : "manual",
+    summary: raw.summary.slice(0, 20_000),
+    stats: {
+      total: typeof stats?.total === "number" ? Math.max(0, Math.floor(stats.total)) : 0,
+      done: typeof stats?.done === "number" ? Math.max(0, Math.floor(stats.done)) : 0,
+      active: typeof stats?.active === "number" ? Math.max(0, Math.floor(stats.active)) : 0,
+      pending: typeof stats?.pending === "number" ? Math.max(0, Math.floor(stats.pending)) : 0,
+      paused: typeof stats?.paused === "number" ? Math.max(0, Math.floor(stats.paused)) : 0,
+      blocked: typeof stats?.blocked === "number" ? Math.max(0, Math.floor(stats.blocked)) : 0,
+      progress: asProgress(stats?.progress),
+    },
   };
 }
 
 function normalizeTree(value: unknown): TimelineTree | undefined {
   const raw = asRecord(value);
   if (!raw || typeof raw.id !== "string" || !raw.id) return undefined;
-  const tasks = Array.isArray(raw.tasks) ? raw.tasks.map(normalizeTask).filter((task): task is TimelineTask => task !== undefined) : [];
+  const unique = new Map<string, TimelineTask>();
+  if (Array.isArray(raw.tasks)) {
+    for (const entry of raw.tasks) {
+      const task = normalizeTask(entry);
+      if (task && !unique.has(task.id)) unique.set(task.id, task);
+    }
+  }
+  const tasks = [...unique.values()].slice(0, 1000);
+  sanitizeTaskParents(tasks);
   const createdAt = asString(raw.createdAt) || EMPTY_VIEW_AT;
   return {
     id: raw.id,
@@ -93,14 +171,23 @@ function normalizeTree(value: unknown): TimelineTree | undefined {
 function normalizeView(value: unknown): TimelineView {
   const raw = asRecord(value);
   if (!raw || raw.version !== 1 || !Array.isArray(raw.trees)) return emptyView();
-  const trees = raw.trees.map(normalizeTree).filter((tree): tree is TimelineTree => tree !== undefined).slice(0, 100);
+  const unique = new Map<string, TimelineTree>();
+  for (const entry of raw.trees) {
+    const tree = normalizeTree(entry);
+    if (tree && !unique.has(tree.id)) unique.set(tree.id, tree);
+  }
+  const trees = [...unique.values()].slice(0, 100);
   const activeTreeId = typeof raw.activeTreeId === "string" && trees.some((tree) => tree.id === raw.activeTreeId)
     ? raw.activeTreeId
     : trees.at(-1)?.id;
+  const reports = Array.isArray(raw.reports)
+    ? raw.reports.map(normalizeReport).filter((report): report is TimelineReport => report !== undefined).slice(-20)
+    : [];
   return {
     version: 1,
     trees,
     ...(activeTreeId ? { activeTreeId } : {}),
+    ...(reports.length > 0 ? { reports } : {}),
     updatedAt: asString(raw.updatedAt) || EMPTY_VIEW_AT,
   };
 }
@@ -129,6 +216,49 @@ function taskSummary(task: TimelineTask): string {
   return `- [${status}] ${task.title}${task.done[1] > 1 ? ` (${task.done[0]}/${task.done[1]})` : ""}${task.note ? ` — ${task.note}` : ""}`;
 }
 
+function reportStats(tree: TimelineTree): TimelineReportStats {
+  const tasks = tree.tasks.filter((task) => task.status !== "retired");
+  const count = (status: TimelineTaskStatus): number => tasks.filter((task) => task.status === status).length;
+  return {
+    total: tasks.length,
+    done: count("done"),
+    active: count("active"),
+    pending: count("pending"),
+    paused: count("paused"),
+    blocked: count("blocked"),
+    progress: treeMeasure(tree.tasks).progress,
+  };
+}
+
+function reportPrompt(tree: TimelineTree, stats: TimelineReportStats): string {
+  const priority = (task: TimelineTask): number => task.priority === "P0" ? 0 : task.priority === "P1" ? 1 : task.priority === "P2" ? 2 : task.priority === "P3" ? 3 : 4;
+  const tasks = [...tree.tasks]
+    .filter((task) => task.status !== "retired")
+    .sort((a, b) => priority(a) - priority(b) || Number(b.status === "active") - Number(a.status === "active") || a.createdAt.localeCompare(b.createdAt))
+    .slice(0, 40)
+    .map((task) => {
+      const parts = [
+        `- [${task.status}] ${task.title}${task.priority ? ` (${task.priority})` : ""}${task.done[1] > 1 ? ` (${task.done[0]}/${task.done[1]})` : ""}`,
+      ];
+      if (task.note) parts.push(`  note: ${task.note}`);
+      if (task.details) parts.push(`  details: ${task.details.slice(0, 700)}`);
+      if (task.history.length > 0) {
+        const recent = task.history.slice(-2).map((revision) => `${revision.status}${revision.note ? `: ${revision.note}` : ""}`);
+        parts.push(`  recent: ${recent.join(" | ")}`);
+      }
+      return parts.join("\n");
+    });
+  const text = [
+    `Tree: ${tree.title}`,
+    tree.description ? `Purpose: ${tree.description}` : "",
+    `Progress: ${(stats.progress * 100).toFixed(1)}% (${stats.done}/${stats.total} tasks done; ${stats.active} active, ${stats.blocked} blocked, ${stats.paused} paused, ${stats.pending} pending)`,
+    "",
+    "Task snapshot:",
+    ...tasks,
+  ].filter(Boolean).join("\n");
+  return text.length > 12_000 ? `${text.slice(0, 12_000)}…` : text;
+}
+
 /**
  * Timeline 的服务端唯一写入口：校验、持久化、事件与上下文投影都在这里。
  * 写入按会话串行化，避免 Agent 工具与用户动作并发覆盖。
@@ -142,6 +272,7 @@ export class TimelineService {
     private readonly events?: EventBus,
     private readonly getRawConfig: () => Record<string, unknown> | undefined = () => undefined,
     private readonly getEnabled: () => boolean = () => true,
+    private readonly reportModel?: TimelineReportModel,
   ) {}
 
   enabled(): boolean {
@@ -231,6 +362,10 @@ export class TimelineService {
       const index = view.trees.findIndex((tree) => tree.id === treeId);
       if (index < 0) throw new Error("Unknown task tree");
       view.trees.splice(index, 1);
+      if (view.reports) {
+        view.reports = view.reports.filter((report) => report.treeId !== treeId);
+        if (view.reports.length === 0) delete view.reports;
+      }
       if (view.activeTreeId === treeId) {
         const next = view.trees.at(-1);
         if (next) view.activeTreeId = next.id;
@@ -397,6 +532,40 @@ export class TimelineService {
       default:
         throw new Error(`Unknown Timeline tool: ${name}`);
     }
+  }
+
+  /** 手动生成一份基于当前任务树的 Markdown 进度报告（使用快速模型；不阻塞任务写入）。 */
+  async generateReport(sessionId: string, treeId?: string): Promise<TimelineReport> {
+    const model = this.reportModel;
+    if (!model?.configured) throw new Error("Timeline reports require a configured fast model");
+    const view = await this.load(sessionId);
+    const id = treeId ?? view.activeTreeId;
+    const tree = id ? view.trees.find((item) => item.id === id) : undefined;
+    if (!tree) throw new Error(id ? "Unknown task tree" : "No active task tree");
+    const stats = reportStats(tree);
+    const completion = await model.complete({
+      system: "You are the Timeline reporter for a coding agent. Summarize the supplied task tree accurately. Use only the provided data; do not invent work or claim completion. Return Markdown with short sections: Summary, Completed, In progress, Blockers, Next steps, Risks. Keep it under 500 words and use the language of the task titles.",
+      prompt: reportPrompt(tree, stats),
+      maxTokens: this.config().reportMaxTokens,
+    });
+    const summary = completion.text.trim();
+    if (!summary) throw new Error("Timeline report model returned an empty summary");
+    const report: TimelineReport = {
+      id: `report-${randomUUID()}`,
+      treeId: tree.id,
+      treeTitle: tree.title,
+      createdAt: new Date().toISOString(),
+      trigger: "manual",
+      summary,
+      stats,
+    };
+    await this.mutate(sessionId, async () => {
+      const latest = await this.load(sessionId);
+      if (!latest.trees.some((item) => item.id === tree.id)) throw new Error("Task tree was removed while generating the report");
+      latest.reports = [...(latest.reports ?? []), report].slice(-20);
+      return { view: latest, result: undefined };
+    });
+    return report;
   }
 
   /** 每轮注入到 systemSuffix 的有界当前计划摘要。 */

@@ -45,6 +45,7 @@ const OFFICIAL_FIELD_EN: Record<string, Record<string, { title: string; descript
     maxTrees: { title: "Max trees per session", description: "Upper bound for task trees in one session." },
     progressDecimals: { title: "Progress decimals", description: "Decimal places shown for progress percentages." },
     autoOpenPanel: { title: "Auto-open Timeline panel", description: "Open the bottom Timeline panel when the first task tree appears on viewports wider than 768px." },
+    reportMaxTokens: { title: "Report output cap (tokens)", description: "Maximum output tokens for a manually generated progress report." },
   },
   "dsh-sync": {
     dshHome: { title: "dsh data directory", description: "The dsh data directory (defaults to ~/.dsh)." },

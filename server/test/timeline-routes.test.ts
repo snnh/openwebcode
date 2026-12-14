@@ -9,13 +9,14 @@ import { SessionStore } from "../src/sessions/session-store.js";
 import { TimelineService } from "../src/timeline/service.js";
 import { tempRoot } from "./helpers/temp-roots.js";
 
-async function appWithTimeline(enabled = true) {
+async function appWithTimeline(enabled = true, reportText?: string) {
   const root = await tempRoot("owc-timeline-routes-");
   const sessions = new SessionStore(`${root}/sessions`);
   await sessions.initialize();
   const pricing = new PricingCatalog(`${root}/pricing.json`);
   await pricing.initialize();
-  const timeline = new TimelineService(sessions, undefined, () => ({ maxTrees: 5, maxTasks: 20 }), () => enabled);
+  const reportModel = reportText === undefined ? undefined : { configured: true, complete: async () => ({ text: reportText }) };
+  const timeline = new TimelineService(sessions, undefined, () => ({ maxTrees: 5, maxTasks: 20 }), () => enabled, reportModel);
   const app = await buildServer({
     core: {} as CoreClient,
     sessions,
@@ -39,7 +40,7 @@ describe("Timeline REST", () => {
       await disabled.app.close();
     }
 
-    const { app, sessionId } = await appWithTimeline(true);
+    const { app, sessionId } = await appWithTimeline(true, "# Report");
     try {
       const empty = await app.inject({ method: "GET", url: `/api/sessions/${sessionId}/timeline-state` });
       expect(empty.statusCode).toBe(200);
@@ -53,6 +54,10 @@ describe("Timeline REST", () => {
 
       const selected = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "select", treeId: body.treeId } });
       expect(selected.statusCode).toBe(200);
+
+      const reported = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "report", treeId: body.treeId } });
+      expect(reported.statusCode).toBe(200);
+      expect(reported.json()).toMatchObject({ report: { treeId: body.treeId, summary: "# Report", stats: { total: 0, progress: 0 } } });
 
       const removed = await app.inject({ method: "POST", url: `/api/sessions/${sessionId}/timeline-state/actions`, payload: { action: "remove", treeId: body.treeId } });
       expect(removed.statusCode).toBe(200);

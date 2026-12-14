@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SessionStore } from "../src/sessions/session-store.js";
 import { ExtensionManager } from "../src/extensions/extension-manager.js";
 import { TimelineService } from "../src/timeline/service.js";
@@ -32,12 +32,12 @@ function task(id: string, overrides: Partial<TimelineTask> = {}): TimelineTask {
   };
 }
 
-async function sessionStore(): Promise<{ store: SessionStore; sessionId: string }> {
+async function sessionStore(): Promise<{ store: SessionStore; sessionId: string; root: string }> {
   const root = await tempRoot("owc-timeline-");
   const store = new SessionStore(`${root}/sessions`);
   await store.initialize();
   const session = await store.create({ cwd: root, provider: "p", model: "m" });
-  return { store, sessionId: session.id };
+  return { store, sessionId: session.id, root };
 }
 
 describe("Timeline 进度", () => {
@@ -129,7 +129,7 @@ describe("Timeline Agent 工具", () => {
       if (call === 1) {
         yield { type: "tool_call", id: "call-tree", name: "timeline_tree", input: { action: "start", title: "Plan" } };
       } else if (call === 2) {
-        yield { type: "tool_call", id: "call-tasks", name: "timeline_tasks", input: { tasks: [{ id: "step", title: "Do it", status: "active", done: [1, 2], note: "started" }] } };
+        yield { type: "tool_call", id: "call-tasks", name: "timeline_tasks", input: { tasks: [{ id: "step", title: "Do it", status: "active", done: [1, 2], priority: "P2", note: "started" }] } };
       } else {
         yield { type: "text_delta", text: "done" };
       }
@@ -145,7 +145,7 @@ describe("Timeline Agent 工具", () => {
       expect(seenTools[0]).not.toContain("todo_write");
       expect(seenSystems[0]).toContain("## Timeline");
       const view = await service.getView(harness.session.id);
-      expect(view.trees[0]?.tasks[0]).toMatchObject({ id: "step", status: "active", done: [1, 2] });
+      expect(view.trees[0]?.tasks[0]).toMatchObject({ id: "step", status: "active", done: [1, 2], priority: "P2" });
       const detail = await harness.sessions.get(harness.session.id);
       const receipt = detail?.messages.flatMap((message) => message.content).find((block) => block.type === "tool_result" && block.toolCallId === "call-tasks");
       expect(receipt?.type === "tool_result" ? receipt.timeline : undefined).toMatchObject({ tree: view.trees[0]?.id, title: "Plan" });
@@ -182,5 +182,56 @@ describe("Timeline 官方扩展", () => {
     } finally {
       await manager.close();
     }
+  });
+});
+
+
+describe("Timeline 损坏文件恢复", () => {
+  it("丢弃重复任务、未知父节点与环落回根，不让进度递归栈溢出", async () => {
+    const { store, sessionId, root } = await sessionStore();
+    const dir = path.join(root, "sessions", sessionId);
+    await writeFile(path.join(dir, "timeline.json"), JSON.stringify({
+      version: 1,
+      activeTreeId: "tree-1",
+      trees: [{
+        id: "tree-1",
+        title: "Broken",
+        createdAt: now,
+        tasks: [
+          { id: "a", parent: "b", title: "A" },
+          { id: "b", parent: "a", title: "B" },
+          { id: "a", parent: null, title: "A duplicate" },
+          { id: "c", parent: "missing", title: "C" },
+          { id: "bad id", parent: null, title: "drop me" },
+        ],
+      }],
+    }), "utf8");
+    const service = new TimelineService(store, undefined, () => ({}), () => true);
+    const view = await service.getView(sessionId);
+    const tasks = view.trees[0]?.tasks ?? [];
+    expect(tasks).toHaveLength(3);
+    // 环只需被打断一处：a 落回根后 b 成为 a 的子任务，仍然是合法树。
+    expect(tasks.find((task) => task.id === "a")?.parent).toBeNull();
+    expect(tasks.find((task) => task.id === "c")?.parent).toBeNull();
+    expect(() => treeMeasure(tasks)).not.toThrow();
+  });
+});
+
+
+describe("Timeline 报告", () => {
+  it("使用注入的快速模型生成 Markdown，并按会话持久化", async () => {
+    const { store, sessionId } = await sessionStore();
+    const complete = vi.fn(async () => ({ text: "# Report\n\nAll good." }));
+    const service = new TimelineService(store, undefined, () => ({ maxTasks: 20 }), () => true, { configured: true, complete });
+    const treeId = await service.createTree(sessionId, "Report plan");
+    await service.patchTasks(sessionId, treeId, [{ id: "step", title: "Do it", status: "active", done: [1, 2], note: "started" }]);
+    const report = await service.generateReport(sessionId, treeId);
+    expect(complete).toHaveBeenCalledOnce();
+    expect(report).toMatchObject({ treeId, treeTitle: "Report plan", trigger: "manual", summary: "# Report\n\nAll good." });
+    expect(report.stats).toMatchObject({ total: 1, active: 1, progress: 0.5 });
+    expect((await service.getView(sessionId)).reports?.[0]?.id).toBe(report.id);
+
+    const noModel = new TimelineService(store, undefined, () => ({}), () => true, { configured: false, complete });
+    await expect(noModel.generateReport(sessionId, treeId)).rejects.toThrow(/configured fast model/);
   });
 });

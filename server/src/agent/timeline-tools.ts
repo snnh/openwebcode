@@ -1,5 +1,5 @@
 import type { ProviderTool } from "../providers/provider.js";
-import { TIMELINE_STATUSES } from "../timeline/types.js";
+import { TIMELINE_PRIORITIES, TIMELINE_STATUSES } from "../timeline/types.js";
 
 const TASK_INPUT = {
   type: "object",
@@ -11,6 +11,7 @@ const TASK_INPUT = {
     status: { type: "string", enum: [...TIMELINE_STATUSES], description: "Leaf state. pending = not started, active = in progress, paused = deferred, blocked = waiting for a dependency, retired = removed. For groups omit status and update their leaves." },
     done: { type: "array", items: { type: "number" }, description: "Leaf only: [completed, total], 0 ≤ completed ≤ total and total > 0. If status is omitted, this sets pending, active, or done." },
     weight: { type: "number", description: "Relative effort among siblings, including top-level tasks. Positive number; new tasks default to 1." },
+    priority: { type: ["string", "null"], enum: [...TIMELINE_PRIORITIES, null], description: "Optional priority for scheduling: P0 highest through P3 lowest; null clears it. timeline_pull sorts by priority." },
     note: { type: "string", description: "Brief result or reason, at most 400 characters. Required when changing status, done, parent, or weight on an existing task, and when entering paused/blocked/retired." },
     details: { type: "string", description: "Explain the result, evidence, limits, and impact in 2–4 sentences, at most 4000 characters." },
     subtree: { type: "boolean", description: "With status retired, retire all descendants too. Omit for other updates." },

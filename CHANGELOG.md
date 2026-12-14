@@ -6,7 +6,7 @@
 
 ### 新功能
 
-- **Timeline 任务树（实验性）**：新增官方 `timeline` 扩展（默认关闭）。启用后 Agent 通过 `timeline_tree` / `timeline_tasks` / `timeline_pull` / `timeline_read` 维护跨轮任务树与加权进度，`todo_write` 默认由任务树替代；底部面板新增「时间线」页签，输入框上方显示分段进度条，工具更新后在对话内显示进度卡。计划按会话持久化到 `timeline.json`，支持建树、选树、删除树与任务修订历史；当前版本先落地任务树核心，定时报告与讨论在后续阶段接入。
+- **Timeline 任务树（实验性）**：新增官方 `timeline` 扩展（默认关闭）。启用后 Agent 通过 `timeline_tree` / `timeline_tasks` / `timeline_pull` / `timeline_read` 维护跨轮任务树与加权进度，`todo_write` 默认由任务树替代；底部面板新增「时间线」页签，输入框上方显示分段进度条，工具更新后在对话内显示进度卡。计划按会话持久化到 `timeline.json`，支持建树、选树、删除树、任务修订历史与优先级；配置快速模型后可在面板中手动生成 Markdown 进度报告。定时报告与任务讨论在后续阶段接入。
 
 ## [1.20.5] - 2026-12-13
 

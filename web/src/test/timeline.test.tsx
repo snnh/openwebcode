@@ -50,7 +50,7 @@ describe("TimelinePanel", () => {
       task("group", { title: "Group", status: "active" }),
       task("leaf", { parent: "group", title: "Leaf", status: "active", done: [1, 2], note: "half done", details: "detail text" }),
     ];
-    const view: TimelineView = { version: 1, activeTreeId: "tree-1", trees: [tree(tasks)], updatedAt: now };
+    const view: TimelineView = { version: 1, activeTreeId: "tree-1", trees: [tree(tasks)], reports: [{ id: "report-1", treeId: "tree-1", treeTitle: "Fix cache", createdAt: now, trigger: "manual", summary: "All good.", stats: { total: 2, done: 0, active: 1, pending: 1, paused: 0, blocked: 0, progress: 0.25 } }], updatedAt: now };
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === "string" ? input : input.toString();
       const json = (body: unknown): Response => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
@@ -68,6 +68,7 @@ describe("TimelinePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /Leaf/ }));
     expect(screen.getByText("detail text")).toBeInTheDocument();
     expect(screen.getAllByText("half done").length).toBeGreaterThan(0);
+    expect(screen.getByText("All good.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /新建/ }));
     fireEvent.change(screen.getByLabelText("任务树标题"), { target: { value: "New plan" } });

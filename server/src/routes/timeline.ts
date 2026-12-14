@@ -18,6 +18,10 @@ function actionOf(body: unknown): TimelineAction {
     if (typeof record.treeId !== "string") throw new Error(`${record.action} requires a treeId`);
     return { action: record.action, treeId: record.treeId };
   }
+  if (record.action === "report") {
+    if (record.treeId !== undefined && typeof record.treeId !== "string") throw new Error("report treeId must be a string");
+    return { action: "report", ...(record.treeId !== undefined ? { treeId: record.treeId } : {}) };
+  }
   throw new Error(`Unknown Timeline action: ${record.action}`);
 }
 
@@ -54,10 +58,16 @@ export function registerTimelineRoutes(app: FastifyInstance, ctx: RouteContext):
         const response: TimelineActionResponse = { view, treeId };
         return response;
       }
-      if (action.action === "select") await service.selectTree(sessionId, action.treeId);
-      else await service.removeTree(sessionId, action.treeId);
-      const treeId = action.action === "select" ? action.treeId : undefined;
-      return { view: await service.getView(sessionId), ...(treeId ? { treeId } : {}) };
+      if (action.action === "report") {
+        const report = await service.generateReport(sessionId, action.treeId);
+        return { view: await service.getView(sessionId), report };
+      }
+      if (action.action === "select") {
+        await service.selectTree(sessionId, action.treeId);
+        return { view: await service.getView(sessionId), treeId: action.treeId };
+      }
+      await service.removeTree(sessionId, action.treeId);
+      return { view: await service.getView(sessionId) };
     } catch (error) {
       const status = typeof (error as { statusCode?: unknown }).statusCode === "number"
         ? (error as { statusCode: number }).statusCode

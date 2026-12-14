@@ -206,6 +206,7 @@ const timeline = new TimelineService(
   events,
   () => extensions.configOf("timeline"),
   () => extensions.isEnabled("timeline"),
+  fastModel,
 );
 const contentLens = new ContentLensService(sessions, fastModel);
 // Production evaluations share the normal Core boundary, so workspace access
