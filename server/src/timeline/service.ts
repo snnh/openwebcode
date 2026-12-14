@@ -293,6 +293,7 @@ function reportPrompt(tree: TimelineTree, stats: TimelineReportStats): string {
 export class TimelineService {
   private readonly cache = new Map<string, TimelineView>();
   private readonly chains = new Map<string, Promise<void>>();
+  private readonly reportInFlight = new Set<string>();
 
   constructor(
     private readonly sessions: SessionStore,
@@ -642,7 +643,7 @@ export class TimelineService {
   }
 
   /** 手动生成一份基于当前任务树的 Markdown 进度报告（使用快速模型；不阻塞任务写入）。 */
-  async generateReport(sessionId: string, treeId?: string): Promise<TimelineReport> {
+  async generateReport(sessionId: string, treeId?: string, trigger: "manual" | "timer" = "manual"): Promise<TimelineReport> {
     const model = this.reportModel;
     if (!model?.configured) throw new Error("Timeline reports require a configured fast model");
     const view = await this.load(sessionId);
@@ -662,7 +663,7 @@ export class TimelineService {
       treeId: tree.id,
       treeTitle: tree.title,
       createdAt: new Date().toISOString(),
-      trigger: "manual",
+      trigger,
       summary,
       stats,
     };
@@ -673,6 +674,24 @@ export class TimelineService {
       return { view: latest, result: undefined };
     });
     return report;
+  }
+
+  /** 在 run 结束后按 reportIntervalMinutes 节流生成自动报告；未配置快速模型/间隔为 0 时跳过。 */
+  async maybeGenerateReport(sessionId: string): Promise<void> {
+    if (!this.enabled()) return;
+    const interval = this.config().reportIntervalMinutes;
+    if (interval <= 0 || !this.reportModel?.configured || this.reportInFlight.has(sessionId)) return;
+    const view = await this.load(sessionId);
+    const tree = view.trees.find((item) => item.id === view.activeTreeId);
+    if (!tree || tree.tasks.length === 0) return;
+    const latest = (view.reports ?? []).filter((report) => report.treeId === tree.id).at(-1);
+    if (latest && Date.now() - Date.parse(latest.createdAt) < interval * 60_000) return;
+    this.reportInFlight.add(sessionId);
+    try {
+      await this.generateReport(sessionId, tree.id, "timer");
+    } finally {
+      this.reportInFlight.delete(sessionId);
+    }
   }
 
   /** 每轮注入到 systemSuffix 的有界当前计划摘要。 */

@@ -2217,6 +2217,12 @@ export class AgentRunner {
       setImmediate(() => { maybeGc(); });
       this.repeatedCalls.delete(sessionId);
       this.timelineTouched.delete(sessionId);
+      const timeline = this.timeline;
+      if (timeline) {
+        void timeline.maybeGenerateReport(sessionId).catch((error: unknown) => {
+          process.stderr.write(`[timeline] 自动报告失败：${error instanceof Error ? error.message : String(error)}\n`);
+        });
+      }
       this.toolAliases.discard(sessionId);
       // abort 与正常结束都保留未消费队列；queue.json 是用户可恢复状态。
       // 任务清单不随 run 结束清除：保留到下一次 run 的 setTodos 整组替换（或会话删除），

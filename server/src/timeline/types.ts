@@ -87,7 +87,7 @@ export interface TimelineReportStats {
   progress: number;
 }
 
-/** 一次 Timeline 报告（当前为手动触发；trigger 预留 timer）。 */
+/** 一次 Timeline 报告（手动或 run 结束后自动生成）。 */
 export interface TimelineReport {
   id: string;
   treeId: string;
@@ -136,6 +136,8 @@ export interface TimelineConfig {
   autoOpenPanel: boolean;
   /** 手动/定时报告的最大输出 tokens。 */
   reportMaxTokens: number;
+  /** 运行结束后的自动报告节流（分钟）；0 = 关闭。 */
+  reportIntervalMinutes: number;
 }
 
 const DEFAULT_TIMELINE_CONFIG: TimelineConfig = {
@@ -146,6 +148,7 @@ const DEFAULT_TIMELINE_CONFIG: TimelineConfig = {
   progressDecimals: 2,
   autoOpenPanel: true,
   reportMaxTokens: 1200,
+  reportIntervalMinutes: 0,
 };
 
 function boolValue(value: unknown, fallback: boolean): boolean {
@@ -167,6 +170,7 @@ export function readTimelineConfig(raw: Record<string, unknown> | undefined): Ti
     progressDecimals: intValue(raw?.progressDecimals, DEFAULT_TIMELINE_CONFIG.progressDecimals, 0, 3),
     autoOpenPanel: boolValue(raw?.autoOpenPanel, DEFAULT_TIMELINE_CONFIG.autoOpenPanel),
     reportMaxTokens: intValue(raw?.reportMaxTokens, DEFAULT_TIMELINE_CONFIG.reportMaxTokens, 256, 4096),
+    reportIntervalMinutes: intValue(raw?.reportIntervalMinutes, DEFAULT_TIMELINE_CONFIG.reportIntervalMinutes, 0, 1440),
   };
 }
 

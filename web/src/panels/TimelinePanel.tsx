@@ -98,6 +98,7 @@ function ReportEntry({ report }: { report: TimelineReport }): ReactElement {
     <details className="plan-timeline-report">
       <summary>
         <time dateTime={report.createdAt} title={formatDateTime(report.createdAt, locale)}>{formatRelativeTime(report.createdAt, locale)}</time>
+        <span className="pill small">{report.trigger === "timer" ? t("自动", "Auto") : t("手动", "Manual")}</span>
         <span>{(report.stats.progress * 100).toFixed(0)}%</span>
         <span className="plan-timeline-report-title">{report.treeTitle}</span>
       </summary>

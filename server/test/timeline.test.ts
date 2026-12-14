@@ -236,6 +236,15 @@ describe("Timeline 报告", () => {
 
     const noModel = new TimelineService(store, undefined, () => ({}), () => true, { configured: false, complete });
     await expect(noModel.generateReport(sessionId, treeId)).rejects.toThrow(/configured fast model/);
+
+    const automatic = new TimelineService(store, undefined, () => ({ reportIntervalMinutes: 15 }), () => true, { configured: true, complete });
+    await automatic.removeTree(sessionId, treeId);
+    const autoTree = await automatic.createTree(sessionId, "Auto plan");
+    await automatic.patchTasks(sessionId, autoTree, [{ id: "auto-step", title: "Auto step", status: "active", note: "started" }]);
+    await automatic.maybeGenerateReport(sessionId);
+    await automatic.maybeGenerateReport(sessionId);
+    expect(complete).toHaveBeenCalledTimes(2);
+    expect((await automatic.getView(sessionId)).reports?.at(-1)?.trigger).toBe("timer");
   });
 });
 

@@ -276,6 +276,14 @@ export const OFFICIAL_EXTENSIONS: ExtensionManifest[] = [
           description: "手动生成进度报告时快速模型的最大输出 tokens。",
           default: 1200,
         },
+        reportIntervalMinutes: {
+          type: "integer",
+          minimum: 0,
+          maximum: 1440,
+          title: "自动报告间隔（分钟）",
+          description: "运行结束后按此间隔节流生成自动报告；0 关闭。需要配置快速模型。",
+          default: 0,
+        },
       },
     },
   },
@@ -321,7 +329,7 @@ export const OFFICIAL_DEFAULT_CONFIG: Record<string, Record<string, unknown>> = 
   "agent-presets": { preset: "" },
   "compact-vault": { keepTail: 10, chunkSize: 25, recallMaxTokens: 4096 },
   "vision-tools": { model: "", prompt: "", thinking: true, cacheDescriptions: true, mode: "describe" },
-  "timeline": { allowTodo: false, reminderIterations: 24, maxTasks: 500, maxTrees: 30, progressDecimals: 2, autoOpenPanel: true, reportMaxTokens: 1200 },
+  "timeline": { allowTodo: false, reminderIterations: 24, maxTasks: 500, maxTrees: 30, progressDecimals: 2, autoOpenPanel: true, reportMaxTokens: 1200, reportIntervalMinutes: 0 },
   "dsh-sync": { dshHome: "~/.dsh", profile: "web" },
 };
 

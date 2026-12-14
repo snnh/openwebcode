@@ -46,6 +46,7 @@ const OFFICIAL_FIELD_EN: Record<string, Record<string, { title: string; descript
     progressDecimals: { title: "Progress decimals", description: "Decimal places shown for progress percentages." },
     autoOpenPanel: { title: "Auto-open Timeline panel", description: "Open the bottom Timeline panel when the first task tree appears on viewports wider than 768px." },
     reportMaxTokens: { title: "Report output cap (tokens)", description: "Maximum output tokens for a manually generated progress report." },
+    reportIntervalMinutes: { title: "Automatic report interval (minutes)", description: "Generate an automatic report after a run when this many minutes have passed; 0 disables it. Requires a fast model." },
   },
   "dsh-sync": {
     dshHome: { title: "dsh data directory", description: "The dsh data directory (defaults to ~/.dsh)." },
