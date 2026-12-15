@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactElement } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import type { ContextTokenUsage, ContextUsage, ContextView } from "../lib/contracts";
-import { cacheHitRate, cacheRateTone, cacheTone, estimateReusablePrefixTokens, formatCacheTitle, formatPrefixReuseTitle, prefixReuseRate } from "../lib/cache-stats";
+import { cacheHitRate, cacheRateTone, cacheTone, estimateReusablePrefixTokens, formatCacheTitle, formatPrefixReuseTitle, prefixReuseRate, prefixReuseTone } from "../lib/cache-stats";
 import { deriveWindowInfo, windowLevel, windowUtilization, compactionThresholdPercent, type ContextWindowInfo } from "../lib/context-window";
 import { formatCurrency, formatDateTime, formatTokens, formatTokensShort, microToDecimal } from "../lib/format";
 import { compactionModeNameText } from "../lib/compaction";
@@ -134,7 +134,7 @@ function WindowSection({ info, latestUsage, previousUsage, prefixEstimateTokens,
             <span
               className="pill small prefix-reuse"
               data-testid="ctx-prefix-reuse"
-              data-tone={cacheRateTone(prefixReuse.rate)}
+              data-tone={prefixReuseTone(prefixReuse.rate)}
               title={formatPrefixReuseTitle(prefixReuse, t, formatTokensShort)}
             >
               {t("前缀复用", "Prefix reuse")} {prefixReuse.estimated ? "≈" : ""}{(prefixReuse.rate * 100).toFixed(1)}%

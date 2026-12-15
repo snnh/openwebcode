@@ -9,7 +9,7 @@ import type { BackgroundTaskInfo, SandboxMode, ShellBackend, NodeEnv, PythonEnv,
 import { api } from "../lib/api";
 import { formatElapsed, formatTokens, formatTokensShort } from "../lib/format";
 import { isBusyState, STATE_LABELS } from "../lib/agent-state";
-import { cacheHitRate, cacheRateTone, cacheTone, estimateReusablePrefixTokens, formatCacheTitle, formatPrefixReuseTitle, prefixReuseRate } from "../lib/cache-stats";
+import { cacheHitRate, cacheTone, estimateReusablePrefixTokens, formatCacheTitle, formatPrefixReuseTitle, prefixReuseRate, prefixReuseTone } from "../lib/cache-stats";
 import { selectContextMetrics } from "../lib/context-metrics";
 import { tasksPollInterval } from "../lib/task-poll";
 import { compactionThresholdPercent, windowLevel, windowUtilization } from "../lib/context-window";
@@ -103,6 +103,10 @@ export function SessionHeader({ session, agentState, costSummary, windowUsage, l
         latestUsage,
         estimateReusablePrefixTokens(session.messages, windowUsage?.estimatedTokens),
       );
+  const cacheTitle = cache && cache.rate !== null
+    ? formatCacheTitle(cache, { cumulative: cumulativeUsage !== undefined }, t, formatTokensShort)
+    : undefined;
+  const prefixTitle = prefixReuse ? formatPrefixReuseTitle(prefixReuse, t, formatTokensShort) : undefined;
   const [tasksOpen, setTasksOpen] = useState(false);
   const [expandedTask, setExpandedTask] = useState<string | null>(null);
   const [configPending, setConfigPending] = useState(false);
@@ -432,25 +436,27 @@ export function SessionHeader({ session, agentState, costSummary, windowUsage, l
             className="window-usage cache-usage"
             data-testid="cache-usage"
             data-tone={cacheTone(cache)}
-            title={formatCacheTitle(cache, { cumulative: cumulativeUsage !== undefined }, t, formatTokensShort)}
+            title={cacheTitle}
           >
-            <span className="window-usage-text">
+            <span className="window-usage-text" aria-hidden="true">
               {t("缓存", "cache")} {(cache.rate * 100).toFixed(1)}%
               <span className="unit-full"> · {cumulativeUsage !== undefined ? t("累计", "sess") : t("本轮", "last")}</span>
             </span>
+            <span className="sr-only">{cacheTitle}</span>
           </span>
         )}
         {prefixReuse && prefixReuse.rate !== null && (
           <span
             className="window-usage prefix-usage"
             data-testid="prefix-reuse"
-            data-tone={cacheRateTone(prefixReuse.rate)}
-            title={formatPrefixReuseTitle(prefixReuse, t, formatTokensShort)}
+            data-tone={prefixReuseTone(prefixReuse.rate)}
+            title={prefixTitle}
           >
-            <span className="window-usage-text">
+            <span className="window-usage-text" aria-hidden="true">
               {t("前缀", "prefix")} {prefixReuse.estimated ? "≈" : ""}{(prefixReuse.rate * 100).toFixed(1)}%
               <span className="unit-full"> · {prefixReuse.estimated ? t("估算", "est.") : t("上轮", "prev")}</span>
             </span>
+            <span className="sr-only">{prefixTitle}</span>
           </span>
         )}
         {runningTasks.length > 0 && (

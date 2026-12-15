@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { BackgroundTaskInfo, SessionDetail } from "../lib/contracts";
 import { api } from "../lib/api";
-import { prefixReuseRate } from "../lib/cache-stats";
+import { prefixReuseRate, prefixReuseTone } from "../lib/cache-stats";
 import { SessionHeader } from "../workbench/SessionHeader";
 import { makeSession } from "./helpers/fixtures";
 import { renderWithClient } from "./helpers/with-client";
@@ -139,5 +139,11 @@ describe("SessionHeader 弹层与 pill", () => {
     expect(pill.textContent).toContain("前缀 100.0%");
     expect(pill.getAttribute("title")).toContain("上一轮输入 10k");
     expect(pill.getAttribute("data-tone")).toBe("good");
+    // 前缀复用使用独立的 90% / 80% 分档，不与缓存命中率共用 60% / 30% 阈值。
+    expect(prefixReuseTone(0.9)).toBe("good");
+    expect(prefixReuseTone(0.899)).toBe("warn");
+    expect(prefixReuseTone(0.8)).toBe("warn");
+    expect(prefixReuseTone(0.799)).toBe("bad");
+    expect(prefixReuseTone(null)).toBe("good");
   });
 });

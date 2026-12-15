@@ -48,6 +48,17 @@ export function cacheTone(stats: CacheHitStats): CacheTone {
 }
 
 /**
+ * 前缀复用率展示分档：上一轮上下文是否被本轮完整接住。
+ * ≥90% 默认；90%–80% amber（警告）；<80% danger（红色）。与缓存命中率分档独立。
+ */
+const PREFIX_REUSE_TONE_THRESHOLDS = { good: 0.9, warn: 0.8 } as const;
+
+export function prefixReuseTone(rate: number | null): CacheTone {
+  if (rate === null || rate >= PREFIX_REUSE_TONE_THRESHOLDS.good) return "good";
+  return rate >= PREFIX_REUSE_TONE_THRESHOLDS.warn ? "warn" : "bad";
+}
+
+/**
  * 前缀复用率：本轮缓存读取 / 上一轮总输入（inputTokens + cacheRead + cacheWrite）。
  *
  * 与 cacheHitRate 的区别：cacheHitRate 看“本轮所有输入里有多少命中”，新用户消息会拉低
