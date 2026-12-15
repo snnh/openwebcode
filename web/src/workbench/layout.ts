@@ -30,8 +30,21 @@ const PANEL_OPEN_KEY = "owc-panel-open";
 const PANEL_TAB_KEY = "owc-panel-tab";
 const PANEL_HEIGHT_KEY = "owc-panel-height";
 
+/** 顶栏折叠偏好（三档断点 + 旧版单键）：重置布局时一并清理。 */
+export const HEADER_COLLAPSED_STORAGE_KEYS = [
+  "owc-header-collapsed",
+  "owc-header-collapsed-mobile",
+  "owc-header-collapsed-compact",
+  "owc-header-collapsed-desktop",
+] as const;
+
+/** 待回答卡展开记忆（sessionStorage）：重置布局时一并清理。 */
+export const PENDING_CARDS_STORAGE_KEY = "owc-pending-cards";
+
 /** 重置布局时一并清理的键（设置对话框的 resetLayout 使用） */
-export const LAYOUT_STORAGE_KEYS = [WIDTH_KEY, COLLAPSED_KEY, VIEW_KEY, PANEL_OPEN_KEY, PANEL_TAB_KEY, PANEL_HEIGHT_KEY] as const;
+export const LAYOUT_STORAGE_KEYS = [
+  WIDTH_KEY, COLLAPSED_KEY, VIEW_KEY, PANEL_OPEN_KEY, PANEL_TAB_KEY, PANEL_HEIGHT_KEY, ...HEADER_COLLAPSED_STORAGE_KEYS,
+] as const;
 
 function readStored(key: string): string | undefined {
   try {
@@ -175,6 +188,11 @@ export const layout = {
       } catch {
         // 忽略
       }
+    }
+    try {
+      window.sessionStorage.removeItem(PENDING_CARDS_STORAGE_KEY);
+    } catch {
+      // 忽略
     }
     window.location.reload();
   },

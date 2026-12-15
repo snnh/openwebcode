@@ -37,6 +37,7 @@ describe("workbench/layout", () => {
   it("模块加载时从 localStorage 读取既有偏好（键名沿用旧布局偏好键）", async () => {
     expect([...LAYOUT_STORAGE_KEYS]).toEqual([
       "owc-rail-width", "owc-rail-collapsed", "owc-wb-view", "owc-panel-open", "owc-panel-tab", "owc-panel-height",
+      "owc-header-collapsed", "owc-header-collapsed-mobile", "owc-header-collapsed-compact", "owc-header-collapsed-desktop",
     ]);
     window.localStorage.setItem("owc-wb-view", "scm"); window.localStorage.setItem("owc-rail-collapsed", "1");
     window.localStorage.setItem("owc-rail-width", "320"); window.localStorage.setItem("owc-panel-open", "1");

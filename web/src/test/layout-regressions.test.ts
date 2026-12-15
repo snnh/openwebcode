@@ -111,3 +111,22 @@ describe("Agent 预设编辑器：长开关文案不能撑宽窄屏表单", () =
     expect(settings).toMatch(/\.preset-preview \.extension-switch\s*\{[^}]*min-width:\s*0/);
   });
 });
+
+
+describe("空态布局与搜索条避让", () => {
+  it("欢迎页空态水平居中且安全垂直居中（内容溢出时不被裁掉顶部）", () => {
+    const layout = css("layout.css");
+    const block = layout.match(/\.empty-state\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(block).toContain("align-items: center;");
+    expect(block).not.toContain("align-items: start;");
+    expect(layout).toContain(".empty-state > :first-child { margin-top: auto; }");
+    expect(layout).toContain(".empty-state > :last-child { margin-bottom: auto; }");
+  });
+
+  it("会话内搜索打开时给消息轨道预留顶部空间（桌面 / 移动各有规则）", () => {
+    const list = css("chat-list.css");
+    expect(list).toContain(".chat-track-wrap.has-conversation-search .chat-track { padding-top: 56px; }");
+    const mobile = list.match(/@media \(max-width: 768px\)\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(mobile).toContain(".chat-track-wrap.has-conversation-search .chat-track { padding-top: 52px; }");
+  });
+});

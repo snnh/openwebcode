@@ -204,6 +204,8 @@ export function ToolCallListGroup({ calls, defaultOpen = false }: { calls: ToolG
   const toggle = (): void => setOpen((value) => !value);
   const running = calls.some((call) => call.status === "running");
   const hasError = calls.some((call) => call.status === "error");
+  const callCount = calls.filter((call) => call.name !== "").length;
+  const orphanCount = calls.length - callCount;
   return (
     <section className={`tool-group${open ? " open" : ""}${hasError ? " error" : ""}`}>
       <div
@@ -217,7 +219,12 @@ export function ToolCallListGroup({ calls, defaultOpen = false }: { calls: ToolG
         <span className={`tool-row-status ${running ? "running" : hasError ? "error" : "done"}`} aria-hidden>
           {running ? <span className="tool-row-dot" /> : <Icon name="list" size={12} />}
         </span>
-        <b className="tool-group-title">{t(`${calls.length} 个工具调用`, `${calls.length} tool calls`)}</b>
+        <b className="tool-group-title">
+          {callCount > 0
+            ? t(`${callCount} 个工具调用`, `${callCount} tool calls`)
+            : t(`${orphanCount} 条未配对结果`, `${orphanCount} unpaired result(s)`)}
+          {callCount > 0 && orphanCount > 0 && <span className="tool-group-orphans"> · {t(`${orphanCount} 条未配对结果`, `${orphanCount} unpaired result(s)`)}</span>}
+        </b>
         <span className="tool-group-state">{running ? `· ${t("进行中", "Running")}` : `· ${t("已完成", "Done")}`}</span>
         <span className="tool-row-actions">
           <Icon name={open ? "chevron-down" : "chevron-right"} size={12} />

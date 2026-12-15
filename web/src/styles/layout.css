@@ -554,16 +554,15 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--sp-24);
-  /* safe center：内容高于视口时从顶部开始滚，不会被居中裁掉开头 */
-  align-content: center;
-  align-content: safe center;
-  align-items: start;
-  justify-content: center;
+  justify-content: flex-start;
   gap: var(--sp-24);
   padding: 40px var(--gutter);
   overflow-y: auto;
 }
+/* 安全垂直居中：有剩余空间时上下均分；内容高于视口时自动边距归零，从顶部开始滚动，
+   不会被居中裁掉开头（替代非 safe 的 justify-content:center）。 */
+.empty-state > :first-child { margin-top: auto; }
+.empty-state > :last-child { margin-bottom: auto; }
 .empty-card {
   max-width: 720px;
   width: 100%;
@@ -575,7 +574,7 @@
   text-align: center;
   position: relative;
 }
-.empty-card:only-child { grid-column: 1 / -1; justify-self: center; max-width: 560px; }
+.empty-card:only-child { max-width: 560px; }
 .empty-card .mobile-nav-trigger { position: absolute; top: 8px; left: 8px; }
 .brand-mark {
   display: inline-flex;
@@ -716,7 +715,6 @@
 .confirm-warning { color: var(--danger); font-size: var(--text-s); }
 
 @media (max-width: 1100px) {
-  .empty-state { grid-template-columns: minmax(0, 560px); }
   .empty-recent { max-width: none; }
   /* 单列后卡片与列表纵向相加，收紧一档以免 768 高度下必须滚动 */
   .empty-card { padding: 32px 28px; }

@@ -5,13 +5,16 @@ import type { SteeringQueueProps } from "../types";
 /** 运行队列条：按 kind 分组（下一轮纠偏 / 完成后续跑），仅展示 queued 条目，可逐条撤销。 */
 export function SteeringQueue({ items, onRemove }: SteeringQueueProps): ReactElement {
   const { t } = useI18n();
+  const groups = (["steer", "follow_up"] as const)
+    .map((kind) => ({ kind, entries: items.filter((item) => item.kind === kind && item.status === "queued") }))
+    .filter((group) => group.entries.length > 0);
   return (
     <div className="steering-queue">
       <b>{t("运行队列", "Run queue")}</b>
-      {(["steer", "follow_up"] as const).map((kind) => (
+      {groups.map(({ kind, entries }) => (
         <section key={kind}>
           <small>{kind === "steer" ? t("下一轮纠偏", "Next-turn steering") : t("完成后续跑", "Run after")}</small>
-          {items.filter((item) => item.kind === kind && item.status === "queued").map((item, index) => (
+          {entries.map((item, index) => (
             <div key={item.id} className="steering-queue-item">
               <span className="steering-queue-item-index">{index + 1}</span>
               <p className="steering-queue-item-content" title={item.content}>{item.content}</p>

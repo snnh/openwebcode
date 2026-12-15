@@ -1,6 +1,8 @@
 import type { ReactElement } from "react";
 import type { Session } from "../lib/contracts";
 import { useI18n } from "../i18n";
+import { formatRelativeTime } from "../lib/format";
+import { shortModelName } from "../lib/model-name";
 import { MobileNavTrigger } from "../workbench/Rail";
 
 export function EmptyState({ sessions, providers, onSelect, onCreate, onOpenSettings, onExample, onOpenNavMenu }: {
@@ -16,7 +18,7 @@ export function EmptyState({ sessions, providers, onSelect, onCreate, onOpenSett
   /** 移动端导航菜单触发（手机 ≤768px 渲染在卡片左上角；桌面端不渲染入口） */
   onOpenNavMenu?(): void;
 }): ReactElement {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const showGuide = providers !== undefined && providers.length === 0;
   const examples: Array<{ zh: string; en: string }> = [
     { zh: "解释这个仓库的结构", en: "Explain the structure of this repository" },
@@ -81,7 +83,7 @@ export function EmptyState({ sessions, providers, onSelect, onCreate, onOpenSett
           {sessions.slice(0, 5).map((session) => (
             <button key={session.id} className="recent-item" onClick={() => onSelect(session.id)}>
               <span className="session-title">{session.title}</span>
-              <span className="session-meta">{session.provider} · {session.model}</span>
+              <span className="session-meta">{formatRelativeTime(session.updatedAt, locale)} · {shortModelName(session.model)}</span>
             </button>
           ))}
         </div>
