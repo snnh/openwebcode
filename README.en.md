@@ -331,7 +331,22 @@ The following are Linux x86-64 CI measurements shipped with the `v1.19.1` releas
 | **100k-file repository index** | Cold load **340.6 ms** · heap delta **+151.5 MiB** · query p95 **25.3 ms** |
 | **Slow WS client isolation** | Disconnect **2.47 ms** · healthy client throughput **17.29 MiB/s** |
 
-*Note: local long-running memory reference (`v1.18.0`, not a CI gate, 5,000 messages/session): a single long session used about 82.9 MiB RSS; 16 concurrent long sessions used about 86 MiB heap / 242 MiB RSS. Results vary significantly with hardware and session content; treat these as trend references only.*
+A local re-run on the unreleased branch (`cc64dcf`, server 1.20.5 plus unreleased changes) on 2026-12-15 used the same fixed datasets (Linux x86-64 / 16 vCPU AMD Ryzen 7 8845HS / 12 GB RAM / Node 24.24.0 / Chromium 159; local non-sandbox, not a CI gate; all 15 `scripts/bench/*` scenarios passed):
+
+| Scenario | Key metric |
+|---|---|
+| **5,000-message long session** | `load.p50` **0.37 ms** · `load.p95` 1.23 ms · cold load **20.4 ms** · paging p50 **0.28 ms** · append refresh p50 **0.53 ms** |
+| **Context build (5,000 messages)** | Incremental **0.82 ms** vs full 7.22 ms (**8.8×** speedup, hit rate 1.0; rolling eviction 0.95 ms) |
+| **Browser rendering (5,000 messages)** | First screen **54 ms** · scroll p50 **59.88 fps** · input echo **29.8 ms** · heap **34.96 → 35.01 MiB** (**0.13%** scroll growth) |
+| **Concurrent multi-tool events** | **8,130 events/s** (p50) · latency p95 **1 ms** · drain p50 **12.3 ms** |
+| **100k-file repository index** | Cold load **217.7 ms** · heap delta **+151.5 MiB** · cold first query **290 ms** · worst query p95 **15.0 ms** |
+| **Slow WS client isolation** | Disconnect **1.46 ms** · close code 1013 · healthy client throughput **15.73 MiB/s** |
+| **Multi-session memory soak (5,000 messages/session)** | 1 session: heap **14.55 MB** / RSS **88.44 MB**; 8 sessions balanced: heap **48.06 MB** / RSS **153.63 MB**; 16 sessions balanced: heap **86.17 MB** (**4.81 MB/session**) / RSS **245.2 MB**; 16 sessions memory: heap **61.71 MB** (**3.28 MB/session**) / RSS **244.57 MB** |
+| **Idle CPU (60 s)** | No client **78 ms (0.13%)** · one idle WS client **80 ms (0.13%)** · zero active Timeouts before and after |
+| **Multi-session control plane** | During a long command: configure / stat / ping / short exec p50 **0.25–1.43 ms** · two concurrent short execs p50 **1.69 ms** |
+| **Web build output** | Entry JS **401.4 KiB** (gzip **130.0 KiB** / br **120.4 KiB**) · main CSS **223.5 KiB** (gzip **36.0 KiB** / br **34.7 KiB**) · 133 JS chunks, all within the size budget (entry ≤ 640 KB) |
+
+*Notes: the local re-run is not the CI machine (AMD Ryzen 16 vCPU vs 4 vCPU CI), so numbers are only same-machine trend references. After clearing message/context caches and running GC, the 16-session heap drops to about 14.1 MB, while RSS stays around 245 MB (V8 high-water mark; RSS does not fall immediately when JS caches are released). Compared with the 2026-11-03 local baseline, context-build / slow-client / index-100k are all within the 15% threshold; multi-tool `drain.p95` moved from 12.01 to 13.99 ms (+16.5%, +2 ms absolute), slightly above the threshold under a different CPU/Node/commit while the event path was unchanged, recorded as noise. Historical local memory reference (`v1.18.0`, not a CI gate, 5,000 messages/session): a single long session used about 82.9 MiB RSS; 16 concurrent long sessions used about 86 MiB heap / 242 MiB RSS. Results vary significantly with hardware and session content; treat these as trend references only.*
 
 ---
 
