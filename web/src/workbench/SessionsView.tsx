@@ -373,7 +373,11 @@ export function SessionsView({ sessions, currentId, agentStates: agentStatesProp
           onBlur={() => commitRename(session)}
           onKeyDown={(event) => {
             if (event.key === "Enter") commitRename(session);
-            if (event.key === "Escape") setRenamingId(undefined);
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              setRenamingId(undefined);
+            }
           }}
         />
       ) : (
@@ -617,6 +621,8 @@ export function SessionsView({ sessions, currentId, agentStates: agentStatesProp
               onBlur={() => { if (!filter) setSearchOpen(false); }}
               onKeyDown={(event) => {
                 if (event.key !== "Escape") return;
+                event.preventDefault();
+                event.stopPropagation();
                 if (filter) setFilter("");
                 else closeSearch();
               }}
@@ -732,7 +738,11 @@ export function SessionsView({ sessions, currentId, agentStates: agentStatesProp
                 onBlur={() => renameGroup(group.name, groupDraft)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter") renameGroup(group.name, groupDraft);
-                  if (event.key === "Escape") setRenamingGroup(undefined);
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setRenamingGroup(undefined);
+                  }
                 }}
               />
             ) : (

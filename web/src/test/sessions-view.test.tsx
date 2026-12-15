@@ -46,7 +46,7 @@ describe("SessionsView 列表与选中", () => {
     const search = screen.getByRole("textbox", { name: "搜索会话" });
     fireEvent.change(search, { target: { value: "openai" } }); expect(screen.queryByText("修 bug")).not.toBeInTheDocument();
     fireEvent.change(search, { target: { value: "不存在" } }); expect(screen.getByText("无匹配会话")).toBeInTheDocument();
-    fireEvent.keyDown(search, { key: "Escape" }); expect(screen.getByText("修 bug")).toBeInTheDocument();
+    expect(fireEvent.keyDown(search, { key: "Escape" })).toBe(false); expect(screen.getByText("修 bug")).toBeInTheDocument();
   });
   it("生产路径无 props 时从 sessionStore 合并读取运行/待回答状态", async () => {
     sessionStore.set({ agentStates: { a: "streaming" }, attention: { a: { permissions: 1, interactions: 0 } } });

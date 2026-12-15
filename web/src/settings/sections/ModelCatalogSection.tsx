@@ -69,6 +69,12 @@ export function ModelCatalogSection(): ReactElement {
     // 表单外按 Esc 同样取消编辑，并阻止事件继续关闭设置对话框
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== "Escape") return;
+      // 编辑态可能有删除确认等嵌套对话框：Esc 先交给内层（原生 dialog cancel），不能抢走。
+      const target = event.target instanceof Element ? event.target : null;
+      const ownerDialog = target?.closest("dialog") ?? null;
+      const settingsDialog = target?.closest("dialog.settings-dialog") ?? null;
+      if (ownerDialog && ownerDialog !== settingsDialog) return;
+      if (document.querySelector("dialog.confirm-dialog[open]")) return;
       event.preventDefault();
       event.stopPropagation();
       setEditing(null);

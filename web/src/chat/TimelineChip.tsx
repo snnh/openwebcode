@@ -16,6 +16,7 @@ export function TimelineChip({ tree, decimals = 2, onOpen }: {
 }): ReactElement {
   const { t } = useI18n();
   const detailsRef = useRef<HTMLDetailsElement>(null);
+  const summaryRef = useRef<HTMLElement>(null);
   const [expanded, setExpanded] = useState(false);
   const progress = measureTimelineTree(tree.tasks);
   const leaves = timelineOpenLeaves(tree);
@@ -38,6 +39,7 @@ export function TimelineChip({ tree, decimals = 2, onOpen }: {
       event.preventDefault();
       event.stopPropagation();
       close();
+      summaryRef.current?.focus({ preventScroll: true });
     };
     document.addEventListener("pointerdown", onPointer);
     document.addEventListener("keydown", onKey, true);
@@ -59,6 +61,7 @@ export function TimelineChip({ tree, decimals = 2, onOpen }: {
       onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
       <summary
+        ref={summaryRef}
         aria-label={t(`时间线：${tree.title}，完成 ${percent}`, `Timeline: ${tree.title}, ${percent} complete`)}
         title={t("查看任务树进度摘要", "View task tree progress summary")}
       >
