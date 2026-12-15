@@ -95,7 +95,9 @@ describe("IndexManager watch 定向增量刷新（P7）", () => {
     const { cwd, core, manager } = await fixture(seed);
     try {
       await manager.rebuild("s1", cwd);
-      await vi.waitFor(() => expect(core.scanCalls).toBe(1), { timeout: 3_000 });
+      // 等重建真正落定再改文件/推 watch 事件，避免把重建期修改误当实时 watch 刷新。
+      await vi.waitFor(async () => expect((await manager.status("s1", cwd)).status).toBe("fresh"), { timeout: 3_000 });
+      expect(core.scanCalls).toBe(1);
       for (let index = 0; index < 140; index += 1) {
         core.files.set(`f${index}.ts`, { size: 20, modifiedMs: 2000 });
         core.symbols.set(`f${index}.ts`, [symbol(`new${index}`)]);
