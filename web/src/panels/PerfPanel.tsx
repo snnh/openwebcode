@@ -171,7 +171,7 @@ export function PerfPanel({ sessionId }: { sessionId?: string | undefined }): Re
   return (
     <div className="inspector-body perf-panel">
       <div className="panel-head perf-panel-head">
-        <h2>{t("性能", "Performance")}</h2>
+        <h2 className="sr-only">{t("性能", "Performance")}</h2>
         <div className="perf-head-actions">
           <ModeSwitch mode={mode} onChange={(next) => modeMutation.mutate(next)} t={t} />
           <button
@@ -300,7 +300,7 @@ export function PerfPanel({ sessionId }: { sessionId?: string | undefined }): Re
             ) : null}
           </>
         ) : (
-          <p className="muted-empty panel-empty">{t("加载中…", "Loading…")}</p>
+          <span className="panel-state-loading" role="status"><span className="panel-state-spinner" aria-hidden />{t("加载中…", "Loading…")}</span>
         )}
       </details>
 

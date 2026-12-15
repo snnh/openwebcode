@@ -1,6 +1,7 @@
 import { useMemo, useState, type ReactElement } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { Icon } from "../components/Icon";
 import type { AgentInfo, LiveSubagentRun } from "../lib/contracts";
 import { deriveSubagentRunsFromMessages, filterHiddenSubagentRuns, filterSubagentRunsByStatus, mergeSubagentRuns, snippet } from "../lib/subagent-runs";
 import { SubagentRoleBadge, SubagentRunStats, SubagentStatusChip, SubagentTranscriptDetails } from "../chat/SubagentRunCard";
@@ -158,9 +159,10 @@ export function SubagentsPanel({ sessionId }: { sessionId?: string | undefined }
 
   if (!sessionId) {
     return (
-      <p className="muted-empty panel-empty subagents-panel-empty">
-        {t(EMPTY_MESSAGE, "No subagent runs yet — the agent can spawn subagents via subagent / spawn_swarm while running.")}
-      </p>
+      <div className="panel-state subagents-panel-empty">
+        <span className="panel-state-icon"><Icon name="git" size={18} /></span>
+        <p className="panel-state-desc">{t(EMPTY_MESSAGE, "No subagent runs yet — the agent can spawn subagents via subagent / spawn_swarm while running.")}</p>
+      </div>
     );
   }
 
@@ -185,9 +187,10 @@ export function SubagentsPanel({ sessionId }: { sessionId?: string | undefined }
         </div>
       )}
       {groups.length === 0 && (
-        <p className="muted-empty panel-empty subagents-panel-empty">
-          {t(EMPTY_MESSAGE, "No subagent runs yet — the agent can spawn subagents via subagent / spawn_swarm while running.")}
-        </p>
+        <div className="panel-state">
+          <span className="panel-state-icon"><Icon name="git" size={18} /></span>
+          <p className="panel-state-desc">{t(EMPTY_MESSAGE, "No subagent runs yet — the agent can spawn subagents via subagent / spawn_swarm while running.")}</p>
+        </div>
       )}
       {groups.map((group) => {
         if (!group.swarm) {

@@ -1192,7 +1192,7 @@ export function DshSyncPanel(): ReactElement {
     <div className="inspector-body dsh-sync-panel">
       <div className="panel-head">
         <div>
-          <h2>{t("dsh 同步", "dsh Sync")}</h2>
+          <h2 className="sr-only">{t("dsh 同步", "dsh Sync")}</h2>
           <p className="muted-empty">{t("与 dsh（DeepSeek Harness）数据目录手动同步：模型配置双向差异预览，会话从 dsh 按工作目录分组导入、或导出为 dsh 新会话。", "Manual sync with the dsh (DeepSeek Harness) data directory: two-way diff for model configuration, batch import of sessions grouped by working directory, or export owc sessions as new dsh sessions.")}</p>
         </div>
         <button className="btn small" disabled={statusQuery.isFetching} onClick={() => void statusQuery.refetch()}>

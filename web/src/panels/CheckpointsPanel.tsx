@@ -56,7 +56,7 @@ export function CheckpointsPanel({ sessionId, running }: {
     else if (activeRect.bottom > treeRect.bottom) tree.scrollTop += activeRect.bottom - treeRect.bottom + 4;
   }, [activeLeafId, treeEntryCount]);
 
-  if (!sessionId) return <div className="inspector-body"><p className="muted-empty panel-empty">{t("选择会话以查看检查点。", "Select a session to view checkpoints.")}</p></div>;
+  if (!sessionId) return <div className="inspector-body"><div className="panel-state"><span className="panel-state-icon"><Icon name="history" size={18} /></span><p className="panel-state-title">{t("选择会话以查看检查点", "Select a session to view checkpoints")}</p></div></div>;
 
   const roleLabel = (role: "user" | "assistant" | "tool"): string =>
     role === "user" ? t("你", "You") : role === "assistant" ? t("助手", "Assistant") : t("工具", "Tool");
@@ -90,10 +90,10 @@ export function CheckpointsPanel({ sessionId, running }: {
 
   return (
     <div className="inspector-body">
-      <div className="panel-head">
-        <h2>{t("检查点与会话树", "Checkpoints & conversation tree")}</h2>
+      <div className="panel-head panel-head-actions-only">
+        <h2 className="sr-only">{t("检查点", "Checkpoints")}</h2>
         <button
-          className="btn small"
+          className="btn small primary"
           disabled={running}
           title={running ? t("运行中无法创建检查点", "Cannot create a checkpoint while running") : t("以当前状态创建检查点", "Create a checkpoint from the current state")}
           onClick={() => {
@@ -102,7 +102,7 @@ export function CheckpointsPanel({ sessionId, running }: {
               .catch((error: unknown) => ui.notify(error instanceof Error ? error.message : t("创建检查点失败", "Could not create checkpoint"), "error"));
           }}
         >
-          <Icon name="plus" size={12} /> {t("新建", "New")}
+          <Icon name="plus" size={13} /> {t("创建检查点", "Create checkpoint")}
         </button>
       </div>
       {timeline.data && (
@@ -156,8 +156,14 @@ export function CheckpointsPanel({ sessionId, running }: {
       {capability.data?.backend === "overlayfs" && (
         <p className="muted-empty panel-empty">{t("源目录只读：改动在 merged 视图中进行，需在文件面板确认后手动同步回源。", "The source directory is read-only: changes live in the merged view and must be synced back manually from the Files panel.")}</p>
       )}
-      {checkpoints.isPending && <p className="muted-empty panel-empty">{t("加载中…", "Loading…")}</p>}
-      {checkpoints.data && checkpoints.data.length === 0 && <p className="muted-empty panel-empty">{t("暂无检查点。", "No checkpoints yet.")}</p>}
+      {checkpoints.isPending && <div className="panel-state" role="status"><span className="panel-state-loading"><span className="panel-state-spinner" aria-hidden />{t("加载中…", "Loading…")}</span></div>}
+      {checkpoints.data && checkpoints.data.length === 0 && (
+        <div className="panel-state">
+          <span className="panel-state-icon"><Icon name="history" size={18} /></span>
+          <p className="panel-state-title">{t("暂无检查点", "No checkpoints yet")}</p>
+          <p className="panel-state-desc">{t("创建检查点后，可在会话树中回滚文件或切换到任意节点。", "Create a checkpoint to roll back files or switch to any node in the conversation tree.")}</p>
+        </div>
+      )}
       {checkpoints.data?.map((checkpoint) => (
         <div className="checkpoint" key={checkpoint.id}>
           <button

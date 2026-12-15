@@ -28,7 +28,7 @@ const PRIMARY_TABS: BottomTab[] = ["context", "taskTimeline", "cost"];
 
 const TAB_META: Record<BottomTab, { zh: string; en: string; icon: IconName }> = {
   context: { zh: "上下文", en: "Context", icon: "layers" },
-  taskTimeline: { zh: "时间线", en: "Timeline", icon: "list" },
+  taskTimeline: { zh: "时间线", en: "Timeline", icon: "timeline" },
   timeline: { zh: "检查点", en: "Checkpoints", icon: "history" },
   cost: { zh: "成本", en: "Cost", icon: "chart" },
   subagents: { zh: "子代理", en: "Subagents", icon: "git" },
@@ -182,7 +182,7 @@ export function BottomPanel({ sessionId, agentState, mobile = false }: BottomPan
       aria-pressed={tab === item && bottomOpen}
       onClick={() => selectTab(item)}
     >
-      <Icon name={TAB_META[item].icon} size={13} />
+      <Icon name={TAB_META[item].icon} size={14} />
       {t(TAB_META[item].zh, TAB_META[item].en)}
     </button>
   ));
@@ -212,7 +212,7 @@ export function BottomPanel({ sessionId, agentState, mobile = false }: BottomPan
             title={t(TAB_META[item].zh, TAB_META[item].en)}
             onClick={() => selectTab(item)}
           >
-            <Icon name={TAB_META[item].icon} size={13} />
+            <Icon name={TAB_META[item].icon} size={14} />
             <span className="panel-tab-label">{t(TAB_META[item].zh, TAB_META[item].en)}</span>
           </button>
         ))}
@@ -224,7 +224,7 @@ export function BottomPanel({ sessionId, agentState, mobile = false }: BottomPan
             title={showSecondary ? t("收起更多面板标签", "Collapse more panel tabs") : t("更多面板标签（子代理 / 沙盒 / 性能）", "More panel tabs (Subagents / Sandbox / Perf)")}
             onClick={() => setTabsExpanded((value) => !value)}
           >
-            <Icon name="more" size={13} />
+            <Icon name="more" size={14} />
           </button>
         )}
         </div>

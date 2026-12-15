@@ -379,6 +379,7 @@ export function TimelinePanel({ sessionId, running, decimals = 2 }: {
   const [reporting, setReporting] = useState(false);
   const [highlightReportId, setHighlightReportId] = useState<string>();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const moreRef = useRef<HTMLDetailsElement>(null);
   const reportsRef = useRef<HTMLElement>(null);
   const newTreeBtnRef = useRef<HTMLButtonElement>(null);
   const addTaskBtnRef = useRef<HTMLButtonElement>(null);
@@ -413,6 +414,27 @@ export function TimelinePanel({ sessionId, running, decimals = 2 }: {
     setEditingTree(false);
     setHighlightReportId(undefined);
   }, [activeTree?.id]);
+
+  useEffect(() => {
+    const details = moreRef.current;
+    if (!details) return;
+    const close = (): void => { details.open = false; };
+    const onPointer = (event: PointerEvent): void => {
+      if (details.open && event.target instanceof Node && !details.contains(event.target)) close();
+    };
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape" || !details.open) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, []);
 
   const closeCreating = (): void => {
     setCreating(false);
@@ -746,38 +768,80 @@ export function TimelinePanel({ sessionId, running, decimals = 2 }: {
 
   return (
     <div className="inspector-body plan-timeline-panel">
-      <div className="panel-head">
-        <h2>{t("时间线", "Timeline")}{running && <span className="pill small accent">{t("运行中", "Running")}</span>}</h2>
-        <div className="plan-timeline-head-actions">
-          <button ref={newTreeBtnRef} type="button" className="btn small" onClick={() => { if (creating) closeCreating(); else setCreating(true); }} disabled={busy}>
-            <Icon name="plus" size={12} /> {t("新建", "New")}
-          </button>
-          {activeTree && (
-            <button ref={addTaskBtnRef} type="button" className="btn small" onClick={() => { if (addingTask) cancelAddTask(); else setAddingTask(true); }} disabled={busy}>
-              <Icon name="plus" size={12} /> {t("任务", "Task")}
+      {timeline.data && timeline.data.trees.length > 0 && (
+        <div className="panel-head plan-timeline-head">
+          <h2 className="sr-only">{t("时间线", "Timeline")}</h2>
+          <div className="plan-timeline-toolbar">
+            <label className="plan-timeline-tree-select">
+              <span className="sr-only">{t("任务树", "Task tree")}</span>
+              <select
+                className="input"
+                value={activeTree?.id ?? ""}
+                disabled={busy}
+                onChange={(event) => { if (event.target.value) void action({ action: "select", treeId: event.target.value }); }}
+              >
+                {timeline.data.trees.map((tree) => <option key={tree.id} value={tree.id}>{tree.title}</option>)}
+              </select>
+            </label>
+            {running && <span className="pill small accent">{t("运行中", "Running")}</span>}
+            {activeTree?.lastTaskUpdate && (
+              <span className="plan-timeline-updated" title={timelineDateTime(activeTree.lastTaskUpdate, locale, t)}>
+                {t("更新于", "Updated")} {timelineRelativeTime(activeTree.lastTaskUpdate, locale, t)}
+              </span>
+            )}
+            {retiredCount > 0 && (
+              <button type="button" className="btn small ghost plan-timeline-retired-toggle" onClick={() => setShowRetired((value) => !value)}>
+                <Icon name={showRetired ? "x" : "history"} size={12} /> {showRetired ? t("隐藏已移除", "Hide retired") : t(`显示已移除（${retiredCount}）`, `Show retired (${retiredCount})`)}
+              </button>
+            )}
+          </div>
+          <div className="plan-timeline-head-actions">
+            <button ref={newTreeBtnRef} type="button" className="btn small ghost" onClick={() => { if (creating) closeCreating(); else setCreating(true); }} disabled={busy} aria-label={t("新建任务树", "New task tree")} title={t("新建任务树", "New task tree")}>
+              <Icon name="plus" size={12} /> {t("新建", "New")}
             </button>
-          )}
-          {activeTree && activeTree.tasks.some((task) => task.status !== "retired") && (
-            <button
-              type="button"
-              className="btn small"
-              onClick={() => void generateReport()}
-              disabled={busy || reporting || reportBlocked}
-              title={reportBlocked
-                ? t("请先在「模型选择」中配置快速模型", "Configure a fast model in Model selection first")
-                : t("用快速模型生成进度报告", "Generate a progress report with the fast model")}
-              aria-busy={reporting || undefined}
-            >
-              {reporting ? <span className="plan-timeline-spinner" aria-hidden /> : <Icon name="file" size={12} />} {reporting ? t("生成中…", "Generating…") : t("报告", "Report")}
-            </button>
-          )}
-          {activeTree && (
-            <button type="button" className="btn small danger-outline" onClick={remove} disabled={busy} title={t("删除当前任务树", "Delete the current task tree")} aria-label={t("删除当前任务树", "Delete the current task tree")}>
-              <Icon name="trash" size={12} />
-            </button>
-          )}
+            {activeTree && (
+              <button ref={addTaskBtnRef} type="button" className="btn small ghost" onClick={() => { if (addingTask) cancelAddTask(); else setAddingTask(true); }} disabled={busy} title={t("新建任务", "New task")}>
+                <Icon name="plus" size={12} /> {t("任务", "Task")}
+              </button>
+            )}
+            {activeTree && activeTree.tasks.some((task) => task.status !== "retired") && (
+              <button
+                type="button"
+                className="btn small ghost"
+                onClick={() => void generateReport()}
+                disabled={busy || reporting || reportBlocked}
+                title={reportBlocked
+                  ? t("请先在「模型选择」中配置快速模型", "Configure a fast model in Model selection first")
+                  : t("用快速模型生成进度报告", "Generate a progress report with the fast model")}
+                aria-busy={reporting || undefined}
+              >
+                {reporting ? <span className="plan-timeline-spinner" aria-hidden /> : <Icon name="file" size={12} />} {reporting ? t("生成中…", "Generating…") : t("报告", "Report")}
+              </button>
+            )}
+            {activeTree && (
+              <details className="plan-timeline-more" ref={moreRef}>
+                <summary className="btn small ghost plan-timeline-more-trigger" aria-label={t("更多时间线操作", "More timeline actions")} title={t("导出、导入或删除任务树", "Export, import, or delete the task tree")}>
+                  <Icon name="more" size={14} />
+                </summary>
+                <div className="plan-timeline-more-menu">
+                  <button type="button" className="plan-timeline-menu-item" onClick={() => { if (moreRef.current) moreRef.current.open = false; void exportTimeline(); }} disabled={busy || !timeline.data}>
+                    <Icon name="download" size={13} /> {t("导出完整时间线", "Export Timeline JSON")}
+                  </button>
+                  <button type="button" className="plan-timeline-menu-item" onClick={() => { if (moreRef.current) moreRef.current.open = false; fileInputRef.current?.click(); }} disabled={busy || running || !timeline.data} title={running ? t("运行结束后才能导入", "Stop the run before importing") : t("导入时间线 JSON", "Import Timeline JSON")} aria-describedby={running ? "timeline-import-hint" : undefined}>
+                    <Icon name="upload" size={13} /> {t("导入时间线", "Import Timeline JSON")}
+                  </button>
+                  {running && <span id="timeline-import-hint" className="plan-timeline-import-hint">{t("运行结束后才能导入", "Stop the run before importing")}</span>}
+                  <span className="plan-timeline-menu-sep" aria-hidden />
+                  <button type="button" className="plan-timeline-menu-item danger" onClick={() => { if (moreRef.current) moreRef.current.open = false; remove(); }} disabled={busy} aria-label={t("删除当前任务树", "Delete the current task tree")}>
+                    <Icon name="trash" size={13} /> {t("删除任务树", "Delete task tree")}
+                  </button>
+                </div>
+              </details>
+            )}
+          </div>
+          <input ref={fileInputRef} className="sr-only" type="file" accept=".json,application/json" onChange={(event) => { void onImportFile(event); }} />
         </div>
-      </div>
+      )}
 
       {creating && (
         <form className="plan-timeline-create" onSubmit={create} onKeyDown={(event) => formEscape(event, closeCreating)}>
@@ -790,46 +854,8 @@ export function TimelinePanel({ sessionId, running, decimals = 2 }: {
             autoFocus
           />
           <button type="submit" className="btn small primary" disabled={busy || !title.trim()}>{t("创建", "Create")}</button>
-          <button type="button" className="btn small" onClick={closeCreating} disabled={busy}>{t("取消", "Cancel")}</button>
+          <button type="button" className="btn small ghost" onClick={closeCreating} disabled={busy}>{t("取消", "Cancel")}</button>
         </form>
-      )}
-
-      {timeline.data && timeline.data.trees.length > 0 && (
-        <div className="plan-timeline-toolbar">
-          <label>
-            <span>{t("任务树", "Task tree")}</span>
-            <select
-              className="input"
-              value={activeTree?.id ?? ""}
-              disabled={busy}
-              onChange={(event) => { if (event.target.value) void action({ action: "select", treeId: event.target.value }); }}
-            >
-              {timeline.data.trees.map((tree) => <option key={tree.id} value={tree.id}>{tree.title}</option>)}
-            </select>
-          </label>
-          {activeTree?.lastTaskUpdate && (
-            <span className="plan-timeline-updated" title={timelineDateTime(activeTree.lastTaskUpdate, locale, t)}>
-              {t("更新于", "Updated")} {timelineRelativeTime(activeTree.lastTaskUpdate, locale, t)}
-            </span>
-          )}
-        </div>
-      )}
-
-      <div className="plan-timeline-data-actions">
-        <button type="button" className="btn small" onClick={() => { void exportTimeline(); }} disabled={busy || !timeline.data} title={t("导出完整时间线 JSON", "Export full Timeline JSON")}>
-          <Icon name="download" size={12} /> {t("导出", "Export")}
-        </button>
-        <button type="button" className="btn small" onClick={() => fileInputRef.current?.click()} disabled={busy || running || !timeline.data} title={running ? t("运行结束后才能导入", "Stop the run before importing") : t("导入时间线 JSON", "Import Timeline JSON")} aria-describedby={running ? "timeline-import-hint" : undefined}>
-          <Icon name="upload" size={12} /> {t("导入", "Import")}
-        </button>
-        <input ref={fileInputRef} className="sr-only" type="file" accept=".json,application/json" onChange={(event) => { void onImportFile(event); }} />
-        {running && <span id="timeline-import-hint" className="plan-timeline-import-hint">{t("运行结束后才能导入", "Stop the run before importing")}</span>}
-      </div>
-
-      {retiredCount > 0 && (
-        <button type="button" className="btn small plan-timeline-retired-toggle" onClick={() => setShowRetired((value) => !value)}>
-          <Icon name={showRetired ? "x" : "history"} size={12} /> {showRetired ? t("隐藏已移除", "Hide retired") : t(`显示已移除（${retiredCount}）`, `Show retired (${retiredCount})`)}
-        </button>
       )}
 
       {addingTask && activeTree && (
@@ -842,11 +868,18 @@ export function TimelinePanel({ sessionId, running, decimals = 2 }: {
         />
       )}
 
-      {timeline.isPending && <p className="muted-empty panel-empty">{t("加载中…", "Loading…")}</p>}
+      {timeline.isPending && (
+        <div className="panel-state" role="status">
+          <span className="panel-state-loading"><span className="panel-state-spinner" aria-hidden />{t("加载中…", "Loading…")}</span>
+        </div>
+      )}
       {timeline.isError && (
-        <div className="panel-error" role="alert">
-          <span>{t("无法加载时间线。", "Could not load Timeline.")}</span>
-          <button type="button" className="btn small" onClick={() => { void timeline.refetch(); }}>{t("重试", "Retry")}</button>
+        <div className="panel-state" role="alert">
+          <span className="panel-state-icon danger"><Icon name="alert" size={18} /></span>
+          <p className="panel-state-title">{t("无法加载时间线", "Could not load Timeline")}</p>
+          <div className="panel-state-actions">
+            <button type="button" className="btn small" onClick={() => { void timeline.refetch(); }}>{t("重试", "Retry")}</button>
+          </div>
         </div>
       )}
 
@@ -929,11 +962,14 @@ export function TimelinePanel({ sessionId, running, decimals = 2 }: {
             ))}
           </section>
         </>
-      ) : timeline.data && (
-        <div className="plan-timeline-empty">
-          <Icon name="list" size={20} />
-          <p>{t("还没有任务树。开始一个多步骤任务，或手动创建一棵树。", "No task tree yet. Start a multi-step task, or create a tree manually.")}</p>
-          <button type="button" className="btn small primary" onClick={() => setCreating(true)}>{t("新建任务树", "New task tree")}</button>
+      ) : timeline.data && !creating && (
+        <div className="panel-state plan-timeline-empty">
+          <span className="panel-state-icon"><Icon name="list" size={20} /></span>
+          <h3 className="panel-state-title">{t("还没有任务树", "No task tree yet")}</h3>
+          <p className="panel-state-desc">{t("开始一个多步骤任务，或手动创建一棵树来跟踪进度。", "Start a multi-step task, or create a tree manually to track progress.")}</p>
+          <div className="panel-state-actions">
+            <button type="button" className="btn primary" onClick={() => setCreating(true)}>{t("新建任务树", "New task tree")}</button>
+          </div>
         </div>
       )}
       {confirm.dialogElement}

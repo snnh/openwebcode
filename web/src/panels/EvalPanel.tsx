@@ -96,7 +96,7 @@ export function EvalPanel(): ReactElement {
     <div className="inspector-body eval-panel">
       <div className="panel-head">
         <div>
-          <h2>{t("评测", "Evaluation")}</h2>
+          <h2 className="sr-only">{t("评测", "Evaluation")}</h2>
           <p className="muted-empty panel-empty">{t("在隔离工作区中用固定 mock provider 回放任务。", "Replay tasks with fixed mock providers in isolated workspaces.")}</p>
         </div>
         <button className="btn primary" disabled={running || selected.size === 0} onClick={() => void run()}>

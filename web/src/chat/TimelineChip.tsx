@@ -65,7 +65,7 @@ export function TimelineChip({ tree, decimals = 2, onOpen }: {
         aria-label={t(`时间线：${tree.title}，完成 ${percent}`, `Timeline: ${tree.title}, ${percent} complete`)}
         title={t("查看任务树进度摘要", "View task tree progress summary")}
       >
-        <Icon name="list" size={12} />
+        <Icon name="timeline" size={13} />
         <span className="timeline-chip-label">{t("时间线", "Timeline")} · {percent}</span>
         <span className="timeline-chip-bar" aria-hidden>
           <i className="timeline-seg-done" style={{ width: `${progress.parts.done * 100}%` }} />

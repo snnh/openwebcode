@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { Icon } from "../components/Icon";
 import type { CostReport, ReportMetrics } from "../lib/contracts";
 import { formatCurrency, formatTokens, formatTokensShort } from "../lib/format";
 import { useI18n } from "../i18n";
@@ -211,7 +212,7 @@ export function CostPanel(): ReactElement {
   const dayRange = useMemo(() => ({ from: dayPager.from, to: dayPager.to }), [dayPager.from, dayPager.to]);
   const sessionRange = useMemo(() => ({ from: sessionPager.from, to: sessionPager.to }), [sessionPager.from, sessionPager.to]);
 
-  if (report.isPending) return <div className="inspector-body"><p className="muted-empty panel-empty">{t("加载成本报表…", "Loading cost report…")}</p></div>;
+  if (report.isPending) return <div className="inspector-body"><div className="panel-state" role="status"><span className="panel-state-loading"><span className="panel-state-spinner" aria-hidden />{t("加载成本报表…", "Loading cost report…")}</span></div></div>;
   if (report.isError) {
     return <div className="inspector-body"><p className="panel-error" role="alert">{t("成本报表加载失败：", "Could not load cost report: ")}{report.error.message}</p></div>;
   }
@@ -234,7 +235,11 @@ export function CostPanel(): ReactElement {
         ))}
       </div>
       {data.totals.runs === 0 ? (
-        <p className="muted-empty panel-empty">{t("所选范围内还没有模型调用记录。", "There are no model calls in the selected range.")}</p>
+        <div className="panel-state">
+          <span className="panel-state-icon"><Icon name="chart" size={18} /></span>
+          <p className="panel-state-title">{t("还没有模型调用记录", "No model calls yet")}</p>
+          <p className="panel-state-desc">{t("换一个时间范围，或先发起一次对话。", "Try another time range, or start a conversation first.")}</p>
+        </div>
       ) : (
         <>
           <div className="cost-cards">

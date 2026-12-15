@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactElement } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { Icon } from "../components/Icon";
 import type { ContextTokenUsage, ContextUsage, ContextView } from "../lib/contracts";
 import { cacheHitRate, cacheTone, estimateReusablePrefixTokens, formatCacheTitle, formatPrefixReuseTitle, prefixReuseRate, prefixReuseTone } from "../lib/cache-stats";
 import { deriveWindowInfo, windowLevel, windowUtilization, compactionThresholdPercent, type ContextWindowInfo } from "../lib/context-window";
@@ -357,9 +358,9 @@ export function ContextPanel({ sessionId, running }: {
   const latestUsage = useStore(sessionStore, (state) => (sessionId ? state.usages[sessionId] : undefined));
   const previousUsage = useStore(sessionStore, (state) => (sessionId ? state.previousUsages[sessionId] : undefined));
 
-  if (!sessionId) return <div className="inspector-body"><p className="muted-empty panel-empty">{t("选择会话以查看上下文。", "Select a session to view context.")}</p></div>;
-  if (context.isPending) return <div className="inspector-body"><p className="muted-empty panel-empty">{t("加载中…", "Loading…")}</p></div>;
-  if (context.isError || !context.data) return <div className="inspector-body"><p className="muted-empty panel-empty">{t("暂无用量数据。", "No usage data available.")}</p></div>;
+  if (!sessionId) return <div className="inspector-body"><div className="panel-state"><span className="panel-state-icon"><Icon name="layers" size={18} /></span><p className="panel-state-title">{t("选择会话以查看上下文", "Select a session to view context")}</p><p className="panel-state-desc">{t("打开一个会话后，这里会显示窗口水位、token 用量与成本明细。", "Open a session to see window usage, token counts, and cost details.")}</p></div></div>;
+  if (context.isPending) return <div className="inspector-body"><div className="panel-state" role="status"><span className="panel-state-loading"><span className="panel-state-spinner" aria-hidden />{t("加载中…", "Loading…")}</span></div></div>;
+  if (context.isError || !context.data) return <div className="inspector-body"><div className="panel-state"><span className="panel-state-icon"><Icon name="layers" size={18} /></span><p className="panel-state-title">{t("暂无用量数据", "No usage data available")}</p></div></div>;
 
   const detail = session.data;
   const summarize = (messageId: string): string => messageSummary(detail?.messages, messageId, t);

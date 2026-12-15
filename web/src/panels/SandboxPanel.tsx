@@ -1,6 +1,7 @@
 import type { ReactElement } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { Icon } from "../components/Icon";
 import type { SandboxCapability, SandboxMode } from "../lib/contracts";
 import { qk, useSessionQuery } from "../app/queries";
 import { useI18n } from "../i18n";
@@ -77,8 +78,8 @@ export function SandboxPanel({ sessionId }: { sessionId?: string | undefined }):
     staleTime: 30_000,
     enabled: Boolean(session?.sandbox),
   });
-  if (!sessionId || !session) return <div className="inspector-body"><p className="muted-empty panel-empty">{t("选择会话以查看沙盒策略。", "Select a session to view its sandbox policy.")}</p></div>;
-  if (!session.sandbox) return <div className="inspector-body"><p className="muted-empty panel-empty">{t("未配置沙盒策略。", "No sandbox policy is configured.")}</p></div>;
+  if (!sessionId || !session) return <div className="inspector-body"><div className="panel-state"><span className="panel-state-icon"><Icon name="shield" size={18} /></span><p className="panel-state-title">{t("选择会话以查看沙盒策略", "Select a session to view its sandbox policy")}</p></div></div>;
+  if (!session.sandbox) return <div className="inspector-body"><div className="panel-state"><span className="panel-state-icon"><Icon name="shield" size={18} /></span><p className="panel-state-title">{t("未配置沙盒策略", "No sandbox policy is configured")}</p></div></div>;
   const { sandbox } = session;
   const enabled = (session.sandboxMode ?? "appcontainer") !== "off" && sandbox.enabled;
   const isWindows = sandboxCaps.data?.platform === undefined || sandboxCaps.data.platform === "win32";
@@ -93,7 +94,7 @@ export function SandboxPanel({ sessionId }: { sessionId?: string | undefined }):
   const dropped = effective?.dropped ?? [];
   return (
     <div className="inspector-body">
-      <h2>{t("沙盒策略", "Sandbox policy")}</h2>
+      <h2 className="sr-only">{t("沙盒策略", "Sandbox policy")}</h2>
       <dl>
         <dt>{t("模式", "Mode")}</dt>
         <dd>{t(...SANDBOX_MODE_LABELS[displayMode])}{session.kind === "local" && <span className="muted-empty"> · {enabled ? t("本机会话：命令在沙盒内执行，凭据按下方开关只读挂载", "local session: commands run inside the sandbox; credentials are mounted read-only per the toggles below") : t("本机会话：命令直接在本机执行，HOME 外文件路径需逐个允许", "local session: commands run directly on the host; file paths outside HOME require per-path approval")}</span>}</dd>
