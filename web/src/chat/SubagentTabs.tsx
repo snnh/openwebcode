@@ -5,7 +5,7 @@
  * - SubagentTabView：按标签 toolCallId 过滤出该次 spawn 调用的运行组；组内可逐成员切换，
  *   当前成员以 SubagentThread 渲染与主对话同款的消息流（任务/正文/思考/工具调用/工具结果）。
  */
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
 import type { LiveSubagentRun, TimelineTree, TodoItem } from "../lib/contracts";
 import { snippet } from "../lib/subagent-runs";
 import type { SubagentTab } from "../hooks/use-subagent-tabs";
@@ -18,6 +18,10 @@ import { useI18n } from "../i18n";
 import { shortModelName } from "../lib/model-name";
 
 type SubagentTabStatus = "running" | "done" | "failed";
+
+/** 标签按钮与内容面板的稳定 DOM id（toolCallId 可能含特殊字符，统一 encode）。 */
+export const subagentTabButtonId = (toolCallId: string): string => `subagent-tab-${encodeURIComponent(toolCallId)}`;
+export const subagentTabPanelId = (toolCallId: string): string => `subagent-tab-panel-${encodeURIComponent(toolCallId)}`;
 
 /**
  * 标签名：#序号 · 代理名 · 任务摘要（swarm 为 「#n Swarm ×N 项 · 首项摘要」）。
@@ -84,12 +88,29 @@ export function SubagentTabStrip({ tabs, runs, selected, terminal, todoItems, ti
     const selectedTab = stripRef.current?.querySelector('[aria-selected="true"]');
     selectedTab?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [selected, tabs.length]);
+  const onTabListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+    const tabButtons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+    if (tabButtons.length === 0) return;
+    const index = tabButtons.indexOf(document.activeElement as HTMLButtonElement);
+    let nextIndex: number;
+    if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = tabButtons.length - 1;
+    else if (event.key === "ArrowRight" || event.key === "ArrowDown") nextIndex = index < 0 ? 0 : (index + 1) % tabButtons.length;
+    else nextIndex = index < 0 ? tabButtons.length - 1 : (index - 1 + tabButtons.length) % tabButtons.length;
+    event.preventDefault();
+    const next = tabButtons[nextIndex];
+    next?.focus();
+    next?.click();
+  };
   return (
     <div className="subagent-tabs-row">
-      <div className="subagent-tabs" role="tablist" aria-label={t("主区标签", "Main tabs")} ref={stripRef}>
+      <div className="subagent-tabs" role="tablist" aria-label={t("主区标签", "Main tabs")} ref={stripRef} onKeyDown={onTabListKeyDown}>
         <button
           type="button"
           role="tab"
+          id="main-tab"
+          aria-controls="main-tab-panel"
           aria-selected={selected === undefined && terminal?.selected !== true}
           className="subagent-tab-main"
           onClick={() => onSelect(undefined)}
@@ -101,6 +122,8 @@ export function SubagentTabStrip({ tabs, runs, selected, terminal, todoItems, ti
             <button
               type="button"
               role="tab"
+              id="terminal-tab"
+              aria-controls="terminal-tab-panel"
               aria-selected={terminal.selected}
               className="subagent-tab-main"
               onClick={() => onSelectTerminal?.()}
@@ -131,6 +154,8 @@ export function SubagentTabStrip({ tabs, runs, selected, terminal, todoItems, ti
               <button
                 type="button"
                 role="tab"
+                id={subagentTabButtonId(tab.toolCallId)}
+                aria-controls={isActive ? subagentTabPanelId(tab.toolCallId) : undefined}
                 aria-selected={isActive}
                 className="subagent-tab-main"
                 title={tab.prompt || label}
@@ -302,7 +327,7 @@ export function SubagentTabView({ sessionId, toolCallId, runs }: {
           </span>
           {activeRun.agent && <span className="subagent-run-agent mono">{activeRun.agent}</span>}
           {activeRun.role && <SubagentRoleBadge role={activeRun.role} />}
-          {activeRun.model && <span className="subagent-run-model mono" title={activeRun.model}>{activeRun.model}</span>}
+          {activeRun.model && <span className="subagent-run-model" title={activeRun.model}>{shortModelName(activeRun.model)}</span>}
           <SubagentStatusChip status={activeRun.status} />
           <SubagentRunStats run={activeRun} />
         </header>

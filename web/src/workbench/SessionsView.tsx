@@ -158,6 +158,8 @@ export function SessionsView({ sessions, currentId, agentStates: agentStatesProp
   // 会话「更多」菜单：外部点击关闭；Esc 关闭并还焦触发钮，避免焦点随菜单卸载丢失。
   useEffect(() => {
     if (!sessionMenuId) return undefined;
+    // 打开菜单时把焦点移到首个菜单项；方向键/Home/End 在菜单项间移动（Escape 还焦触发钮）
+    sessionMenuRefs.current.get(sessionMenuId)?.querySelector<HTMLElement>('[role="menu"] [role="menuitem"]:not([disabled])')?.focus({ preventScroll: true });
     const onPointer = (event: PointerEvent): void => {
       const target = event.target;
       if (target instanceof Node && sessionMenuRefs.current.get(sessionMenuId)?.contains(target)) return;
@@ -434,7 +436,24 @@ export function SessionsView({ sessions, currentId, agentStates: agentStatesProp
                   <Icon name="more" size={15} />
                 </button>
                 {sessionMenuId === session.id && (
-                  <div className={`session-more-menu${sessionMenuAbove ? " above" : ""}`} role="menu" aria-label={t(`会话操作 ${session.title}`, `Session actions for ${session.title}`)}>
+                  <div
+                    className={`session-more-menu${sessionMenuAbove ? " above" : ""}`}
+                    role="menu"
+                    aria-label={t(`会话操作 ${session.title}`, `Session actions for ${session.title}`)}
+                    onKeyDown={(event) => {
+                      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+                      const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])')];
+                      if (items.length === 0) return;
+                      const index = items.indexOf(document.activeElement as HTMLElement);
+                      let next: number;
+                      if (event.key === "Home") next = 0;
+                      else if (event.key === "End") next = items.length - 1;
+                      else if (event.key === "ArrowDown") next = index < 0 ? 0 : (index + 1) % items.length;
+                      else next = index < 0 ? items.length - 1 : (index - 1 + items.length) % items.length;
+                      event.preventDefault();
+                      items[next]?.focus();
+                    }}
+                  >
                     <button
                       type="button"
                       role="menuitem"

@@ -50,6 +50,18 @@ describe("SubagentTabStrip", () => {
     fireEvent.click(items[1]!); expect(onSelect).toHaveBeenCalledWith("call-2");
     fireEvent.click(screen.getAllByRole("button", { name: "关闭标签 #2 explore · 改 tsconfig" })[0]!); expect(onClose).toHaveBeenCalledWith("call-2");
   });
+  it("标签条方向键在标签间移动并切换选中", () => {
+    const onSelect = vi.fn();
+    render(<SubagentTabStrip tabs={tabs} runs={runs} selected={undefined} onSelect={onSelect} onClose={() => undefined} />);
+    const tab1 = screen.getByRole("tab", { name: /#1 explore · 审查 a.ts/ });
+    tab1.focus();
+    fireEvent.keyDown(tab1, { key: "ArrowRight" });
+    expect(onSelect).toHaveBeenLastCalledWith("call-2");
+    const tab2 = screen.getByRole("tab", { name: /#2 explore · 改 tsconfig/ });
+    expect(document.activeElement).toBe(tab2);
+    fireEvent.keyDown(tab2, { key: "Home" });
+    expect(onSelect).toHaveBeenLastCalledWith(undefined);
+  });
   it("有任务树时时间线 chip 取代 Todo chip；无任务树时仍显示 Todo", () => {
     const todoItems = [{ content: "写测试", status: "pending" as const }];
     const timelineTree = { id: "t1", title: "计划", description: "", tasks: [], createdAt: "2026-01-01T00:00:00.000Z" };

@@ -64,6 +64,18 @@ export function ModelCatalogSection(): ReactElement {
     // 编辑表单位于长表格下方：进入编辑态时滚动到可见位置，否则窄屏钻取布局下双击看似无反应
     if (editingOpen) editFormRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, [editingOpen]);
+  useEffect(() => {
+    if (!editingOpen) return undefined;
+    // 表单外按 Esc 同样取消编辑，并阻止事件继续关闭设置对话框
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setEditing(null);
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [editingOpen]);
 
   const invalidate = (): void => {
     void queryClient.invalidateQueries({ queryKey: ["models"] });
@@ -290,7 +302,7 @@ export function ModelCatalogSection(): ReactElement {
       </table>
       </div>
       {editing ? (
-        <div className="catalog-edit-form" ref={editFormRef} onKeyDown={(event) => { if (event.key === "Escape") cancelEdit(); }}>
+        <div className="catalog-edit-form" ref={editFormRef}>
           <h4>{t("编辑模型", "Edit model")} <span className="mono">{editing.id}</span></h4>
           <div className="catalog-form">
             <input className="input" value={editing.id} disabled aria-label={t("模型 id", "Model ID")} spellCheck={false} />

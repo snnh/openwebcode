@@ -21,6 +21,7 @@
   right: 0;
   height: 8px;
   cursor: ns-resize;
+  touch-action: none;
   z-index: var(--z-base);
 }
 /* 拖拽柄本身不可见（面板上边框就是把手），hover/聚焦时整条上缘亮起 accent 线：

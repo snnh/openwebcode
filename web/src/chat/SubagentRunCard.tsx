@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import type { LiveSubagentRun, MessageContent } from "../lib/contracts";
 import { snippet, swarmItems } from "../lib/subagent-runs";
+import { shortModelName } from "../lib/model-name";
 import { summarizeToolInput } from "../lib/tool-format";
 import { useLiveSubagentSynthesis } from "../app/live-store";
 import { tabActions } from "../workbench/tab-actions";
@@ -35,7 +36,7 @@ function SwarmSynthesisRow({ sessionId, toolCallId }: { sessionId?: string | und
   return (
     <li className="subagent-run-item subagent-run-synthesis" data-status={synthesis.status}>
       <span className="subagent-run-synthesis-label">{t("汇总", "Synthesis")}</span>
-      {synthesis.model && <span className="subagent-run-model mono">{synthesis.model}</span>}
+      {synthesis.model && <span className="subagent-run-model" title={synthesis.model}>{shortModelName(synthesis.model)}</span>}
       <SubagentStatusChip status={synthesis.status} />
       {synthesis.status === "failed" && (
         <span className="subagent-run-error">{t("合成失败，已回落原始结论", "Synthesis failed; raw conclusions returned")}{synthesis.error ? ` · ${synthesis.error}` : ""}</span>
@@ -263,7 +264,7 @@ export function SubagentRunCard({ name, input, sessionId, toolCallId, live }: {
                     <span className="subagent-run-index mono">{index + 1}/{total}</span>
                     {agent && <span className="subagent-run-agent mono">{agent}</span>}
                     {role && <SubagentRoleBadge role={role} />}
-                    {run?.model && <span className="subagent-run-model mono" title={run.model}>{run.model}</span>}
+                    {run?.model && <span className="subagent-run-model" title={run.model}>{shortModelName(run.model)}</span>}
                     {task && <span className="subagent-run-task" title={task}>{snippet(task, 80)}</span>}
                     {run ? <SubagentStatusChip status={run.status} /> : live && live.length > 0 ? <SubagentStatusChip status="pending" /> : null}
                     {run && <SubagentRunStats run={run} />}
@@ -299,7 +300,7 @@ export function SubagentRunCard({ name, input, sessionId, toolCallId, live }: {
       {open && (run || prompt) && (
         <div className="subagent-run-body">
           <p className="subagent-run-fullprompt">{prompt}</p>
-          {run?.model && <p className="subagent-run-model mono" title={run.model}>{run.model}</p>}
+          {run?.model && <p className="subagent-run-model" title={run.model}>{shortModelName(run.model)}</p>}
           {run && <SubagentRunStats run={run} />}
           {run && (run.status === "done" || run.status === "failed") && sessionId && <SubagentTranscriptDetails sessionId={sessionId} taskId={run.taskId} />}
           {toolCallId && <OpenInTabButton toolCallId={toolCallId} />}

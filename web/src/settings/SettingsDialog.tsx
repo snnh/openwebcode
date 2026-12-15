@@ -270,9 +270,12 @@ export function SettingsDialog(): ReactElement | null {
                     onKeyDown={(event) => {
                       if (!["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft"].includes(event.key)) return;
                       event.preventDefault();
-                      const index = TAB_META.findIndex((item) => item.id === tab.id);
+                      // 只在当前搜索过滤后可见的页签之间移动，避免方向键切到被过滤掉的页签后焦点丢失
+                      const visibleTabs = visibleGroups.flatMap((entry) => entry.tabs);
+                      const index = visibleTabs.findIndex((item) => item.id === tab.id);
                       const offset = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
-                      const next = TAB_META[(index + offset + TAB_META.length) % TAB_META.length];
+                      const next = visibleTabs[(index + offset + visibleTabs.length) % visibleTabs.length];
+                      if (!next) return;
                       selectTab(next.id);
                       dialogRef.current?.querySelector<HTMLElement>(`[data-settings-tab="${next.id}"]`)?.focus();
                     }}

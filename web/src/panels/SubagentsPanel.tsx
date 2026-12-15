@@ -8,6 +8,7 @@ import { useHiddenSubagentTasks, useLiveSubagentRuns } from "../app/live-store";
 import { useSessionQuery } from "../app/queries";
 import { tabActions } from "../workbench/tab-actions";
 import { useI18n } from "../i18n";
+import { shortModelName } from "../lib/model-name";
 
 interface SubagentRunGroup {
   toolCallId: string;
@@ -52,7 +53,7 @@ export function SubagentRunRow({ run, sessionId, onOpenInTab }: {
       {run.role && <SubagentRoleBadge role={run.role} />}
       {run.prompt && <span className="subagent-run-task" title={run.prompt}>{snippet(run.prompt, 80)}</span>}
       {/* 实际生效模型（角色档/自定义 frontmatter 解析后）：hover 给完整 id */}
-      {run.model && <span className="subagent-run-model mono" title={run.model}>{run.model}</span>}
+      {run.model && <span className="subagent-run-model" title={run.model}>{shortModelName(run.model)}</span>}
       <SubagentStatusChip status={run.status} />
       <SubagentRunStats run={run} />
       {onOpenInTab && (

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent, type ReactElement } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { Icon, type IconName } from "../components/Icon";
 import { INACTIVE_STATES, stateLabel } from "../lib/agent-state";
 import { deriveWindowInfo, windowUtilization } from "../lib/context-window";
@@ -135,9 +135,10 @@ export function BottomPanel({ sessionId, agentState, mobile = false }: BottomPan
     if (!timelineEnabled && tab === "taskTimeline") layout.setBottomTab("context");
   }, [extensions.isSuccess, evalEnabled, dshSyncEnabled, timelineEnabled, tab]);
 
-  // 顶部拖拽调高：向上拖增大高度；键盘 ArrowUp/Down 每次 40px。
-  // 拖拽期 rAF 更新内存态，mouseup 时落盘一次 localStorage。
-  const startDrag = (event: ReactMouseEvent): void => {
+  // 顶部拖拽调高：向上拖增大高度（pointer 事件兼容鼠标/触控）；键盘 ArrowUp/Down 每次 40px。
+  // 拖拽期 rAF 更新内存态，pointerup 时落盘一次 localStorage。
+  const startDrag = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
     event.preventDefault();
     const startY = event.clientY;
     const startHeight = height;
@@ -147,7 +148,7 @@ export function BottomPanel({ sessionId, agentState, mobile = false }: BottomPan
       frame = 0;
       layout.setBottomHeight(startHeight + (startY - latestY), false);
     };
-    const onMove = (move: MouseEvent): void => {
+    const onMove = (move: PointerEvent): void => {
       latestY = move.clientY;
       if (!frame) frame = requestAnimationFrame(apply);
     };
@@ -155,11 +156,13 @@ export function BottomPanel({ sessionId, agentState, mobile = false }: BottomPan
       if (frame) { cancelAnimationFrame(frame); frame = 0; }
       layout.setBottomHeight(startHeight + (startY - latestY), false);
       layout.persistBottomHeight();
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
     };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   };
 
   const selectTab = (item: BottomTab): void => {
@@ -186,12 +189,12 @@ export function BottomPanel({ sessionId, agentState, mobile = false }: BottomPan
 
   return (
     <section className={`bottom-panel${bottomOpen ? " open" : ""}`} aria-label={t("面板", "Panel")}>
-      {bottomOpen && (
+      {bottomOpen && !mobile && (
         <button
           className="panel-resize"
           aria-label={t("调整面板高度（方向键上下）", "Resize panel (use arrow keys)")}
           title={t("拖拽或用方向键调整面板高度", "Drag or use arrow keys to resize the panel")}
-          onMouseDown={startDrag}
+          onPointerDown={startDrag}
           onKeyDown={(event) => {
             if (event.key === "ArrowUp") layout.setBottomHeight(height + 40);
             if (event.key === "ArrowDown") layout.setBottomHeight(height - 40);
