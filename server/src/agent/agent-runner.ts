@@ -1774,9 +1774,12 @@ export class AgentRunner {
           : "";
 
         // 长期记忆注入（§2.3/§7.5）：CLAUDE.md/AGENTS.md + 项目/全局 memory.md，每轮现读。
-        // 预设 projectContext=paths 时全局 memory 注入内容、工作区文件只列路径。
+        // 预设 projectContext=paths 时全局 memory 注入内容、工作区文件只列路径；
+        // first-turn 时首轮注入完整内容（不含项目 memory），后续只列工作区约定文件路径。
         const projectContextMode = activePreset?.projectContext ?? "content";
-        const memorySection = projectContextMode === "none" ? "" : await this.memorySections.build(session.cwd, projectContextMode);
+        const memorySection = projectContextMode === "none"
+          ? ""
+          : await this.memorySections.build(session.cwd, projectContextMode, { firstTurn: isFirstTurn });
 
         // 可编辑提示词覆盖：按 cwd 缓存一次（首次读取文件，后续复用）
         let promptOverride = this.promptOverrideCache.get(session.cwd);
@@ -1833,6 +1836,7 @@ export class AgentRunner {
           // 首轮精简提示词：跳过尾注
           ...(minimalPromptTurn ? { suppressTrailer: true } : {}),
           ...(promptTransform.promptStyle === "minimal" ? { minimal: true } : {}),
+          ...(promptTransform.promptStyle === "standard" ? { standard: true } : {}),
         });
         // 最终请求水位：system prompt + 动态 suffix（repo map/后台/Timeline）+ 工具 schema
         // 都在消息之外占用真实窗口。只在消息之外补这些开销，避免自动压缩在 70% 时误判安全、

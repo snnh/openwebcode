@@ -145,7 +145,7 @@ function initialValues(fields: ExtensionConfigField[], config: Record<string, un
 /**
  * 扩展类型化配置表单：按 configSchema 渲染 select/number/checkbox/字典编辑器，
  * 与原始 JSON 编辑保持相同的“保存配置”显式提交语义；未覆盖的既有键原样保留。
- * agent-presets 的 preset 字段选项由 api.agentPresets() 动态提供（空值表示经典模式）；
+ * agent-presets 的 preset 字段选项由 api.agentPresets() 动态提供（classic 表示经典模式）；
  * 详细的预设管理与编辑器在设置 → Agent 预设页签。
  */
 export function ExtensionConfigForm({ extension, fields, busy, onSave }: {
@@ -271,13 +271,14 @@ export function ExtensionConfigForm({ extension, fields, busy, onSave }: {
     }
     if (isAgentPresets && id === "preset") {
       const list = presets.data?.presets ?? [];
-      const selected = typeof values[id] === "string" ? values[id] as string : "";
+      const rawSelected = typeof values[id] === "string" ? values[id] as string : "";
+      const selected = rawSelected === "" ? "standard" : rawSelected;
       return (
         <div key={id} className="extension-config-field">
           <label>
             {label}
             <select className="input" value={selected} disabled={busy} onChange={(event) => setValue(id, event.target.value)}>
-              <option value="">{t("经典模式（不覆盖提示词与工具）", "Classic (override nothing)")}</option>
+              <option value="classic">{t("经典模式（不覆盖提示词与工具）", "Classic (override nothing)")}</option>
               {list.map((preset) => {
                 const name = presetLabel(preset, language).name;
                 return (

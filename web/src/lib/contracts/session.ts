@@ -88,9 +88,9 @@ export interface SessionDetail extends Session {
   activePreset?: PresetSummary | null;
 }
 
-export type PresetCategory = "minimal" | "mimicry" | "custom";
-export type PresetPromptStyle = "classic" | "minimal";
-export type PresetProjectContext = "paths" | "content" | "none";
+export type PresetCategory = "standard" | "minimal" | "mimicry" | "custom";
+export type PresetPromptStyle = "classic" | "minimal" | "standard";
+export type PresetProjectContext = "first-turn" | "paths" | "content" | "none";
 
 /** Agent 预设摘要（清单/生效标识；overridden = 内置预设存在用户覆盖，当前生效的是合并版）。 */
 export interface PresetSummary {
@@ -111,9 +111,10 @@ export interface PresetDetail extends PresetSummary {
   aliases: PresetAlias[];
   /** 白名单：非空时只保留这些内置工具；优先于 hideBuiltIns。 */
   allowedBuiltIns?: string[];
-  /** 提示词形态：classic=现有完整框架；minimal=精简模式专用裁剪。 */
+  /** 提示词形态：classic=现有完整框架；minimal=精简模式专用裁剪；standard=标准形态。 */
   promptStyle?: PresetPromptStyle;
-  /** 项目上下文：paths=全局记忆注入+工作区文件只列路径；content=经典全量；none=不注入。 */
+  /** 项目上下文：paths=全局记忆注入+工作区文件只列路径；content=经典全量；none=不注入；
+   * first-turn=首轮全量（不含项目记忆），后续仅列工作区约定文件路径。 */
   projectContext?: PresetProjectContext;
   /** 是否允许扩展/MCP 工具进入工具表。 */
   externalTools?: boolean;

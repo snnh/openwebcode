@@ -4,6 +4,7 @@
  * 用户自定义预设按用户填写的原文显示。
  */
 const PRESET_EN: Record<string, { name: string; description: string }> = {
+  standard: { name: "Standard", description: "Standard prompt with a focused tool set: bash-first, keeping file reading, media, web and collaboration tools." },
   minimal: { name: "Minimal", description: "A short prompt with an on-demand tool set. Saves tokens, but asks more of the model." },
   "claude-code": { name: "Claude Code", description: "Mimics Claude Code's prompts, tool names, and conventions." },
   "kimi-code": { name: "Kimi Code", description: "Mimics Kimi Code's prompts, tool names, and conventions." },

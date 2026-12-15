@@ -22,29 +22,35 @@ export function AgentPresetsSection(): ReactElement {
   const [applied, setApplied] = useState<string>();
   const [editTarget, setEditTarget] = useState<string>();
 
-  const configured = presets.data?.config?.preset ?? "";
+  const configuredRaw = presets.data?.config?.preset ?? "standard";
+  const configured = configuredRaw === "" ? "standard" : configuredRaw;
   const simulateUserAgent = presets.data?.config?.simulateUserAgent === true;
   const previewId = preview ?? configured;
+  const configuredClassic = configured === "classic" || configured === "";
+  const previewClassic = previewId === "classic" || previewId === "";
 
   useEffect(() => {
-    if (preview === undefined && presets.data) setPreview(presets.data.config.preset);
+    if (preview === undefined && presets.data) {
+      const value = presets.data.config.preset;
+      setPreview(value === "" ? "standard" : value);
+    }
   }, [presets.data, preview]);
 
   const previewList = presets.data?.presets ?? [];
   const previewBuiltin = previewList.find((preset) => preset.id === previewId)?.builtin;
   const previewOverridden = previewList.find((preset) => preset.id === previewId)?.overridden === true;
   const configuredLabel = presetLabel(
-    previewList.find((preset) => preset.id === configured) ?? { id: "", name: t("经典", "Classic"), description: "" },
+    previewList.find((preset) => preset.id === configured) ?? { id: "classic", name: t("经典", "Classic"), description: "" },
     language,
   );
   const previewLabel = presetLabel(
-    previewList.find((preset) => preset.id === previewId) ?? { id: "", name: t("经典", "Classic"), description: "" },
+    previewList.find((preset) => preset.id === previewId) ?? { id: "classic", name: t("经典", "Classic"), description: "" },
     language,
   );
   const previewDetail = useQuery({
     queryKey: ["agent-preset", previewId],
     queryFn: () => api.agentPreset(previewId),
-    enabled: previewId !== "",
+    enabled: previewId !== "" && !previewClassic,
   });
 
   const apply = async (value: string): Promise<void> => {
@@ -57,7 +63,7 @@ export function AgentPresetsSection(): ReactElement {
       await queryClient.invalidateQueries({ queryKey: ["extensions"] });
       setPreview(value);
       setApplied(presetLabel(
-        previewList.find((preset) => preset.id === value) ?? { id: "", name: t("经典", "Classic"), description: "" },
+        previewList.find((preset) => preset.id === value) ?? { id: "classic", name: t("经典", "Classic"), description: "" },
         language,
       ).name);
     } catch (err) {
@@ -110,7 +116,7 @@ export function AgentPresetsSection(): ReactElement {
           ? t(`已设为全局默认：${applied}`, `Set as global default: ${applied}`)
           : t(`正在预览：${previewLabel.name} · 当前默认：${configuredLabel.name}`, `Previewing: ${previewLabel.name} · Current default: ${configuredLabel.name}`)}
       >
-        {configured !== "" && !previewList.some((preset) => preset.id === configured) && presets.isSuccess && (
+        {!configuredClassic && !previewList.some((preset) => preset.id === configured) && presets.isSuccess && (
           <p className="settings-note preset-warning">
             {t(`配置中的预设“${configured}”已不存在，当前按经典模式运行；请在下方重新选择并应用。`, `The configured preset “${configured}” no longer exists; classic mode is running. Pick another preset and apply it.`)}
           </p>
@@ -118,7 +124,7 @@ export function AgentPresetsSection(): ReactElement {
         <SettingsRow
           stack
           label={previewLabel.name}
-          description={previewId === "" ? t("基于 PI v1 优化的 OWC 经典提示词框架与全量工具", "OWC's classic prompt framework, tuned from PI v1, with the full tool set.") : previewLabel.description}
+          description={previewClassic ? t("基于 PI v1 优化的 OWC 经典提示词框架与全量工具", "OWC's classic prompt framework, tuned from PI v1, with the full tool set.") : previewLabel.description}
         >
           <div className="preset-actions">
             <button
@@ -157,8 +163,8 @@ export function AgentPresetsSection(): ReactElement {
             )}
           </div>
         </SettingsRow>
-        {previewId !== "" && <PresetPreview id={previewId} />}
-        {previewId === "" && (
+        {!previewClassic && <PresetPreview id={previewId} />}
+        {previewClassic && (
           <p className="settings-note">{t("经典模式不落盘：它不覆盖任何提示词或工具。", "Classic has no preset file: it overrides nothing.")}</p>
         )}
         {error && <p className="error">{error}</p>}
@@ -171,14 +177,14 @@ export function AgentPresetsSection(): ReactElement {
         <SettingsRow
           inline
           label={t("模拟出站 User-Agent", "Simulate outbound User-Agent")}
-          description={configured === "" || configured === "classic" ? t("经典模式没有拟态 UA，切换到带 UA 的预设后才可开启。", "Classic has no simulated UA; switch to a preset that ships one.") : undefined}
-          onLabelClick={uaBusy || configured === "" || configured === "classic" ? undefined : () => void toggleUserAgent(!simulateUserAgent)}
+          description={configuredClassic ? t("经典模式没有拟态 UA，切换到带 UA 的预设后才可开启。", "Classic has no simulated UA; switch to a preset that ships one.") : undefined}
+          onLabelClick={uaBusy || configuredClassic ? undefined : () => void toggleUserAgent(!simulateUserAgent)}
         >
           <Switch
             checked={simulateUserAgent}
             onChange={(checked) => void toggleUserAgent(checked)}
             label={t("模拟出站 User-Agent", "Simulate outbound User-Agent")}
-            disabled={uaBusy || configured === "" || configured === "classic"}
+            disabled={uaBusy || configuredClassic}
           />
         </SettingsRow>
       </SettingsCard>

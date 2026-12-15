@@ -67,11 +67,13 @@ function parsePreset(raw: unknown, fallbackId: string): AgentPreset | undefined 
   const compactToolcallsPrompt = optionalPrompt(record.compactToolcallsPrompt);
   const userAgent = optionalPrompt(record.userAgent);
   const description = optionalPrompt(record.description);
-  const category = record.category === "minimal" || record.category === "mimicry" || record.category === "custom"
+  const category = record.category === "standard" || record.category === "minimal" || record.category === "mimicry" || record.category === "custom"
     ? record.category
     : undefined;
-  const promptStyle = record.promptStyle === "minimal" || record.promptStyle === "classic" ? record.promptStyle : undefined;
-  const projectContext = record.projectContext === "paths" || record.projectContext === "content" || record.projectContext === "none"
+  const promptStyle = record.promptStyle === "minimal" || record.promptStyle === "classic" || record.promptStyle === "standard"
+    ? record.promptStyle
+    : undefined;
+  const projectContext = record.projectContext === "first-turn" || record.projectContext === "paths" || record.projectContext === "content" || record.projectContext === "none"
     ? record.projectContext
     : undefined;
   const allowedBuiltIns = optionalStrings(record.allowedBuiltIns);
@@ -118,9 +120,9 @@ function validatePresetTools(preset: AgentPreset): void {
     bad(from, "aliases.from");
   }
   // 精简形态必须保留 bash：工具白名单是硬上限，去掉 bash 等于失去唯一的执行出口。
-  const minimalStyle = preset.promptStyle === "minimal" || preset.id === "minimal";
-  if (minimalStyle && preset.allowedBuiltIns !== undefined && !preset.allowedBuiltIns.includes("bash")) {
-    throw new Error("minimal presets must keep \"bash\" in allowedBuiltIns");
+  const bashRequired = preset.promptStyle === "minimal" || preset.promptStyle === "standard" || preset.id === "minimal" || preset.id === "standard";
+  if (bashRequired && preset.allowedBuiltIns !== undefined && !preset.allowedBuiltIns.includes("bash")) {
+    throw new Error("minimal/standard presets must keep \"bash\" in allowedBuiltIns");
   }
   const visible = new Set(preset.allowedBuiltIns?.length
     ? preset.allowedBuiltIns.filter((name) => !preset.hideBuiltIns.includes(name))

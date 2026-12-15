@@ -152,9 +152,9 @@ core（ctest）：`test_protocol.py` / `test_fs.py` / `test_index_scan.py` / `te
 
 ### 加一个 Agent 预设
 
-1. 内置预设写 `server/src/extensions/agent-presets/builtin-presets.ts`（`BUILTIN_PRESETS`）：拟态用 `identity`/`basePrompt`/`productSections` + `hideBuiltIns`/`aliases`（可带 `inputSchema`/`argMap`）；精简形态用 `promptStyle: "minimal"` + `allowedBuiltIns` 白名单。
+1. 内置预设写 `server/src/extensions/agent-presets/builtin-presets.ts`（`BUILTIN_PRESETS`）：拟态用 `identity`/`basePrompt`/`productSections` + `hideBuiltIns`/`aliases`（可带 `inputSchema`/`argMap`）；精简/标准形态用 `promptStyle: "minimal"|"standard"` + `allowedBuiltIns` 白名单（标准预设另用 `projectContext: "first-turn"`）。
 2. 新增工具要同步 `agent-presets/tool-catalog.ts`（`PRESET_TOOLS` / `PRESET_TOOL_GROUPS`）：保存预设时按这张表严格校验工具名，未知名字直接 400；`advancedOnly` 的工具不在精简模式编辑器里出现。
-3. 提示词形态：`transformPrompt` 把 `promptStyle`/`projectContext` 透给 `agent/prompts/prompt-builder.ts`（`minimal: true` 走精简段）；项目上下文 `paths` 由 `agent/memory-section.ts` 的 `build()` 分支处理。
+3. 提示词形态：`transformPrompt` 把 `promptStyle`/`projectContext` 透给 `agent/prompts/prompt-builder.ts`（`minimal: true` 走精简段，`standard: true` 走标准段且不输出 `Prompt version` 尾注）；项目上下文 `paths`/`first-turn` 由 `agent/memory-section.ts` 的 `build()` 分支处理（`first-turn` 首轮注入约定文件与全局 memory，后续只列工作区约定路径，忽略项目 `.owc/memory.md`）。
 4. 工具形态：`activeToolShaping` 汇总 `allowedBuiltIns`（硬上限）/`hideBuiltIns`/`toolDescriptions`/`aliases`/`externalTools`，`agent/tool-schemas.ts` 的 `applyToolShaping` 负责落地；`externalTools: false` 时 MCP 与扩展工具都不注入。别名可带 `deferLoading`，未声明时继承源工具，显式 `false` 可覆盖；扩展工具 spec 同样支持该标记。
 5. 预设数据：内置随代码分发，用户预设是 `<dataDir>/agent-presets/presets/<id>.json`（`preset-store.ts` 宽松解析、原子写、0600）；同 id 即字段级覆盖内置。旧 `env-sim` 目录由 `migration.ts` 一次性迁移并留兼容目录链接。
 6. `agent-presets` 是 server 侧 hostless 扩展：启用它不会拉起 Extension Host（见 `ExtensionManager.HOSTLESS_EXTENSIONS`）。

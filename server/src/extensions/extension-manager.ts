@@ -207,9 +207,10 @@ export class ExtensionManager {
     const manifest = this.manifests.find((item) => item.id === id);
     if (!manifest) throw new Error("Extension not found");
     const previous = this.stateFor(manifest);
+    const nextConfig = update.config ? { ...previous.config, ...update.config } : previous.config;
     this.states[id] = {
       enabled: ExtensionManager.ALWAYS_ENABLED_EXTENSIONS.has(id) ? true : (update.enabled ?? previous.enabled),
-      config: update.config ? { ...previous.config, ...update.config } : previous.config,
+      config: ExtensionManager.normalizeConfig(id, nextConfig),
     };
     await this.saveStates();
     await this.applyUserAgentSimulation();
@@ -318,8 +319,8 @@ export class ExtensionManager {
   async transformPrompt(payload: PromptHookPayload, sessionPreset?: string): Promise<PromptHookResult> {
     const hostResult = await this.hook("prompt.beforeBuild", payload) as Partial<PromptHookResult>;
     const result: PromptHookResult = {
-      ...(hostResult.promptStyle === "minimal" || hostResult.promptStyle === "classic" ? { promptStyle: hostResult.promptStyle } : {}),
-      ...(hostResult.projectContext === "paths" || hostResult.projectContext === "content" || hostResult.projectContext === "none" ? { projectContext: hostResult.projectContext } : {}),
+      ...(hostResult.promptStyle === "minimal" || hostResult.promptStyle === "classic" || hostResult.promptStyle === "standard" ? { promptStyle: hostResult.promptStyle } : {}),
+      ...(hostResult.projectContext === "first-turn" || hostResult.projectContext === "paths" || hostResult.projectContext === "content" || hostResult.projectContext === "none" ? { projectContext: hostResult.projectContext } : {}),
       ...(typeof hostResult.identity === "string" ? { identity: hostResult.identity } : {}),
       ...(typeof hostResult.basePromptOverride === "string" ? { basePromptOverride: hostResult.basePromptOverride } : {}),
       ...(Array.isArray(hostResult.productSections) ? { productSections: hostResult.productSections.filter((item): item is string => typeof item === "string") } : {}),
@@ -427,7 +428,7 @@ export class ExtensionManager {
       directory: presetsDir(this.dataDir),
       enabled: Boolean(manifest && this.stateFor(manifest).enabled),
       config: {
-        preset: typeof config.preset === "string" ? config.preset : "",
+        preset: typeof config.preset === "string" && config.preset.trim() ? config.preset : "standard",
         simulateUserAgent: config.simulateUserAgent === true,
       },
     };
@@ -815,10 +816,11 @@ export class ExtensionManager {
   private static normalizeConfig(id: string, stored?: Record<string, unknown>): Record<string, unknown> {
     const config = { ...(OFFICIAL_DEFAULT_CONFIG[id] ?? {}), ...(stored ?? {}) };
     if (id !== "agent-presets") return config;
-    const legacyPersona = typeof config.persona === "string" ? config.persona : undefined;
+    const storedPreset = typeof stored?.preset === "string" ? stored.preset.trim() : "";
+    const legacyPersona = typeof config.persona === "string" ? config.persona.trim() : "";
     delete config.persona;
-    // 默认值里的空串视为「未设置」：旧 persona 有值时补进 preset
-    if (typeof config.preset !== "string" || config.preset === "") config.preset = legacyPersona ?? "";
+    // 显式 preset 优先；旧 persona 补进 preset；空值迁移到标准预设。
+    config.preset = storedPreset || legacyPersona || "standard";
     return config;
   }
 

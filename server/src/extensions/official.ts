@@ -169,7 +169,7 @@ export const OFFICIAL_EXTENSIONS: ExtensionManifest[] = [
       type: "object",
       additionalProperties: false,
       properties: {
-        preset: { type: "string", title: "默认预设", description: "选择默认 Agent 预设；留空或 classic 表示经典模式。", default: "" },
+        preset: { type: "string", title: "默认预设", description: "选择默认 Agent 预设；留空默认使用标准预设，classic 表示经典模式。", default: "standard" },
         simulateUserAgent: {
           type: "boolean",
           title: "模拟出站 User-Agent",
@@ -236,11 +236,11 @@ export const OFFICIAL_EXTENSIONS: ExtensionManifest[] = [
     id: "timeline",
     name: "时间线",
     version: "0.1.0",
-    description: "任务树、加权进度、任务讨论与跨轮计划跟踪；启用后由 timeline_* 工具替代 Todo，计划按会话持久化。",
+    description: "任务树、加权进度、任务讨论与跨轮计划跟踪；默认启用，提供 timeline_* 工具并与 Todo 并存，计划按会话持久化。",
     apiVersion: "1",
     permissions: ["tools:register", "ui:panel"],
     official: true,
-    defaultEnabled: false,
+    defaultEnabled: true,
     configSchema: {
       type: "object",
       additionalProperties: false,
@@ -248,8 +248,8 @@ export const OFFICIAL_EXTENSIONS: ExtensionManifest[] = [
         allowTodo: {
           type: "boolean",
           title: "保留 Todo 工具",
-          description: "启用后 Timeline 与既有 Todo 并存；默认关闭，由 Timeline 替代 Todo。",
-          default: false,
+          description: "启用后 Timeline 与既有 Todo 并存；默认开启，标准预设通过工具白名单自行排除 todo_write。",
+          default: true,
         },
         reminderIterations: {
           type: "integer",
@@ -326,10 +326,10 @@ export const OFFICIAL_DEFAULT_CONFIG: Record<string, Record<string, unknown>> = 
   "pdf-to-image": { maxPages: 4, dpi: 150, maxDimension: 2048 },
   "owc-eval": {},
   "session-format-upgrade": {},
-  "agent-presets": { preset: "" },
+  "agent-presets": { preset: "standard" },
   "compact-vault": { keepTail: 10, chunkSize: 25, recallMaxTokens: 4096 },
   "vision-tools": { model: "", prompt: "", thinking: true, cacheDescriptions: true, mode: "describe" },
-  "timeline": { allowTodo: false, reminderIterations: 24, maxTasks: 500, maxTrees: 30, progressDecimals: 2, autoOpenPanel: true, reportMaxTokens: 1200, reportIntervalMinutes: 0 },
+  "timeline": { allowTodo: true, reminderIterations: 24, maxTasks: 500, maxTrees: 30, progressDecimals: 2, autoOpenPanel: true, reportMaxTokens: 1200, reportIntervalMinutes: 0 },
   "dsh-sync": { dshHome: "~/.dsh", profile: "web" },
 };
 

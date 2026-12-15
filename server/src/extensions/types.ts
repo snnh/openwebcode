@@ -181,9 +181,9 @@ export interface PromptHookPayload {
 
 /** prompt.beforeBuild 结果：字段缺省表示保持不变；finalConstraints/安全边界由核心追加，不可经此移除。 */
 export interface PromptHookResult {
-  /** Agent 预设：精简/经典提示词形态与项目上下文模式。 */
-  promptStyle?: "classic" | "minimal";
-  projectContext?: "paths" | "content" | "none";
+  /** Agent 预设：标准/精简/经典提示词形态与项目上下文模式。 */
+  promptStyle?: "classic" | "minimal" | "standard";
+  projectContext?: "first-turn" | "paths" | "content" | "none";
   identity?: string;
   basePromptOverride?: string;
   productSections?: string[];

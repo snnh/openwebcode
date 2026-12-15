@@ -15,10 +15,16 @@ const NO_TOOLS: PresetToolInfo[] = [];
 const NO_GROUPS: PresetToolGroup[] = [];
 
 const CATEGORY_LABEL: Record<PresetCategory, { zh: string; en: string }> = {
+  standard: { zh: "标准", en: "Standard" },
   minimal: { zh: "精简", en: "Minimal" },
   mimicry: { zh: "拟态", en: "Mimicry" },
   custom: { zh: "自定义", en: "Custom" },
 };
+
+/** 经典模式不是预设文件，用保留 id "classic" 表示；空串按旧含义兼容为经典。 */
+function isClassicPresetId(id: string): boolean {
+  return id === "classic" || id === "";
+}
 
 /** 预设卡片：点主区域先预览，编辑按钮直接进入编辑器；不改变全局默认。 */
 export function PresetCards({ current, previewed, disabled, onPreview, onEdit }: {
@@ -33,12 +39,12 @@ export function PresetCards({ current, previewed, disabled, onPreview, onEdit }:
   const list = presets.data?.presets ?? [];
   return (
     <div className="preset-grid" data-testid="preset-cards">
-      <div className={`preset-card${previewed === "" ? " active" : ""}${current === "" ? " current" : ""}`}>
-        <button type="button" className="preset-card-main" aria-pressed={previewed === ""} disabled={disabled} onClick={() => onPreview("")}>
+      <div className={`preset-card${isClassicPresetId(previewed) ? " active" : ""}${isClassicPresetId(current) ? " current" : ""}`}>
+        <button type="button" className="preset-card-main" aria-pressed={isClassicPresetId(previewed)} disabled={disabled} onClick={() => onPreview("classic")}>
           <span className="preset-card-head">
             <strong>{t("经典", "Classic")}</strong>
           </span>
-          {current === "" && <span className="preset-card-status"><span className="preset-badge accent">{t("全局默认", "Global default")}</span></span>}
+          {isClassicPresetId(current) && <span className="preset-card-status"><span className="preset-badge accent">{t("全局默认", "Global default")}</span></span>}
           <span className="preset-card-desc">{t("基于 PI v1 优化的 OWC 经典提示词框架与全量工具", "OWC's classic prompt framework, tuned from PI v1, with the full tool set.")}</span>
         </button>
       </div>
@@ -95,10 +101,13 @@ export function PresetPreview({ id }: { id: string }): ReactElement | null {
     <div className="preset-preview" data-testid="preset-preview">
       {preset.identity && <p className="preset-preview-identity mono">{preset.identity}</p>}
       <p className="settings-note">
-        {preset.promptStyle === "minimal" && t("提示词：精简形态", "Prompt: minimal")}
-        {tools && `${preset.promptStyle === "minimal" ? " · " : ""}${tools}`}
-        {preset.hideBuiltIns.length > 0 && ` · ${t(`隐藏 ${preset.hideBuiltIns.length} 个内置工具`, `${preset.hideBuiltIns.length} built-in tools hidden`)}`}
-        {shapedCommands.length > 0 && ` · ${t(`命令拟态：${shapedCommands.join("、")}`, `Command shaping: ${shapedCommands.join(", ")}`)}`}
+        {[
+          preset.promptStyle === "standard" ? t("提示词：标准形态", "Prompt: standard") : "",
+          preset.promptStyle === "minimal" ? t("提示词：精简形态", "Prompt: minimal") : "",
+          tools,
+          preset.hideBuiltIns.length > 0 ? t(`隐藏 ${preset.hideBuiltIns.length} 个内置工具`, `${preset.hideBuiltIns.length} built-in tools hidden`) : "",
+          shapedCommands.length > 0 ? t(`命令拟态：${shapedCommands.join("、")}`, `Command shaping: ${shapedCommands.join(", ")}`) : "",
+        ].filter(Boolean).join(" · ")}
       </p>
     </div>
   );

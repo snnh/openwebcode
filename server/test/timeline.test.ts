@@ -153,7 +153,7 @@ describe("TimelineService 持久化", () => {
 
 
 describe("Timeline Agent 工具", () => {
-  it("启用后注入 timeline_* 并替代 todo_write；工具写入落盘", async () => {
+  it("启用后注入 timeline_* 并默认保留 todo_write；工具写入落盘", async () => {
     const seenTools: string[][] = [];
     const seenSystems: string[] = [];
     let call = 0;
@@ -179,7 +179,7 @@ describe("Timeline Agent 工具", () => {
     try {
       await harness.agent.run(harness.session.id, "plan the work");
       expect(seenTools[0]).toEqual(expect.arrayContaining(["timeline_tree", "timeline_tasks", "timeline_pull", "timeline_read", "timeline_reply"]));
-      expect(seenTools[0]).not.toContain("todo_write");
+      expect(seenTools[0]).toContain("todo_write");
       expect(seenSystems[0]).toContain("## Timeline");
       const view = await service.getView(harness.session.id);
       expect(view.trees[0]?.tasks[0]).toMatchObject({ id: "step", status: "active", done: [1, 2], priority: "P2" });
@@ -195,7 +195,7 @@ describe("Timeline Agent 工具", () => {
 
 
 describe("Timeline 官方扩展", () => {
-  it("hostless、默认关闭，配置可读且不拉起 Extension Host", async () => {
+  it("hostless、默认启用且默认保留 Todo，配置可读且不拉起 Extension Host", async () => {
     const dataDir = await tempRoot("owc-timeline-extension-");
     await mkdir(path.join(dataDir, "extensions"), { recursive: true });
     await writeFile(path.join(dataDir, "extensions", "extensions.json"), JSON.stringify({
@@ -204,7 +204,7 @@ describe("Timeline 官方扩展", () => {
         "context-saver": { enabled: false },
         "attention-optimizer": { enabled: false },
         "pdf-to-image": { enabled: false },
-        "timeline": { enabled: true, config: { allowTodo: true, reminderIterations: 7 } },
+        "timeline": { config: { reminderIterations: 7 } },
       },
     }));
     const manager = new ExtensionManager(dataDir);

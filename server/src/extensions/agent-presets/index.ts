@@ -131,7 +131,8 @@ export async function getPreset(dataDir: string, id: string, warn?: PresetWarn):
 
 /**
  * 按 config.preset 解析预设；兼容旧 config.persona。
- * sessionOverride（会话级 preset）非空时优先于扩展全局配置；`classic` 强制返回 null。
+ * sessionOverride（会话级 preset）非空时优先于扩展全局配置；`classic` 强制返回 null；
+ * 未设置 / 空串默认落到标准预设（standard）。
  */
 export async function resolvePreset(dataDir: string, config: Record<string, unknown>, warn: PresetWarn = () => undefined, sessionOverride?: string): Promise<AgentPreset | null> {
   const override = typeof sessionOverride === "string" ? sessionOverride.trim() : "";
@@ -140,8 +141,8 @@ export async function resolvePreset(dataDir: string, config: Record<string, unkn
     : typeof config.persona === "string"
       ? config.persona.trim()
       : "";
-  const id = override || configured;
-  if (!id || id === "classic") return null;
+  const id = override || configured || "standard";
+  if (id === "classic") return null;
   await ensureMigrated(dataDir);
   const user = (await loadUserPresets(dataDir, warn)).find((preset) => preset.id === id);
   if (user) {

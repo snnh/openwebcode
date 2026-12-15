@@ -6,6 +6,7 @@ import { BUILTIN_PRESETS, getPreset, listPresets, resolvePreset } from "../src/e
 import { ExtensionManager } from "../src/extensions/extension-manager.js";
 import { applyToolShaping } from "../src/agent/tool-schemas.js";
 import { buildSystemPrompt } from "../src/agent/prompts/prompt-builder.js";
+import { MemorySectionBuilder } from "../src/agent/memory-section.js";
 import { buildServer } from "../src/app.js";
 import type { AgentRunner } from "../src/agent/agent-runner.js";
 import type { CoreClient } from "../src/core-client.js";
@@ -57,6 +58,106 @@ describe("Agent 预设：数据目录迁移与旧路径兼容", () => {
     } finally {
       await manager.close();
     }
+  });
+});
+
+describe("Agent 预设：标准模式", () => {
+  it("内置 standard 为默认预设：标准提示词、白名单工具与 first-turn 项目上下文", async () => {
+    const dataDir = await root();
+    const standard = BUILTIN_PRESETS.find((preset) => preset.id === "standard");
+    expect(standard).toMatchObject({
+      name: "标准",
+      category: "standard",
+      promptStyle: "standard",
+      projectContext: "first-turn",
+      externalTools: true,
+      identity: "You are an AI agent powered by OpenWebCode.",
+    });
+    expect(standard?.allowedBuiltIns).toEqual(expect.arrayContaining([
+      "bash", "read_file", "read_media", "git_commit", "web_search", "web_fetch",
+      "ask_user", "subagent", "task_output", "task_stop", "load_skill",
+      "spawn_swarm", "cron_create", "cron_list", "cron_delete",
+      "timeline_tree", "timeline_tasks", "timeline_pull", "timeline_read", "timeline_reply",
+    ]));
+    expect(standard?.allowedBuiltIns).not.toEqual(expect.arrayContaining([
+      "write_file", "edit_file", "glob", "grep", "test_runner", "git_status", "git_diff",
+      "repo_map", "code_search", "todo_write", "remember",
+    ]));
+    expect(standard?.basePrompt).toContain("The repository and the conversation are the source of truth.");
+    expect(standard?.basePrompt).toContain("Use read_media when an image, video, or audio file is part of the task.");
+    expect(standard?.basePrompt).toContain("use timeline_tree and timeline_tasks");
+    expect(standard?.basePrompt).toContain("show file paths as `path:line` when useful.");
+
+    await expect(listPresets(dataDir)).resolves.toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: "standard", name: "标准", category: "standard", builtin: true }),
+    ]));
+    // 未设置 / 空串默认落到标准预设；显式 classic 才回退经典
+    await expect(resolvePreset(dataDir, {})).resolves.toMatchObject({ id: "standard" });
+    await expect(resolvePreset(dataDir, { preset: "" })).resolves.toMatchObject({ id: "standard" });
+    await expect(resolvePreset(dataDir, { preset: "classic" })).resolves.toBeNull();
+    await expect(resolvePreset(dataDir, { preset: "standard" }, () => undefined, "classic")).resolves.toBeNull();
+
+    // 标准形态不追加 Prompt version，但保留 cwd、工具目录、项目上下文与安全边界。
+    const prompt = buildSystemPrompt({
+      cwd: "/work/demo",
+      tools: [{ name: "bash", description: "Run a command.", inputSchema: { type: "object" } }],
+      identity: standard!.identity,
+      basePromptOverride: standard!.basePrompt,
+      standard: true,
+      projectContext: [{ path: "workspace instructions and memory", content: "## AGENTS.md\nFollow rules." }],
+      finalConstraints: ["## Safety boundary\n- Stay within the workspace."],
+      customAppend: "Be concise.",
+    });
+    expect(prompt.startsWith("You are an AI agent powered by OpenWebCode.")).toBe(true);
+    expect(prompt).toContain("The repository and the conversation are the source of truth.");
+    expect(prompt).toContain("Available tools: one-line summary");
+    expect(prompt).toContain("<project_context>");
+    expect(prompt).toContain("## Safety boundary");
+    expect(prompt).toContain("<custom_instructions>");
+    expect(prompt).toContain("Current working directory: /work/demo");
+    expect(prompt).not.toContain("Prompt version:");
+    expect(prompt).not.toContain("Work discipline");
+  });
+
+  it("standard 白名单裁剪内置工具，并实现 first-turn 项目上下文与项目 memory 隔离", async () => {
+    const dataDir = await root();
+    const standard = BUILTIN_PRESETS.find((preset) => preset.id === "standard")!;
+    const tools = [
+      { name: "bash", description: "Run a command.", inputSchema: { type: "object" } },
+      { name: "read_file", description: "Read a file.", inputSchema: { type: "object" } },
+      { name: "write_file", description: "Write a file.", inputSchema: { type: "object" } },
+      { name: "todo_write", description: "Todos.", inputSchema: { type: "object" } },
+      { name: "timeline_tree", description: "Tree.", inputSchema: { type: "object" } },
+    ];
+    const shaped = applyToolShaping(tools, {
+      allowedBuiltIns: new Set(standard.allowedBuiltIns),
+      hideBuiltIns: new Set(standard.hideBuiltIns),
+      toolDescriptions: new Map(),
+      aliases: new Map(),
+      externalTools: standard.externalTools,
+    });
+    expect(shaped.tools.map((tool) => tool.name)).toEqual(["bash", "read_file", "timeline_tree"]);
+
+    const cwd = path.join(dataDir, "work");
+    await mkdir(path.join(cwd, ".owc"), { recursive: true });
+    await writeFile(path.join(cwd, "CLAUDE.md"), "CLAUDE LOCAL CONTENT\n");
+    await writeFile(path.join(cwd, "AGENTS.md"), "AGENTS LOCAL CONTENT\n");
+    await writeFile(path.join(cwd, ".owc", "memory.md"), "PROJECT MEMORY SECRET\n");
+    await writeFile(path.join(dataDir, "memory.md"), "GLOBAL MEMORY CONTENT\n");
+    const memory = new MemorySectionBuilder(dataDir);
+    const first = await memory.build(cwd, "first-turn", { firstTurn: true });
+    expect(first).toContain("CLAUDE LOCAL CONTENT");
+    expect(first).toContain("AGENTS LOCAL CONTENT");
+    expect(first).toContain("GLOBAL MEMORY CONTENT");
+    expect(first).not.toContain("PROJECT MEMORY SECRET");
+    expect(first).not.toContain(".owc/memory.md");
+    const later = await memory.build(cwd, "first-turn", { firstTurn: false });
+    expect(later).toContain("- CLAUDE.md");
+    expect(later).toContain("- AGENTS.md");
+    expect(later).not.toContain("CLAUDE LOCAL CONTENT");
+    expect(later).not.toContain("AGENTS LOCAL CONTENT");
+    expect(later).not.toContain("GLOBAL MEMORY CONTENT");
+    expect(later).not.toContain(".owc/memory.md");
   });
 });
 
@@ -161,6 +262,12 @@ describe("Agent 预设 REST", () => {
     await pricing.initialize();
     const providers = new ProviderRegistry();
     providers.register({ name: "anthropic", async *streamChat() { yield { type: "done", stopReason: "end_turn" }; } });
+    // 存量空 preset 视为未设置，加载时迁移为标准预设。
+    await mkdir(path.join(dataDir, "extensions"), { recursive: true });
+    await writeFile(path.join(dataDir, "extensions", "extensions.json"), JSON.stringify({
+      version: 1,
+      extensions: { "agent-presets": { enabled: true, config: { preset: "" } } },
+    }));
     const extensions = new ExtensionManager(dataDir);
     await extensions.initialize();
     const app = await buildServer({
@@ -175,9 +282,17 @@ describe("Agent 预设 REST", () => {
     try {
       const list = await app.inject({ method: "GET", url: "/api/extensions/agent-presets/presets" });
       expect(list.statusCode).toBe(200);
-      expect(list.json()).toMatchObject({ directory: path.join(dataDir, "agent-presets", "presets"), enabled: true, config: { preset: "" } });
+      expect(list.json()).toMatchObject({ directory: path.join(dataDir, "agent-presets", "presets"), enabled: true, config: { preset: "standard" } });
       const detail = await app.inject({ method: "GET", url: "/api/extensions/agent-presets/presets/minimal" });
       expect(detail.json()).toMatchObject({ id: "minimal", builtin: true, promptStyle: "minimal" });
+      const standardDetail = await app.inject({ method: "GET", url: "/api/extensions/agent-presets/presets/standard" });
+      expect(standardDetail.json()).toMatchObject({ id: "standard", category: "standard", builtin: true, promptStyle: "standard", projectContext: "first-turn" });
+      const transformed = await extensions.transformPrompt({ sessionId: "s", cwd: dataDir, identity: "", basePrompt: "", productSections: [] });
+      expect(transformed).toMatchObject({
+        promptStyle: "standard",
+        projectContext: "first-turn",
+        identity: "You are an AI agent powered by OpenWebCode.",
+      });
       const tools = await app.inject({ method: "GET", url: "/api/extensions/agent-presets/tools" });
       expect(tools.json().tools.map((tool: { name: string }) => tool.name)).toEqual(expect.arrayContaining(["bash", "edit_file"]));
 

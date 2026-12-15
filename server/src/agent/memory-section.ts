@@ -33,9 +33,14 @@ export class MemorySectionBuilder {
     }
   }
 
-  async build(cwd: string, mode: "content" | "paths" | "none" = "content"): Promise<string> {
+  async build(
+    cwd: string,
+    mode: "content" | "paths" | "none" | "first-turn" = "content",
+    options: { firstTurn?: boolean } = {},
+  ): Promise<string> {
     if (mode === "none") return "";
     if (mode === "paths") return this.buildPathsOnly(cwd);
+    if (mode === "first-turn") return this.buildFirstTurn(cwd, options.firstTurn === true);
     const sections: string[] = [];
     const add = (title: string, body: string): void => {
       const trimmed = body.trim();
@@ -49,6 +54,46 @@ export class MemorySectionBuilder {
     add("Project memory (.owc/memory.md)", await this.readMemoryFileCached(cwd, path.join(cwd, ".owc", "memory.md")));
     if (this.dataDir) add("Global memory", await this.readMemoryFileCached(this.dataDir, path.join(this.dataDir, "memory.md")));
     return sections.length === 0 ? "" : `\n\n${sections.join("\n\n")}`;
+  }
+
+  /**
+   * 标准预设首轮/后续的项目上下文：
+   * - 首轮：注入 CLAUDE.md、AGENTS.md 与全局 memory 完整内容；
+   * - 后续：只列工作区 CLAUDE.md / AGENTS.md 路径，不再重复注入全局 memory；
+   * - 项目 `.owc/memory.md` 两阶段都不注入、也不列路径。
+   */
+  private async buildFirstTurn(cwd: string, firstTurn: boolean): Promise<string> {
+    if (!firstTurn) {
+      const found = await this.listWorkspaceFiles(cwd, ["CLAUDE.md", "AGENTS.md"]);
+      return found.length === 0
+        ? ""
+        : `\n\n## Workspace instruction files (read as needed)\n${found.map((file) => `- ${file}`).join("\n")}`;
+    }
+    const sections: string[] = [];
+    const add = (title: string, body: string): void => {
+      const trimmed = body.trim();
+      if (trimmed === "") return;
+      const text = trimmed.length > MEMORY_SECTION_LIMIT ? `${trimmed.slice(0, MEMORY_SECTION_LIMIT)}…(truncated)` : trimmed;
+      sections.push(`## ${title}\n${text}`);
+    };
+    for (const name of ["CLAUDE.md", "AGENTS.md"]) {
+      add(name, await this.readMemoryFileCached(cwd, path.join(cwd, name)));
+    }
+    if (this.dataDir) add("Global memory", await this.readMemoryFileCached(this.dataDir, path.join(this.dataDir, "memory.md")));
+    return sections.length === 0 ? "" : `\n\n${sections.join("\n\n")}`;
+  }
+
+  private async listWorkspaceFiles(cwd: string, candidates: string[]): Promise<string[]> {
+    const found: string[] = [];
+    for (const relative of candidates) {
+      try {
+        const info = await lstat(path.join(cwd, relative));
+        if (info.isFile() && !info.isSymbolicLink()) found.push(relative.split(path.sep).join("/"));
+      } catch {
+        // 不存在即跳过
+      }
+    }
+    return found;
   }
 
   /**
@@ -95,15 +140,7 @@ export class MemorySectionBuilder {
   /** 精简模式：全局 memory 注入内容，工作区约定文件只列相对路径（按需让模型自己读）。 */
   private async buildPathsOnly(cwd: string): Promise<string> {
     const candidates = ["CLAUDE.md", "AGENTS.md", path.join(".owc", "memory.md")];
-    const found: string[] = [];
-    for (const relative of candidates) {
-      try {
-        const info = await lstat(path.join(cwd, relative));
-        if (info.isFile() && !info.isSymbolicLink()) found.push(relative.split(path.sep).join("/"));
-      } catch {
-        // 不存在即跳过
-      }
-    }
+    const found = await this.listWorkspaceFiles(cwd, candidates);
     const globalMemory = this.dataDir
       ? await this.readMemoryFileCached(this.dataDir, path.join(this.dataDir, "memory.md"))
       : "";

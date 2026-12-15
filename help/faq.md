@@ -251,7 +251,7 @@ Windows 选 WSB 沙盒：一会话一 VM，关闭即销毁，仅工作目录留�
 - `pdf-to-image`（默认开）：PDF 先存到工作区 `.owc/uploads/`，再把最多 4 页转成图片附件
 - `owc-eval`（默认关）：内置回归评测面板，固定 mock 任务在隔离工作区回放，不用你的模型 Key
 - `session-format-upgrade`（默认关）：手动把旧会话格式升到当前版本——补上 Responses 的 thinking signature、tool_call 的 itemId 等，顺手清掉孤儿工具调用。触发即锁 409，升级前自动备份可回滚
-- `agent-presets`（默认开）：在经典、精简、五档拟态与自定义预设之间切换提示词与工具集，底层实现与权限链不变
+- `agent-presets`（默认开）：在标准（默认）、经典、精简、五档拟态与自定义预设之间切换提示词与工具集，底层实现与权限链不变
 - `compact-vault`（默认关）：`/compact` 切换为档案库式压缩——完整上下文归档到会话 `compact/` 目录，上下文只留索引，主模型按 key 经 `recall_memory` 召回细节
 - `vision-tools`（默认关）：主模型不支持视觉时，图片交给视觉模型生成描述注入上下文（describe），或以占位符 + `describe_image` 工具按需提问（toolCall）
 - `dsh-sync`（默认关）：与 dsh（DeepSeek Harness）数据目录**双向手动**同步模型配置与会话——先预览差异、再逐项勾选；导出**不写明文 Key**（只生成 `OWC_SYNC_*_API_KEY` 引用）、只在 dsh 侧新建会话目录不覆盖；会话压缩同步需要 Node ≥22.15。模型配置同步暂不含 Gemini 原生接口。详见 [dsh-sync.md](./dsh-sync.md)
@@ -266,11 +266,11 @@ Windows 选 WSB 沙盒：一会话一 VM，关闭即销毁，仅工作目录留�
 
 底部「子代理」面板顶部手动启动：填任务描述、选类型。查代码、找引用、总结结构选 `explore`（只读）；要改文件、跑 bash 选 `general`（ask 模式下照样弹权限卡）。中断主 agent 会同时取消手动启动的子代理。
 
-### Q: Agent 预设怎么用？经典、精简和拟态有什么区别？
+### Q: Agent 预设怎么用？标准、经典、精简和拟态有什么区别？
 
-设置 →「Agent 预设」页签里全部预设平铺同级：**经典模式**零侵入（原有提示词 + 全量工具，默认）；**精简模式**是 OWC 原生精简——短提示词 + 工具白名单（`bash` 必选，读写与联网/媒体/`ask_user` 默认开，Git/分析/子代理/工作流默认关，扩展与 MCP 工具不进工具表）；**拟态**是内置的 `claude-code`/`kimi-code`/`zcode`/`codex`/`dsh-minimal` 五档，把提示词与工具命名切换成对应产品风格；**自定义**由你复制或新建。默认预设对新会话生效，单个会话可在顶栏下拉单独覆盖（含「经典模式（本会话）」强制回经典），优先级为会话级 > 全局 > 经典。
+设置 →「Agent 预设」页签里全部预设平铺同级：**标准模式**是默认——标准提示词 + 工具白名单（`bash` 为主，保留 `read_file`/`read_media`/`git_commit` 等，文件修改/搜索/测试走 bash，首轮注入 `CLAUDE.md`/`AGENTS.md` 与全局 memory，后续只列工作区约定路径，项目 `.owc/memory.md` 不注入也不列路径）；**经典模式**零侵入（原有提示词 + 全量工具）；**精简模式**是 OWC 原生精简——短提示词 + 工具白名单（`bash` 必选，读写与联网/媒体/`ask_user` 默认开，Git/分析/子代理/工作流默认关，扩展与 MCP 工具不进工具表）；**拟态**是内置的 `claude-code`/`kimi-code`/`zcode`/`codex`/`dsh-minimal` 五档，把提示词与工具命名切换成对应产品风格；**自定义**由你复制或新建。默认预设对新会话生效，单个会话可在顶栏下拉单独覆盖（含「经典模式（本会话）」强制回经典），优先级为会话级 > 全局 > 标准。
 
-自制：把预设 JSON（必填 `id`/`name`/`identity`/`basePrompt`，可选 `allowedBuiltIns`/`hideBuiltIns`/`aliases`/`productSections`/`toolDescriptions`/`firstTurnOnlyTools`）放进 `<数据目录>/agent-presets/presets/`，一个文件一个预设；旧 `env-sim/personas/` 会自动迁移并保留目录链接。`id` 与内置相同时即覆盖该内置，删除覆盖文件即还原。详见 [usage.md 的官方扩展一节](./usage.md#extension-host-与官方扩展)。
+自制：把预设 JSON（必填 `id`/`name`/`identity`/`basePrompt`，可选 `promptStyle`/`projectContext`/`allowedBuiltIns`/`hideBuiltIns`/`aliases`/`productSections`/`toolDescriptions`/`firstTurnOnlyTools`）放进 `<数据目录>/agent-presets/presets/`，一个文件一个预设；旧 `env-sim/personas/` 会自动迁移并保留目录链接。`id` 与内置相同时即覆盖该内置，删除覆盖文件即还原。详见 [usage.md 的官方扩展一节](./usage.md#extension-host-与官方扩展)。
 
 ### Q: Hooks 安全吗？
 

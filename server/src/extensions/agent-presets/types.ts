@@ -11,7 +11,7 @@ export interface PresetAlias {
   deferLoading?: boolean;
 }
 
-export type PresetCategory = "minimal" | "mimicry" | "custom";
+export type PresetCategory = "standard" | "minimal" | "mimicry" | "custom";
 
 export interface AgentPreset {
   id: string;
@@ -27,10 +27,11 @@ export interface AgentPreset {
   allowedBuiltIns?: string[];
   /** 黑名单：拟态预设继续使用；白名单之后再剔除。 */
   hideBuiltIns: string[];
-  /** 提示词形态：classic=现有完整框架；minimal=精简模式专用裁剪。缺省 classic。 */
-  promptStyle?: "classic" | "minimal";
-  /** 项目上下文：paths=全局记忆注入+工作区文件只列路径；content=经典全量；none=不注入。缺省 content。 */
-  projectContext?: "paths" | "content" | "none";
+  /** 提示词形态：classic=现有完整框架；minimal=精简模式专用裁剪；standard=标准形态。缺省 classic。 */
+  promptStyle?: "classic" | "minimal" | "standard";
+  /** 项目上下文：paths=全局记忆注入+工作区文件只列路径；content=经典全量；none=不注入；
+   * first-turn=首轮全量（不含项目记忆），后续仅列工作区约定文件路径。缺省 content。 */
+  projectContext?: "first-turn" | "paths" | "content" | "none";
   /** 是否允许扩展/MCP 工具进入工具表；精简模式默认 false，经典/拟态默认 true。 */
   externalTools?: boolean;
   aliases: PresetAlias[];

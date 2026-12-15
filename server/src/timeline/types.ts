@@ -126,7 +126,7 @@ export interface TimelineToolOutcome {
 }
 
 export interface TimelineConfig {
-  /** Timeline 启用时是否保留 todo_write；默认 false（由 Timeline 替代 Todo）。 */
+  /** Timeline 启用时是否保留 todo_write；默认 true（可与 Timeline 并存）。 */
   allowTodo: boolean;
   /** 连续多少次 agent 迭代没有成功更新任务后提醒。 */
   reminderIterations: number;
@@ -142,7 +142,7 @@ export interface TimelineConfig {
 }
 
 const DEFAULT_TIMELINE_CONFIG: TimelineConfig = {
-  allowTodo: false,
+  allowTodo: true,
   reminderIterations: 24,
   maxTasks: 500,
   maxTrees: 30,
