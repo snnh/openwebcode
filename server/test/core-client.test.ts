@@ -180,11 +180,15 @@ describeIfCore("CoreClient (real core)", () => {
     // 预算截断：maxNodes=1 必定截断且原因上报
     await client.startGlobJob({ sessionId: "search-session", jobId: "glob-budget", kind: "glob", cwd: workspace, path: ".", pattern: "*", maxNodes: 1 });
     expect((await drain("glob-budget")).summary).toMatchObject({ truncated: true, reason: "nodes" });
-    // 取消语义：小工作区可能先跑完（Linux CI 出现过竞态），先铺足够多文件保证 cancel 到达时 job 仍在运行
+    // 取消语义：先铺足够多文件，并在开始请求后立即发送 cancel（不等待 start 响应回环），
+    // 消除「Node 收到响应后再发 cancel 时短任务已跑完」的调度抖动。
     mkdirSync(path.join(workspace, "bulk"));
     for (let i = 0; i < 3000; i += 1) writeFileSync(path.join(workspace, "bulk", `f${i}.txt`), `beta line ${i}\n`);
-    await client.startGrepJob({ sessionId: "search-session", jobId: "grep-cancel", kind: "grep", cwd: workspace, path: "bulk", pattern: "beta" });
-    expect(await client.cancelJob({ sessionId: "search-session", jobId: "grep-cancel" })).toEqual({ jobId: "grep-cancel", accepted: true }); expect((await drainJob(client, "search-session", "grep-cancel", 64, 100)).state).toBe("cancelled");
+    const started = client.startGrepJob({ sessionId: "search-session", jobId: "grep-cancel", kind: "grep", cwd: workspace, path: "bulk", pattern: "beta" });
+    const cancelled = client.cancelJob({ sessionId: "search-session", jobId: "grep-cancel" });
+    expect(await cancelled).toEqual({ jobId: "grep-cancel", accepted: true });
+    expect((await started).jobId).toBe("grep-cancel");
+    expect((await drainJob(client, "search-session", "grep-cancel", 64, 100)).state).toBe("cancelled");
   }, 30_000);
 });
 
