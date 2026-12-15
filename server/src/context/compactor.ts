@@ -45,22 +45,41 @@ export const COMPACT_OVERVIEW_SYSTEM = `你是上下文压缩器。把对话中�
 只输出概览本身。
 禁止逐字复述对话原文；输出必须显著短于输入。`;
 
-/** 从快速模型的 overview 输出中解析「用户明确指令」小节（- 列表行）。 */
+const PI_OVERVIEW_HEADINGS: readonly RegExp[] = [
+  /^#{1,6}\s+Goal\b/im,
+  /^#{1,6}\s+Constraints & Preferences\b/im,
+  /^#{1,6}\s+Progress\b/im,
+  /^#{1,6}\s+Key Decisions\b/im,
+  /^#{1,6}\s+Next Steps\b/im,
+  /^#{1,6}\s+Critical Context\b/im,
+];
+
+function isPiOverviewSummary(summary: string): boolean {
+  return PI_OVERVIEW_HEADINGS.filter((heading) => heading.test(summary)).length >= 3;
+}
+
+/** 从快速模型的 overview 输出中解析「用户明确指令」小节（兼容 Pi 的 Constraints & Preferences）。 */
 export function extractInstructions(text: string): string[] {
   const collected: string[] = [];
   let inSection = false;
   for (const line of text.split("\n")) {
-    if (/用户明确指令/.test(line)) {
+    const trimmed = line.trim();
+    if (/用户明确指令/.test(trimmed) || /^#{1,6}\s+Constraints & Preferences\b/i.test(trimmed)) {
       inSection = true;
       continue;
     }
     if (!inSection) continue;
-    const item = line.match(/^\s*[-*]\s+(.+)$/);
-    if (item) {
-      collected.push(item[1]!.trim());
+    if (/^#{1,6}\s+/.test(trimmed) || /^(目标|行动|修改文件|关键发现|未决事项)[:：]?$/.test(trimmed)) break;
+    if (trimmed === "") {
+      if (collected.length > 0) break;
       continue;
     }
-    if (line.trim() === "" && collected.length === 0) continue;
+    const item = line.match(/^\s*[-*]\s+(.+)$/);
+    if (item) {
+      const value = item[1]!.trim();
+      if (!/^\[?\(?none\)?\]?$/i.test(value)) collected.push(value);
+      continue;
+    }
     break;
   }
   return collected;
@@ -85,16 +104,17 @@ export function mergeInstructions(previous: string[], extracted: string[]): stri
  * 模型偶尔会把待压缩对话原文原样返回（或返回思考内容），此类输出既没瘦身、
  * 又会因 uptoIndex 前进而永久失去重新压缩的机会，写入账本前必须拦截。
  */
-function validateCompactionOutput(mode: "toolcalls" | "overview", summary: string, transcriptLength: number): string | undefined {
+export function validateCompactionOutput(mode: "toolcalls" | "overview", summary: string, transcriptLength: number): string | undefined {
   // 复述原文：转录由 renderSpan 用【role】标记拼接，输出若带角色标记即逐字复述
   if (/【(user|assistant|system|tool)】/.test(summary)) {
     return "输出复述了对话原文（含转录角色标记）";
   }
   if (mode === "overview") {
-    // 概览模式：6 个小节至少命中 3 个，否则未按格式
+    // 概览模式：OWC 中文六段或 Pi 英文六段至少命中 3 个，否则未按格式
     const sections = ["目标", "行动", "修改文件", "关键发现", "未决事项", "用户明确指令"];
-    if (sections.filter((name) => summary.includes(name)).length < 3) {
-      return "输出未按概览格式（应含目标/行动/修改文件/关键发现/未决事项/用户明确指令小节）";
+    const chineseValid = sections.filter((name) => summary.includes(name)).length >= 3;
+    if (!chineseValid && !isPiOverviewSummary(summary)) {
+      return "输出未按概览格式（应含目标/行动/修改文件/关键发现/未决事项/用户明确指令，或 Pi 的 Goal/Constraints & Preferences/Progress/Key Decisions/Next Steps/Critical Context）";
     }
   } else {
     // toolcalls 模式：非空行至少半数匹配占位行格式（- [工具] …）

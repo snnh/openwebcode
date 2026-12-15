@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { DEFAULT_EXEC_TIMEOUT_MS, MAX_COMMAND_OUTPUT_B64_CHARS } from "../exec-timeout.js";
 import os from "node:os";
 import path from "node:path";
@@ -71,6 +71,7 @@ import { checkpointSummary } from "../snapshots/backend.js";
 import { getSnapshotBackend } from "../snapshots/index.js";
 import { acquireSnapshotSessionLock, isTerminalOpening } from "../snapshots/session-lock.js";
 import { ToolAliasResolver, normalizeBuiltinToolInput } from "./tool-alias.js";
+import { applyBatchEdits } from "./batch-edit.js";
 
 import { digestSwarmBoard, SWARM_BOARD_EXCERPT_LIMIT, swarmBoardPath, writeSwarmRoster, type SwarmRosterMember } from "./swarm-board.js";
 import type { ChatMessage, MessageContent, NodeEnv, PythonEnv, SessionMeta } from "../sessions/types.js";
@@ -2823,6 +2824,31 @@ export class AgentRunner {
     };
   }
 
+  /**
+   * 批量原子编辑（Pi `edit` 形态）：读取完整原文，对原始内容一次性校验并应用全部
+   * edits，再以 expectedSha256 条件写回；任何一步失败都不会留下部分修改。
+   */
+  private async editFileBatch(sessionId: string, path: string, rawEdits: unknown): Promise<{ path: string; edits: number }> {
+    let original: string;
+    if (this.core.readFileBase64) {
+      const read = await this.core.readFileBase64({ sessionId, path });
+      if (read.truncated) throw new Error(`File is too large to edit in one batch: ${path}`);
+      try {
+        original = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(read.base64, "base64"));
+      } catch {
+        throw new Error(`File is not valid UTF-8: ${path}`);
+      }
+    } else {
+      const read = await this.core.readFile({ sessionId, path, offset: 1, limit: 1_000_000_000 });
+      if (read.truncated) throw new Error(`File is too large to edit in one batch: ${path}`);
+      original = read.content;
+    }
+    const updated = applyBatchEdits(original, rawEdits, path);
+    const expectedSha256 = createHash("sha256").update(Buffer.from(original, "utf8")).digest("hex");
+    await this.core.writeFile({ sessionId, path, content: updated, expectedSha256 });
+    return { path, edits: Array.isArray(rawEdits) ? rawEdits.length : 0 };
+  }
+
   private async callCoreFileTool(sessionId: string, name: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<string> {
     // glob/grep 的 path 可选（schema 未列入 required），缺省从会话根开始；
     // read/write/edit 必须显式给出文件路径。
@@ -2831,7 +2857,11 @@ export class AgentRunner {
     let value: unknown;
     if (name === "read_file") value = await this.core.readFile({ sessionId, path, ...(input.offset === undefined ? {} : { offset: Number(input.offset) }), ...(input.limit === undefined ? {} : { limit: Number(input.limit) }) });
     else if (name === "write_file") value = await this.core.writeFile({ sessionId, path, content: String(input.content ?? ""), ...(input.createDirs === undefined ? {} : { createDirs: Boolean(input.createDirs) }) });
-    else if (name === "edit_file") value = await this.core.editFile({ sessionId, path, oldText: String(input.oldText ?? ""), newText: String(input.newText ?? ""), ...(input.replaceAll === undefined ? {} : { replaceAll: Boolean(input.replaceAll) }) });
+    else if (name === "edit_file") {
+      value = Array.isArray(input.edits)
+        ? await this.editFileBatch(sessionId, path, input.edits)
+        : await this.core.editFile({ sessionId, path, oldText: String(input.oldText ?? ""), newText: String(input.newText ?? ""), ...(input.replaceAll === undefined ? {} : { replaceAll: Boolean(input.replaceAll) }) });
+    }
     else if (name === "glob" || name === "grep") {
       const pattern = String(input.pattern ?? "");
       // 优先走 core 并行 search job（4 工作线程，不阻塞 core 主循环）；core 无 searchJob

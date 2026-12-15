@@ -161,6 +161,70 @@ describe("Agent 预设：标准模式", () => {
   });
 });
 
+describe("Agent 预设：Pi 拟态", () => {
+  it("内置 pi 预设提供 Pi 1.10.0 提示词、工具形态与英文压缩格式", async () => {
+    const dataDir = await root();
+    const pi = BUILTIN_PRESETS.find((preset) => preset.id === "pi");
+    expect(pi).toMatchObject({
+      id: "pi",
+      name: "Pi",
+      category: "mimicry",
+      userAgent: "pi/1.10.0",
+      identity: "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
+    });
+    expect(pi?.basePrompt).toContain("Use edit for targeted changes.");
+    expect(pi?.compactOverviewPrompt).toContain("## Goal");
+    expect(pi?.compactOverviewPrompt).toContain("## Constraints & Preferences");
+    expect(pi?.compactOverviewPrompt).toContain("## Critical Context");
+    expect(pi?.hideBuiltIns).toEqual(expect.arrayContaining(["glob", "grep", "web_search", "subagent", "todo_write", "timeline_tree"]));
+    expect(pi?.hideBuiltIns).not.toEqual(expect.arrayContaining(["bash", "read_file", "write_file", "edit_file", "read_media"]));
+    expect(pi?.aliases.map((alias) => alias.as)).toEqual(["bash", "read", "write", "edit", "read_image"]);
+
+    const builtIns = ["bash", "read_file", "write_file", "edit_file", "read_media", "glob", "web_search"].map((name) => ({
+      name,
+      description: `${name} original`,
+      inputSchema: { type: "object" },
+    }));
+    const shaped = applyToolShaping(builtIns, {
+      hideBuiltIns: new Set(pi!.hideBuiltIns),
+      toolDescriptions: new Map(),
+      aliases: new Map(pi!.aliases.map((alias) => [alias.as, { from: alias.from, ...(alias.description ? { description: alias.description } : {}), ...(alias.inputSchema ? { inputSchema: alias.inputSchema } : {}), ...(alias.argMap ? { argMap: alias.argMap } : {}) }])),
+    });
+    expect(shaped.tools.map((tool) => tool.name)).toEqual(["bash", "read", "write", "edit", "read_image"]);
+    const editTool = shaped.tools.find((tool) => tool.name === "edit");
+    expect(editTool?.inputSchema).toMatchObject({
+      required: ["path", "edits"],
+      properties: { edits: { type: "array", items: { required: ["oldText", "newText"] } } },
+    });
+
+    // ExtensionManager 允许同名别名覆盖（bash -> bash）并应用 Pi 的隐藏清单与提示词。
+    await mkdir(path.join(dataDir, "extensions"), { recursive: true });
+    await writeFile(path.join(dataDir, "extensions", "extensions.json"), JSON.stringify({
+      version: 1,
+      extensions: {
+        "agent-presets": { enabled: true, config: { preset: "pi" } },
+        "context-saver": { enabled: false }, "attention-optimizer": { enabled: false },
+        "content-lens": { enabled: false }, "pdf-to-image": { enabled: false },
+        "owc-eval": { enabled: false }, "session-format-upgrade": { enabled: false },
+        "compact-vault": { enabled: false }, "vision-tools": { enabled: false },
+        "timeline": { enabled: false }, "dsh-sync": { enabled: false },
+      },
+    }));
+    const extensions = new ExtensionManager(dataDir);
+    await extensions.initialize();
+    try {
+      const active = await extensions.activeToolShaping(builtIns.map((tool) => tool.name));
+      expect(active?.aliases.get("bash")).toMatchObject({ from: "bash" });
+      expect(active?.aliases.has("edit")).toBe(true);
+      expect(active?.hideBuiltIns.has("glob")).toBe(true);
+      const transformed = await extensions.transformPrompt({ sessionId: "s", cwd: dataDir, identity: "", basePrompt: "", productSections: [] });
+      expect(transformed).toMatchObject({ identity: pi!.identity, basePromptOverride: pi!.basePrompt, productSections: [] });
+    } finally {
+      await extensions.close();
+    }
+  });
+});
+
 describe("Agent 预设：精简模式", () => {
   it("内置 minimal 走白名单与精简提示词；未知名与 classic 不启用任何形态", async () => {
     const dataDir = await root();

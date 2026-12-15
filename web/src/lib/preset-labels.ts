@@ -10,6 +10,7 @@ const PRESET_EN: Record<string, { name: string; description: string }> = {
   "kimi-code": { name: "Kimi Code", description: "Mimics Kimi Code's prompts, tool names, and conventions." },
   zcode: { name: "ZCode", description: "Mimics ZCode's prompts, tool names, and conventions." },
   codex: { name: "Codex", description: "Mimics Codex's prompts, tool names, and conventions." },
+  pi: { name: "Pi", description: "Mimics Pi 1.10.0's prompts, tool names, and compaction format." },
   "dsh-minimal": { name: "DSH Minimal", description: "Based on DeepSeek Harness Minimal's prompt and initial setup; more tools join in the second turn." },
 };
 

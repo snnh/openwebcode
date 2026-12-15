@@ -1,6 +1,7 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { Compactor } from "../src/context/compactor.js";
+import { Compactor, extractInstructions, validateCompactionOutput } from "../src/context/compactor.js";
+import { parseSedimentSections } from "../src/memory.js";
 import type { FastModelClient } from "../src/fast-model.js";
 import { SessionStore } from "../src/sessions/session-store.js";
 import { tempRoot } from "./helpers/temp-roots.js";
@@ -46,5 +47,30 @@ describe("Compactor 自动压缩边界", () => {
     });
     expect(result.changed).toBe(true);
     expect(result.uptoIndex).toBeLessThanOrEqual(15);
+  });
+});
+
+
+describe("Compactor Pi 英文摘要格式", () => {
+  it("接受 Pi 六段格式并提取指令与记忆沉淀，同时兼容中文格式", () => {
+    const piSummary = [
+      "## Goal", "Ship the Pi preset",
+      "", "## Constraints & Preferences", "- Keep API stable", "- (none)",
+      "", "## Progress", "### Done", "- [x] Preset added",
+      "", "## Key Decisions", "- **Use English format**: preserve Pi structure",
+      "", "## Next Steps", "1. Verify build",
+      "", "## Critical Context", "- src/agent/batch-edit.ts",
+    ].join("\n");
+    expect(validateCompactionOutput("overview", piSummary, piSummary.length)).toBeUndefined();
+    expect(extractInstructions(piSummary)).toEqual(["Keep API stable"]);
+    expect(parseSedimentSections(piSummary)).toEqual(["**Use English format**: preserve Pi structure", "src/agent/batch-edit.ts"]);
+
+    const zhSummary = [
+      "目标：", "- 修复 bug", "行动：", "- 改代码", "修改文件：", "- src/a.ts",
+      "关键发现：", "- 根因在 A", "未决事项：", "- 待回归", "用户明确指令：", "- 不要改接口",
+    ].join("\n");
+    expect(validateCompactionOutput("overview", zhSummary, zhSummary.length)).toBeUndefined();
+    expect(extractInstructions(zhSummary)).toEqual(["不要改接口"]);
+    expect(parseSedimentSections(zhSummary)).toEqual(["根因在 A", "待回归"]);
   });
 });

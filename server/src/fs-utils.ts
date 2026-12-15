@@ -24,7 +24,7 @@ export async function ensureDirWithMode(dir: string, mode: number, platform: Nod
 }
 
 /** 路径是否等于 root 或位于其下（纯字符串判定，不解析 symlink）。 */
-export function isPathWithin(root: string, target: string): boolean {
+function isPathWithin(root: string, target: string): boolean {
   const relative = path.relative(path.resolve(root), path.resolve(target));
   return relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative));
 }

@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { AgentRunner } from "../src/agent/agent-runner.js";
 import { normalizeBuiltinToolInput } from "../src/agent/tool-alias.js";
+import { applyBatchEdits } from "../src/agent/batch-edit.js";
 import type { ExecRequest } from "../src/core-client.js";
 import { PricingCatalog } from "../src/cost/pricing-catalog.js";
 import { EventBus } from "../src/events/event-bus.js";
@@ -91,5 +93,54 @@ describe("内置工具异名参数容错（主循环）", () => {
       expect(result?.content).toContain(receivedKeys);
       expect(result?.content).not.toContain("Unsupported or invalid tool call");
     }
+  });
+});
+
+
+describe("Pi 原子批量 edit", () => {
+  it("所有 edits 针对原始内容校验并一次写回；重叠/缺失/重复不产生写入", async () => {
+    expect(applyBatchEdits("alpha\r\nbeta\r\ngamma\r\n", [
+      { oldText: "alpha", newText: "ALPHA" },
+      { oldText: "beta", newText: "BETA" },
+    ], "a.txt")).toBe("ALPHA\r\nBETA\r\ngamma\r\n");
+    expect(() => applyBatchEdits("a a", [{ oldText: "a", newText: "b" }], "a.txt")).toThrow(/occurs 2 times/);
+    expect(() => applyBatchEdits("abc", [{ oldText: "x", newText: "y" }], "a.txt")).toThrow(/not found/);
+    expect(() => applyBatchEdits("abcdef", [
+      { oldText: "abc", newText: "x" },
+      { oldText: "cde", newText: "y" },
+    ], "a.txt")).toThrow(/overlap/);
+    expect(() => applyBatchEdits("abc", [{ oldText: "abc", newText: "abc" }], "a.txt")).toThrow(/no changes/);
+
+    const readCalls: string[] = [];
+    const writes: Array<{ path: string; content: string; expectedSha256?: string }> = [];
+    const original = "alpha beta";
+    const core = makeFakeCore({
+      async readFileBase64(request: { sessionId: string; path: string }) {
+        readCalls.push(request.path);
+        return { base64: Buffer.from(original, "utf8").toString("base64"), size: original.length, truncated: false };
+      },
+      async writeFile(request: { sessionId: string; path: string; content: string; expectedSha256?: string }) {
+        writes.push({ path: request.path, content: request.content, ...(request.expectedSha256 ? { expectedSha256: request.expectedSha256 } : {}) });
+        return { ok: true as const };
+      },
+    });
+    const run = await setupAliasRun("edit_file", { path: "a.txt", edits: [
+      { oldText: "alpha", newText: "ALPHA" },
+      { oldText: "beta", newText: "BETA" },
+    ] }, core);
+    expect(run.result?.isError).toBe(false);
+    expect(readCalls).toEqual(["a.txt"]);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]?.path).toBe("a.txt");
+    expect(writes[0]?.content).toBe("ALPHA BETA");
+    expect(writes[0]?.expectedSha256).toBe(createHash("sha256").update(original).digest("hex"));
+
+    const failedWrites: string[] = [];
+    const failed = await setupAliasRun("edit_file", { path: "a.txt", edits: [{ oldText: "missing", newText: "x" }] }, makeFakeCore({
+      async readFileBase64() { return { base64: Buffer.from(original).toString("base64"), size: original.length, truncated: false }; },
+      async writeFile(request: { path: string }) { failedWrites.push(request.path); return { ok: true as const }; },
+    }));
+    expect(failed.result?.isError).toBe(true);
+    expect(failedWrites).toEqual([]);
   });
 });

@@ -393,7 +393,7 @@ export class ExtensionManager {
     if (!builtInNames.includes(alias.from)) return invalid(`unknown built-in tool "${alias.from}"`);
     if (shaping.hideBuiltIns.has(alias.from)) return; // 隐藏工具不可再被别名引出
     if (shaping.aliases.has(alias.as)) return invalid(`alias name "${alias.as}" is already taken`);
-    if (builtInNames.includes(alias.as) && !shaping.hideBuiltIns.has(alias.as)) return invalid(`"${alias.as}" collides with a non-hidden built-in tool`);
+    if (builtInNames.includes(alias.as) && alias.as !== alias.from && !shaping.hideBuiltIns.has(alias.as)) return invalid(`"${alias.as}" collides with a non-hidden built-in tool`);
     shaping.aliases.set(alias.as, {
       from: alias.from,
       ...(typeof alias.description === "string" ? { description: alias.description } : {}),

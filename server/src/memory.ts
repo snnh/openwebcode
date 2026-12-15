@@ -41,21 +41,26 @@ export async function appendMemory(filePath: string, facts: string[], root: stri
 
 const SEDIMENT_SECTIONS = ["关键发现", "未决事项"];
 const OTHER_SECTIONS = ["目标", "行动", "修改文件", "用户明确指令"];
+const PI_SEDIMENT_HEADINGS: readonly RegExp[] = [
+  /^#{1,6}\s+Key Decisions\b/i,
+  /^#{1,6}\s+Critical Context\b/i,
+];
 
 /**
  * 从 overview 摘要中解析「关键发现」「未决事项」两个小节的 "- " 列表项。
- * 小节标题兼容 **粗体** 标记与中/英文冒号；其他小节及非列表行终止当前小节。
+ * 小节标题兼容 **粗体** 标记与中/英文冒号；Pi 英文格式取 Key Decisions / Critical Context。
+ * 其他小节、Markdown 标题及非列表行终止当前小节。
  */
 export function parseSedimentSections(summary: string): string[] {
   const collected: string[] = [];
   const seen = new Set<string>();
   let inSection = false;
   for (const line of summary.split("\n")) {
-    if (SEDIMENT_SECTIONS.some((title) => line.includes(title))) {
+    if (SEDIMENT_SECTIONS.some((title) => line.includes(title)) || PI_SEDIMENT_HEADINGS.some((heading) => heading.test(line.trim()))) {
       inSection = true;
       continue;
     }
-    if (OTHER_SECTIONS.some((title) => line.includes(title))) {
+    if (OTHER_SECTIONS.some((title) => line.includes(title)) || /^#{1,6}\s+/.test(line.trim())) {
       inSection = false;
       continue;
     }

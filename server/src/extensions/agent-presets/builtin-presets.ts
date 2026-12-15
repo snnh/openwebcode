@@ -1451,6 +1451,149 @@ Be concise, structured, and focused on helping the next LLM seamlessly continue 
     ],
   },
   {
+    // Pi 拟态（earendil-works/pi，tag v1.10.0，MIT License, Copyright (c) 2026 Earendil Inc.）：
+    // 系统提示词 preamble、工具说明与压缩摘要格式参考该版本；OWC 将 Pi 的 read 拆为
+    // read（文本）与 read_image（媒体），edit 保持 edits[] 原子批量替换参数形态。
+    id: "pi",
+    name: "Pi",
+    category: "mimicry",
+    description: "拟态 Pi 1.10.0 的提示词、工具命名与压缩格式。",
+    userAgent: "pi/1.10.0",
+    identity: "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.",
+    basePrompt: [
+      "- Use bash for file operations like ls, rg, find",
+      "- Use read to examine files instead of cat or sed.",
+      "- Use write only for new files or complete rewrites.",
+      "- Use edit for targeted changes. Batch changes to one file in a single call.",
+      "- Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.",
+      "- Be concise in your responses",
+      "- Show file paths clearly when working with files",
+    ].join("\n"),
+    productSections: [],
+    compactOverviewPrompt: `The messages below are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.
+
+If a previous summary is present, preserve all existing information, add new progress, decisions, and context, and keep one complete summary in the same format.
+
+Use this EXACT format:
+
+## Goal
+[What is the user trying to accomplish? Can be multiple items if the session covers different tasks.]
+
+## Constraints & Preferences
+- [Any constraints, preferences, or requirements mentioned by user]
+- [Or "(none)" if none were mentioned]
+
+## Progress
+### Done
+- [x] [Completed tasks/changes]
+
+### In Progress
+- [ ] [Current work]
+
+### Blocked
+- [Issues preventing progress, if any]
+
+## Key Decisions
+- **[Decision]**: [Brief rationale]
+
+## Next Steps
+1. [Ordered list of what should happen next]
+
+## Critical Context
+- [Any data, examples, or references needed to continue]
+- [Or "(none)" if not applicable]
+
+Keep each section concise. Preserve exact file paths, function names, and error messages.`,
+    compactToolcallsPrompt: `The messages below are a conversation to compress. Rewrite each tool call as a one-line semantic placeholder in the form "- [tool] intent -> outcome". Keep file paths, commands and exit codes verbatim; drop output bodies. Output only these lines.`,
+    hideBuiltIns: [
+      "read_artifact", "repo_map", "code_search", "test_runner", "git_status", "git_diff", "git_commit",
+      "git_worktree_create", "git_worktree_remove", "git_worktree_merge", "glob", "grep",
+      "web_search", "web_fetch", "ask_user", "subagent", "spawn_swarm", "task_output", "task_stop",
+      "todo_write", "remember", "load_skill", "cron_create", "cron_list", "cron_delete",
+      "timeline_tree", "timeline_tasks", "timeline_pull", "timeline_read", "timeline_reply",
+    ],
+    aliases: [
+      {
+        from: "bash",
+        as: "bash",
+        description: "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated when it is too large.",
+        inputSchema: {
+          type: "object",
+          properties: { command: { type: "string", description: "Shell command to execute" } },
+          required: ["command"],
+          additionalProperties: false,
+        },
+        argMap: { command: "cmd" },
+      },
+      {
+        from: "read_file",
+        as: "read",
+        description: "Read the contents of a file. Use offset and limit for large files and continue with offset until complete.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            path: { type: "string", description: "Path to the file to read (relative or absolute)" },
+            offset: { type: "integer", description: "Line number to start reading from (1-indexed)" },
+            limit: { type: "integer", description: "Maximum number of lines to read" },
+          },
+          required: ["path"],
+          additionalProperties: false,
+        },
+      },
+      {
+        from: "write_file",
+        as: "write",
+        description: "Write content to a file. Creates the file if it doesn't exist, overwrites if it does.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            path: { type: "string", description: "Path to the file to write (relative or absolute)" },
+            content: { type: "string", description: "Content to write to the file" },
+          },
+          required: ["path", "content"],
+          additionalProperties: false,
+        },
+      },
+      {
+        from: "edit_file",
+        as: "edit",
+        description: "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            path: { type: "string", description: "Path to the file to edit (relative or absolute)" },
+            edits: {
+              type: "array",
+              description: "One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead.",
+              items: {
+                type: "object",
+                properties: {
+                  oldText: { type: "string", description: "Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call." },
+                  newText: { type: "string", description: "Replacement text for this targeted edit." },
+                },
+                required: ["oldText", "newText"],
+                additionalProperties: false,
+              },
+            },
+          },
+          required: ["path", "edits"],
+          additionalProperties: false,
+        },
+      },
+      {
+        from: "read_media",
+        as: "read_image",
+        description: "Read an image file (jpg, png, gif, webp, bmp) and attach it for the model to view.",
+        inputSchema: {
+          type: "object",
+          properties: { path: { type: "string", description: "Path to the image file (relative or absolute)" } },
+          required: ["path"],
+          additionalProperties: false,
+        },
+      },
+    ],
+  },
+  {
     // DeepSeek Harness 极简模式（@deepseek-ai/dsh@0.2.2-rc.5，仓库 tag
     // dsh-v0.2.2-rc.5 的 packages/bundle/web-app/presets/minimal.patch.yml，
     // MIT License, Copyright (c) 2026 DeepSeek）：persona 提示词原文完整复制
