@@ -70,6 +70,10 @@ export function Workbench({ sessions, agentState, onShowChat, main }: WorkbenchP
     ) ?? []);
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === "Escape") {
+        // 抽屉的 Esc 只负责关闭抽屉：阻止冒泡到 window 的命令分发，
+        // 否则运行中会同时命中 session.abort 中断会话。
+        event.preventDefault();
+        event.stopPropagation();
         if (isMobile) layout.setMobileSidebarOpen(false);
         else if (isCompact) layout.setCompactSidebarOpen(false);
         return;

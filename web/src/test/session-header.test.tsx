@@ -106,7 +106,7 @@ describe("SessionHeader 弹层与 pill", () => {
       const before = document.querySelector(".task-elapsed")!.textContent;
       await act(async () => { vi.advanceTimersByTime(2100); });
       expect(Number.parseInt(before!, 10) + 2).toBe(Number.parseInt(document.querySelector(".task-elapsed")!.textContent!, 10));
-      fireEvent.keyDown(document, { key: "Escape" });
+      expect(fireEvent.keyDown(document, { key: "Escape" })).toBe(false);
       expect(document.querySelector(".task-dropdown")).toBeNull(); expect(document.activeElement).toBe(trigger);
     } finally { vi.useRealTimers(); }
   });

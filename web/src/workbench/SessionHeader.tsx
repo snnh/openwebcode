@@ -183,7 +183,12 @@ export function SessionHeader({ session, agentState, costSummary, windowUsage, l
       if (refocus) tasksTriggerRef.current?.focus();
     };
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") close(true);
+      if (event.key === "Escape") {
+        // 下拉 Esc 只关闭下拉并还焦，不再冒泡触发 session.abort。
+        event.preventDefault();
+        event.stopPropagation();
+        close(true);
+      }
     };
     const onPointer = (event: PointerEvent): void => {
       const target = event.target as Node;
