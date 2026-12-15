@@ -74,8 +74,18 @@ const PATHS = {
       <path d="m6 17 5-5-5-5" />
     </>
   ),
+  "chevron-left": <path d="m15 18-6-6 6-6" />,
   "chevron-right": <path d="m9 18 6-6-6-6" />,
   "chevron-down": <path d="m6 9 6 6 6-6" />,
+  "timeline": (
+    <>
+      <path d="M6 4v16" />
+      <circle cx="6" cy="8" r="2" />
+      <circle cx="6" cy="16" r="2" />
+      <path d="M12 8h8" />
+      <path d="M12 16h8" />
+    </>
+  ),
   "chevron-up": <path d="m18 15-6-6-6 6" />,
   compress: (
     <>
@@ -265,9 +275,9 @@ const PATHS = {
   ),
   more: (
     <>
-      <circle cx="5" cy="12" r="1" fill="currentColor" stroke="none" />
-      <circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" />
-      <circle cx="19" cy="12" r="1" fill="currentColor" stroke="none" />
+      <circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none" />
     </>
   ),
   type: (

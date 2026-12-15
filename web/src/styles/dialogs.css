@@ -3,11 +3,12 @@
   padding: 10px 14px;
   font-size: var(--text-s);
   color: var(--text);
-  background: var(--surface-canvas);
+  background: var(--surface-floating);
   border: 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-subtle);
   outline: none;
 }
+.wb-overlay-input::placeholder { color: var(--text-placeholder); }
 .wb-overlay-input:focus-visible { border-bottom-color: var(--accent); }
 .wb-overlay-list { margin: 0; padding: 4px; overflow-y: auto; list-style: none; }
 .wb-overlay-item {
@@ -21,14 +22,16 @@
   font-size: var(--text-s);
   text-align: left;
 }
-.wb-overlay-item:hover, .wb-overlay-item.active { background: var(--accent-soft); color: var(--text); }
+.wb-overlay-item:hover { background: var(--surface-hover); color: var(--text); }
+.wb-overlay-item.active { background: var(--accent-soft); color: var(--text); }
 .wb-overlay-item-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-overlay-item-path { margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3); font-size: var(--text-2xs); }
 .wb-overlay-item kbd {
   margin-left: auto;
   padding: 1px 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
+  background: var(--surface-subtle);
   color: var(--text-3);
   font-family: var(--font-mono); font-size: var(--text-2xs); line-height: normal;
 }
@@ -66,9 +69,10 @@
   flex-direction: column;
   gap: 10px;
   padding: 28px 26px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-l);
   background: var(--surface-card);
+  box-shadow: var(--shadow-card);
 }
 .login-title { margin: 0; font-size: var(--text-xl); font-weight: var(--fw-600); text-align: center; }
 .login-subtitle { margin: 0 0 6px; font-size: var(--text-s); color: var(--text-2); text-align: center; }
@@ -115,9 +119,10 @@
   width: min(680px, 90vw);
   max-height: 80vh;
   padding: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-l);
+  background: var(--surface-floating);
+  box-shadow: var(--shadow-3);
   color: var(--text);
   display: flex;
   flex-direction: column;
@@ -232,8 +237,8 @@
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 4px 8px;
     padding: 8px 10px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-s);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius);
     background: var(--surface-card);
   }
   .shortcuts-table td { padding: 0; border: 0; min-width: 0; }

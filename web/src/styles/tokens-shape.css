@@ -12,7 +12,8 @@
     --radius-xl: 16px;
     --radius-full: 999px;
 
-    /* 阴影四档：亮色按层级递进，暗色在 tokens-color 中覆写 */
+    /* 阴影：卡片极轻、浮层递进；暗色在下方覆写 */
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 14px rgb(0 0 0 / 0.04);
     --shadow-1: 0 1px 2px rgb(0 0 0 / 0.06);
     --shadow-2: 0 4px 12px rgb(0 0 0 / 0.10);
     --shadow-3: 0 12px 32px rgb(0 0 0 / 0.18);
@@ -32,8 +33,10 @@
     --sp-24: 24px;
     --sp-32: 32px;
 
-    /* 尺寸 */
-    --control-h: 30px;
+    /* 尺寸：桌面 32 / 紧凑 28 / 触屏 40 */
+    --control-h: 32px;
+    --control-h-sm: 28px;
+    --touch-h: 40px;
     --row-h: 26px;
     --icon-col: 16px;
     --gutter: clamp(20px, 3vw, 52px);
@@ -55,6 +58,7 @@
   }
 
   [data-theme="dark"] {
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 0.30), 0 4px 14px rgb(0 0 0 / 0.22);
     --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
     --shadow-2: 0 4px 12px rgb(0 0 0 / 0.45);
     --shadow-3: 0 12px 32px rgb(0 0 0 / 0.5);

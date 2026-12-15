@@ -3,24 +3,27 @@
   :root {
     color-scheme: light;
 
-    /* 表面阶梯（亮色） */
-    --surface-canvas: #fafafa;
+    /* 表面阶梯（亮色）：画布略深于卡片，靠表面差 + 细边 + 轻阴影分层 */
+    --surface-canvas: #f5f5f5;
     --surface-card: #ffffff;
-    --surface-inset: #f2f2f2;
+    --surface-inset: #f1f1f1;
     --surface-floating: #ffffff;
     --surface-subtle: #f7f7f7;
-    --surface-hover: rgb(0 0 0 / 0.04);
-    --surface-active: rgb(0 0 0 / 0.06);
+    --surface-hover: rgb(0 0 0 / 0.045);
+    --surface-active: rgb(0 0 0 / 0.07);
+    --surface-selected: #ebebeb;
 
     /* 边框三档 */
-    --border-subtle: #ededed;
+    --border-subtle: #ececec;
     --border: #dcdcdc;
     --border-strong: #c2c2c2;
 
-    /* 文本三级 */
+    /* 文本三级 + 占位 / 禁用 */
     --text: #1f1f1f;
     --text-2: #4d4d4d;
     --text-3: #666666;
+    --text-placeholder: #8f8f8f;
+    --text-disabled: #a6a6a6;
 
     /* 语义色 */
     --amber: #8a5a00;
@@ -57,18 +60,20 @@
     --accent-hover: #2a2a2a;
     --on-accent: #ffffff;
     --accent-soft: #e8e8e8;
+    --focus-ring-soft: color-mix(in srgb, var(--accent) 14%, transparent);
   }
 
   [data-theme="dark"] {
     color-scheme: dark;
 
-    --surface-canvas: #181818;
+    --surface-canvas: #171717;
     --surface-card: #1f1f1f;
-    --surface-inset: #141414;
+    --surface-inset: #151515;
     --surface-floating: #252526;
     --surface-subtle: #232323;
     --surface-hover: rgb(255 255 255 / 0.06);
     --surface-active: rgb(255 255 255 / 0.10);
+    --surface-selected: #2b2b2b;
 
     --border-subtle: #2a2a2a;
     --border: #3c3c3c;
@@ -77,6 +82,8 @@
     --text: #e8e8e8;
     --text-2: #b8b8b8;
     --text-3: #909090;
+    --text-placeholder: #777777;
+    --text-disabled: #5c5c5c;
 
     --amber: #d29922;
     --amber-bg: #2b2312;
@@ -100,6 +107,7 @@
     --accent-hover: #e8e8e8;
     --on-accent: #1f1f1f;
     --accent-soft: #333333;
+    --focus-ring-soft: color-mix(in srgb, var(--accent) 22%, transparent);
   }
 
   /* ===== 主题强调色预设（亮色） ===== */

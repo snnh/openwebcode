@@ -244,7 +244,7 @@ export function SettingsDialog(): ReactElement | null {
         <div className={`settings-layout${mobileDetailOpen ? " detail-open" : ""}`}>
           <nav className="settings-nav" aria-label={t("设置分类", "Settings categories")}>
             <span className="settings-search-wrap">
-              <Icon name="search" size={13} />
+              <Icon name="search" size={14} />
               <input
                 className="input settings-search"
                 value={navQuery}
@@ -280,8 +280,12 @@ export function SettingsDialog(): ReactElement | null {
                       dialogRef.current?.querySelector<HTMLElement>(`[data-settings-tab="${next.id}"]`)?.focus();
                     }}
                   >
-                    <Icon name={tab.icon} size={15} />
-                    <span>{t(tab.zh, tab.en)}</span>
+                    <span className="settings-tab-icon"><Icon name={tab.icon} size={16} /></span>
+                    <span className="settings-tab-copy">
+                      <span className="settings-tab-title">{t(tab.zh, tab.en)}</span>
+                      <span className="settings-tab-desc">{t(tab.descriptionZh, tab.descriptionEn)}</span>
+                    </span>
+                    <span className="settings-tab-chevron"><Icon name="chevron-right" size={14} /></span>
                   </button>
                 ))}
               </div>
@@ -297,7 +301,7 @@ export function SettingsDialog(): ReactElement | null {
                 title={t("返回设置列表", "Back to settings list")}
                 onClick={() => setMobileDetailOpen(false)}
               >
-                <Icon name="chevrons-left" size={16} />
+                <Icon name="chevron-left" size={16} />
               </button>
               <span className="settings-section-icon"><Icon name={activeMeta.icon} size={18} /></span>
               <div>

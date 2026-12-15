@@ -16,6 +16,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 #root { height: 100vh; height: 100dvh; }
+::selection { background: var(--accent-soft); color: var(--text); }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; background: none; border: 0; padding: 0; }
 button:disabled { cursor: not-allowed; opacity: 0.55; }
@@ -37,20 +38,22 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 /* 表单输入基类：边框/圆角/底色/聚焦统一；尺寸与布局由上下文类覆写。
    置于文件前部，保证后续同优先级的上下文覆写（padding/font-size 等）能正常胜出。 */
 .input {
-  border: 1px solid var(--border);
+  min-height: var(--control-h);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-s);
   background-color: var(--surface-inset);
   color: var(--text);
-  padding: 7px 9px;
+  padding: 6px 10px;
   font-size: var(--text-s);
-  transition: border-color 0.15s var(--ease-standard), box-shadow 0.15s var(--ease-standard), background-color 0.15s var(--ease-standard);
+  transition: border-color var(--dur-2) var(--ease-standard), box-shadow var(--dur-2) var(--ease-standard), background-color var(--dur-2) var(--ease-standard);
 }
-.input:hover:not(:disabled) { border-color: var(--border-strong); }
+.input::placeholder { color: var(--text-placeholder); }
+.input:hover:not(:disabled) { border-color: var(--border); }
 .input:focus {
   border-color: var(--accent);
   outline: none;
   background-color: var(--surface-card);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: 0 0 0 3px var(--focus-ring-soft);
 }
 
 /*
@@ -75,38 +78,45 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 34px;
+  flex: 0 0 auto;
+  min-height: var(--control-h);
   gap: 6px;
-  padding: 6px 14px;
+  padding: 0 12px;
   border-radius: var(--radius-s);
   border: 1px solid var(--border);
   background: var(--surface-card);
-  color: var(--text);
+  color: var(--text-2);
   font-size: var(--text-s);
   font-weight: var(--fw-500);
-  transition: color 0.15s var(--ease-standard), background-color 0.15s var(--ease-standard), border-color 0.15s var(--ease-standard), transform 0.1s var(--ease-standard);
+  white-space: nowrap;
+  transition: color var(--dur-1) var(--ease-standard), background-color var(--dur-1) var(--ease-standard), border-color var(--dur-1) var(--ease-standard), transform var(--dur-1) var(--ease-standard);
 }
-.btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.btn:hover:not(:disabled) { border-color: var(--border-strong); color: var(--text); background: var(--surface-subtle); }
 .btn:active:not(:disabled) { transform: translateY(1px); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: var(--fw-600); }
 .btn.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
 /* 填充按钮禁用态不走全局 0.55 透明度：accent 底 + on-accent 字在 55% 下对比度只有 2.5–4.4:1
    （亮/暗 × 默认/彩色强调色实测），标签读不清；改中性底 + 三级文本后 5.1–5.8:1，
    与 .composer-send:disabled 同一套写法。 */
-.btn.primary:disabled { background: var(--surface-inset); border-color: var(--border); color: var(--text-3); opacity: 1; }
+.btn.primary:disabled { background: var(--surface-inset); border-color: var(--border-subtle); color: var(--text-3); opacity: 1; }
 /* 填充按钮的焦点环换中性色：accent 环套在 accent 底上读作「加粗了一圈同色边框」，不像焦点。 */
 .btn.primary:focus-visible, .composer-send:focus-visible { outline-color: var(--text); }
-.btn.danger { border-color: var(--danger-border); color: var(--danger); }
-.btn.danger:hover:not(:disabled) { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
-.btn.danger-outline { border-color: var(--danger-border); color: var(--danger); background: transparent; }
-.btn.danger-outline:hover:not(:disabled) { background: var(--danger-bg); }
-.btn.small { min-height: 28px; padding: 4px 10px; font-size: var(--text-xs); }
+.btn.danger { border-color: var(--danger-border); color: var(--danger); background: transparent; }
+.btn.danger:hover:not(:disabled) { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger); }
+.btn.danger-outline { border-color: var(--border-subtle); color: var(--text-3); background: transparent; }
+.btn.danger-outline:hover:not(:disabled) { background: var(--danger-bg); border-color: var(--danger-border); color: var(--danger); }
+/* 幽灵按钮：面板工具栏默认的低调操作，不画边框 */
+.btn.ghost { border-color: transparent; background: transparent; color: var(--text-2); }
+.btn.ghost:hover:not(:disabled) { background: var(--surface-hover); border-color: transparent; color: var(--text); }
+.btn.ghost[aria-pressed="true"], .btn.ghost.active { background: var(--accent-soft); color: var(--accent); }
+.btn.small { min-height: var(--control-h-sm); padding: 0 10px; font-size: var(--text-xs); }
 
 /* 文本按钮基类（时间线评论解决/重新打开、编辑树、导出时间线卡“查看”等）：补齐可点击外形与最小命中区 */
 .copy-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 auto;
   gap: var(--sp-4);
   min-height: 26px;
   padding: 2px 8px;
@@ -115,23 +125,27 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
   font-size: var(--text-2xs);
   transition: opacity var(--dur-1) var(--ease-standard), background-color var(--dur-1) var(--ease-standard), color var(--dur-1) var(--ease-standard);
 }
-.copy-btn:hover:not(:disabled) { background: var(--surface-inset); color: var(--accent); }
+.copy-btn:hover:not(:disabled) { background: var(--surface-hover); color: var(--text); }
 .copy-btn:disabled { opacity: 0.55; cursor: not-allowed; }
 
 .icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: var(--control-h);
+  height: var(--control-h);
   flex: none;
   border-radius: var(--radius-s);
   color: var(--text-2);
-  transition: color 0.15s var(--ease-standard), background-color 0.15s var(--ease-standard), transform 0.1s var(--ease-standard);
+  transition: color var(--dur-1) var(--ease-standard), background-color var(--dur-1) var(--ease-standard), transform var(--dur-1) var(--ease-standard);
 }
 .icon-btn:hover { background: var(--surface-hover); color: var(--text); }
 .icon-btn:active:not(:disabled) { transform: translateY(1px); }
 .icon-btn svg, .btn svg { display: block; flex-shrink: 0; }
+/* 统一动作按钮内图标档位：常规 14 / 紧凑 13 / 文本按钮 12，覆盖组件内联尺寸避免 11–13 混用 */
+.btn svg { width: 14px; height: 14px; }
+.btn.small svg { width: 13px; height: 13px; }
+.copy-btn svg { width: 12px; height: 12px; }
 
 /* 折叠行基类：工具调用/子代理运行等可展开卡片的头部行 */
 .collapse-row {
@@ -206,11 +220,47 @@ button, a, [role="button"], summary, select, .icon-btn {
   text-align: left;
   font-size: var(--text-s);
 }
-.composer-popup button.active, .composer-popup button:hover { background: var(--surface-inset); }
+.composer-popup button.active, .composer-popup button:hover { background: var(--surface-hover); }
 
 .muted-empty { color: var(--text-3); font-size: var(--text-s); }
 /* 面板错误态：加载失败/操作失败的行内错误提示（TSX 侧配 role="alert"） */
 .panel-error { color: var(--danger); font-size: var(--text-s); }
+/* 面板空态 / 加载 / 错误：各面板共用的居中状态版式（图标柔底 + 短标题 + 限宽说明 + 单一行动区） */
+.panel-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-8);
+  padding: 28px var(--sp-16);
+  color: var(--text-3);
+  text-align: center;
+}
+.panel-state-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius);
+  background: var(--surface-inset);
+  color: var(--text-3);
+}
+.panel-state-icon.danger { background: var(--danger-bg); color: var(--danger); }
+.panel-state-title { margin: 0; color: var(--text); font-size: var(--text-s); font-weight: var(--fw-600); line-height: var(--lh-tight); }
+.panel-state-desc { margin: 0; max-width: 420px; color: var(--text-3); font-size: var(--text-xs); line-height: var(--lh-normal); text-wrap: balance; }
+.panel-state-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-8); margin-top: var(--sp-4); }
+.panel-state-loading { display: inline-flex; align-items: center; gap: var(--sp-8); color: var(--text-3); font-size: var(--text-s); }
+.panel-state-spinner {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+html[data-motion="reduced"] .panel-state-spinner { animation: none; opacity: 0.75; }
 
 /* ================= 徽标（pill 统一基类 + 语义修饰） ================= */
 .pill {
@@ -219,16 +269,18 @@ button, a, [role="button"], summary, select, .icon-btn {
   gap: var(--sp-4);
   font-size: var(--text-2xs);
   font-weight: var(--fw-500);
-  padding: var(--sp-2) var(--sp-8);
-  border-radius: 999px;
+  line-height: 1.5;
+  padding: 1px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs);
   white-space: nowrap;
   background: var(--surface-inset);
   color: var(--text-2);
 }
-.pill.accent { background: var(--accent-soft); color: var(--accent); }
-.pill.ok { background: var(--ok-bg); color: var(--ok); }
-.pill.danger { background: var(--danger-bg); color: var(--danger); }
-.pill.amber { background: var(--amber-bg); color: var(--amber); }
+.pill.accent { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 22%, transparent); }
+.pill.ok { background: var(--ok-bg); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 28%, transparent); }
+.pill.danger { background: var(--danger-bg); color: var(--danger); border-color: var(--danger-border); }
+.pill.amber { background: var(--amber-bg); color: var(--amber); border-color: var(--amber-border); }
 .pill.small { font-size: var(--text-2xs); padding: 1px 6px; gap: 3px; }
 /* 可交互 pill（下拉触发钮）：边框常态透明，hover/open 描边 */
 .pill.interactive { border: 1px solid transparent; cursor: pointer; font-size: var(--text-xs); font-weight: var(--fw-600); padding: 3px 10px; }
@@ -243,13 +295,14 @@ button, a, [role="button"], summary, select, .icon-btn {
   max-width: 360px;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   background: var(--surface-floating);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius);
   box-shadow: var(--shadow-2);
-  padding: 11px 14px;
+  padding: 10px 12px 10px 14px;
   font-size: var(--text-s);
+  line-height: var(--lh-normal);
 }
 .toast.error { border-color: var(--danger-border); color: var(--danger); }
 .toast button { color: var(--text-3); font-size: var(--text-l); }
@@ -302,12 +355,13 @@ button, a, [role="button"], summary, select, .icon-btn {
 /* Markdown 渲染失败降级为纯文本：内容不丢，只是不排版 */
 .markdown-degraded > pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 
-/* 触屏保留足够命中区域；高密度场景可在组件内进一步扩大到 44px。 */
+/* 触屏命中区：对齐 HarmonyOS HCI 建议（主要交互最小 40，关键操作 44–48） */
 @media (hover: none) {
   .btn { min-height: 40px; }
-  .btn.small { min-height: 36px; }
-  .copy-btn { min-height: 36px; padding: 4px 10px; }
-  .icon-btn { min-width: 36px; min-height: 36px; }
+  .btn.small { min-height: 40px; }
+  .copy-btn { min-height: 40px; padding: 4px 10px; }
+  .icon-btn { min-width: 40px; min-height: 40px; width: 40px; height: 40px; }
+  .input, select { min-height: var(--touch-h); }
 }
 
 /* ================= 动效 ================= */
@@ -354,7 +408,8 @@ html[data-ligatures="on"] .xterm {
 select {
   appearance: none;
   -webkit-appearance: none;
-  border: 1px solid var(--border);
+  min-height: var(--control-h);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-s);
   background-color: var(--surface-inset);
   background-image:
@@ -364,7 +419,7 @@ select {
   background-size: 5px 5px, 5px 5px;
   background-repeat: no-repeat;
   color: var(--text);
-  padding: 7px 26px 7px 9px;
+  padding: 6px 26px 6px 10px;
   font-size: var(--text-s);
   cursor: pointer;
   transition: border-color var(--dur-2) var(--ease-standard), box-shadow var(--dur-2) var(--ease-standard), background-color var(--dur-2) var(--ease-standard);
@@ -372,12 +427,12 @@ select {
 /* .input 的 padding 简写会覆盖 select 的右内边距；单独补回箭头空间。
    背景图仍由上面的 select 规则提供，.input 只用 background-color，不能用 background 简写。 */
 select.input { padding-right: 26px; }
-select:hover:not(:disabled) { border-color: var(--border-strong); }
+select:hover:not(:disabled) { border-color: var(--border); }
 select:focus {
   border-color: var(--accent);
   outline: none;
   background-color: var(--surface-card);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+  box-shadow: 0 0 0 3px var(--focus-ring-soft);
 }
 select:disabled { opacity: 0.6; cursor: not-allowed; }
 input[type="checkbox"],
