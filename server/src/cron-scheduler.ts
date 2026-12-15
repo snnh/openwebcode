@@ -193,18 +193,50 @@ export class CronScheduler {
 
   /** 启动：读取 cron.json 恢复任务，随后立即 check 一次（重启期间错过的触发点 coalesce 补一次）。 */
   async load(): Promise<void> {
+    let document: CronDocument;
     try {
-      const document = JSON.parse(await readFile(this.options.file, "utf8")) as CronDocument;
-      if (document.version !== 1 || !Array.isArray(document.jobs)) throw new Error("Invalid cron.json");
-      this.jobs = document.jobs.filter((job) =>
-        job && typeof job.id === "string" && typeof job.sessionId === "string" &&
-        typeof job.cron === "string" && typeof job.prompt === "string" &&
-        typeof job.createdAt === "string" && typeof job.recurring === "boolean");
+      document = JSON.parse(await readFile(this.options.file, "utf8")) as CronDocument;
     } catch (error) {
-      if (!isMissing(error)) throw error;
+      if (!isMissing(error)) this.onError(error);
       this.jobs = [];
+      await this.check();
+      return;
     }
+    if (document?.version !== 1 || !Array.isArray(document.jobs)) {
+      this.onError(new Error("Invalid cron.json"));
+      this.jobs = [];
+      await this.check();
+      return;
+    }
+    const valid: CronJob[] = [];
+    for (const job of document.jobs) {
+      if (!this.isValidJob(job)) {
+        this.onError(new Error("Skipping invalid cron job entry"));
+        continue;
+      }
+      valid.push(job);
+    }
+    this.jobs = valid;
     await this.check();
+  }
+
+  /** 加载/恢复时校验持久化任务：非法 cron、NaN 日期、非 positive lastFiredAt 一律跳过。 */
+  private isValidJob(job: unknown): job is CronJob {
+    if (!job || typeof job !== "object") return false;
+    const candidate = job as Partial<CronJob>;
+    if (typeof candidate.id !== "string" || candidate.id === "" ||
+      typeof candidate.sessionId !== "string" || candidate.sessionId === "" ||
+      typeof candidate.cron !== "string" || typeof candidate.prompt !== "string" ||
+      typeof candidate.createdAt !== "string" || typeof candidate.recurring !== "boolean") return false;
+    const created = Date.parse(candidate.createdAt);
+    if (!Number.isFinite(created)) return false;
+    if (candidate.lastFiredAt !== undefined && !Number.isFinite(Date.parse(candidate.lastFiredAt))) return false;
+    try {
+      const fields = parseCronExpression(candidate.cron);
+      return nextCronFire(fields, created) !== null;
+    } catch {
+      return false;
+    }
   }
 
   stop(): void {
@@ -275,14 +307,23 @@ export class CronScheduler {
     const nowMs = this.now();
     const due: Array<{ job: CronJob; stale: boolean }> = [];
     for (const job of this.jobs) {
-      const expiryMs = job.recurring ? Date.parse(job.createdAt) + CRON_RECURRING_TTL_MS : null;
-      if (expiryMs !== null && nowMs >= expiryMs) {
-        due.push({ job, stale: true });
-        continue;
+      try {
+        const createdMs = Date.parse(job.createdAt);
+        const referenceMs = Date.parse(job.lastFiredAt ?? job.createdAt);
+        if (!Number.isFinite(createdMs) || !Number.isFinite(referenceMs)) {
+          this.onError(new Error(`Skipping cron job with invalid timestamp: ${job.id}`));
+          continue;
+        }
+        const expiryMs = job.recurring ? createdMs + CRON_RECURRING_TTL_MS : null;
+        if (expiryMs !== null && nowMs >= expiryMs) {
+          due.push({ job, stale: true });
+          continue;
+        }
+        const next = nextCronFire(parseCronExpression(job.cron), referenceMs);
+        if (next !== null && next <= nowMs) due.push({ job, stale: false });
+      } catch (error) {
+        this.onError(error);
       }
-      const referenceMs = Date.parse(job.lastFiredAt ?? job.createdAt);
-      const next = nextCronFire(parseCronExpression(job.cron), referenceMs);
-      if (next !== null && next <= nowMs) due.push({ job, stale: false });
     }
     for (const { job, stale } of due) {
       try {
@@ -307,8 +348,12 @@ export class CronScheduler {
     const nowMs = this.now();
     let nearest: number | null = null;
     for (const job of this.jobs) {
-      const at = this.nextActionAt(job, nowMs);
-      if (at !== null && (nearest === null || at < nearest)) nearest = at;
+      try {
+        const at = this.nextActionAt(job, nowMs);
+        if (at !== null && (nearest === null || at < nearest)) nearest = at;
+      } catch (error) {
+        this.onError(error);
+      }
     }
     if (nearest === null) return;
     const delay = Math.min(Math.max(nearest - nowMs, 0), MAX_TIMER_DELAY_MS);
@@ -321,19 +366,35 @@ export class CronScheduler {
 
   /** 任务的下一动作时间：recurring 取 min(下一 cron 点, 保留期到期点)；one-shot 取创建后第一个 cron 点。 */
   private nextActionAt(job: CronJob, nowMs: number): number | null {
-    const fields = parseCronExpression(job.cron);
-    if (job.recurring) {
-      const expiryMs = Date.parse(job.createdAt) + CRON_RECURRING_TTL_MS;
-      if (nowMs >= expiryMs) return nowMs;
-      const next = nextCronFire(fields, Date.parse(job.lastFiredAt ?? job.createdAt));
-      return Math.min(next ?? expiryMs, expiryMs);
+    try {
+      const fields = parseCronExpression(job.cron);
+      const createdMs = Date.parse(job.createdAt);
+      if (!Number.isFinite(createdMs)) return null;
+      if (job.recurring) {
+        const expiryMs = createdMs + CRON_RECURRING_TTL_MS;
+        if (nowMs >= expiryMs) return nowMs;
+        const referenceMs = Date.parse(job.lastFiredAt ?? job.createdAt);
+        if (!Number.isFinite(referenceMs)) return expiryMs;
+        const next = nextCronFire(fields, referenceMs);
+        return Math.min(next ?? expiryMs, expiryMs);
+      }
+      return nextCronFire(fields, createdMs);
+    } catch {
+      return null;
     }
-    return nextCronFire(fields, Date.parse(job.createdAt));
   }
 
   private view(job: CronJob, nowMs: number): CronJobView {
-    const stale = job.recurring && nowMs >= Date.parse(job.createdAt) + CRON_RECURRING_TTL_MS;
-    const next = stale ? null : this.nextActionAt(job, nowMs);
+    const createdMs = Date.parse(job.createdAt);
+    const stale = job.recurring && Number.isFinite(createdMs) && nowMs >= createdMs + CRON_RECURRING_TTL_MS;
+    let next: number | null = null;
+    if (!stale) {
+      try {
+        next = this.nextActionAt(job, nowMs);
+      } catch {
+        next = null;
+      }
+    }
     return {
       id: job.id,
       cron: job.cron,

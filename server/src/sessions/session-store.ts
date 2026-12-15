@@ -5,7 +5,7 @@ import path from "node:path";
 import { writeUtf8Atomically } from "../atomic-file.js";
 import { chmodPrivate, ensureDirWithMode, isMissing } from "../fs-utils.js";
 import { monotonicTimestamp } from "../monotonic-clock.js";
-import { parseSessionImport, serializeSession } from "./session-transfer.js";
+import { parseSessionImport, serializeSession, SessionTransferError } from "./session-transfer.js";
 import { activePathMessages } from "./session-tree.js";
 import { defaultSandboxPolicy } from "./default-sandbox.js";
 import { readMessagesTail, readMessagesBefore, readAllMessages, readMessagesAfter, readMessagesHead, checkRecoveryTail, invalidateMessageIndex, readLastRecordRange, sweepIdleMessageIndexes, DEFAULT_PAGE_SIZE } from "./message-reader.js";
@@ -817,13 +817,19 @@ export class SessionStore {
     return serializeSession(meta as SessionMeta, messages);
   }
 
-  /** 导入 JSONL：原 id 未被占用则沿用（迁移恢复），否则分配新 id。 */  async importJsonl(text: string): Promise<SessionMeta> {
+  /** 导入 JSONL：原 id 未被占用则沿用（迁移恢复），否则分配新 id。 */
+  async importJsonl(text: string): Promise<SessionMeta> {
     const parsed = parseSessionImport(text);
     // 本机会话导入归一化：kind 来自外部文件，必须重建 local 基线——
     // cwd 指向当前机器 HOME、沙盒强制 off、根放宽到文件系统根且 denyPaths 重建，
     // 防止导入文件携带「非 off 模式 + 全盘根」或旧机器 HOME 路径的组合。
     const isLocalImport = parsed.meta.kind === "local";
-    const importedCwd = isLocalImport ? os.homedir() : parsed.meta.cwd;
+    // cwd 是信任边界：归一化为绝对路径，并拒绝文件系统根（导入 `cwd:"/"` 会在
+    // 默认沙盒 read/writeRoots 中放大到整机）。本机会话仍强制 HOME。
+    const importedCwd = isLocalImport ? os.homedir() : path.resolve(parsed.meta.cwd);
+    if (!isLocalImport && importedCwd === path.parse(importedCwd).root) {
+      throw new SessionTransferError("meta.session.cwd 不能是文件系统根目录");
+    }
     const basePolicy = isLocalImport
       ? { ...defaultSandboxPolicy(importedCwd), readRoots: [path.parse(importedCwd).root], writeRoots: [path.parse(importedCwd).root] }
       : undefined;

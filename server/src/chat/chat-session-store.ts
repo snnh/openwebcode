@@ -101,7 +101,9 @@ export class ChatSessionStore {
       return await this.readMeta(id);
     } catch (error) {
       if (isMissing(error)) return undefined;
-      throw error;
+      // 单个损坏的 meta 不应把列表/详情接口变成 500；记录后按不存在处理。
+      process.stderr.write(`[chat] 读取会话 ${id} 失败：${error instanceof Error ? error.message : String(error)}\n`);
+      return undefined;
     }
   }
 

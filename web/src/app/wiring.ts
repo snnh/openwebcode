@@ -30,6 +30,8 @@ interface AppWiringOptions {
   stream?: StreamBuffer;
   /** 桌面通知开关读取（默认读 prefs-store 镜像） */
   desktopNotifyEnabled?(): boolean;
+  /** 其他客户端删除会话时清理该会话的前端状态。 */
+  onSessionDeleted?(sessionId: string): void;
 }
 
 interface AppWiring {
@@ -64,6 +66,7 @@ export function createAppWiring(options: AppWiringOptions): AppWiring {
     stream,
     // resync 命中当前会话：分页缓存可能已过期，清空重建
     onResyncCurrent: (sessionId) => clearOlderMessages(sessionId),
+    ...(options.onSessionDeleted ? { onSessionDeleted: (sessionId) => options.onSessionDeleted!(sessionId) } : {}),
   });
   const socket = createEventSocket(
     {
@@ -99,6 +102,7 @@ export function useAppWiring(options: Omit<AppWiringOptions, "onReconnecting" | 
       applyRunEvent: (event) => optionsRef.current.applyRunEvent(event),
       ...(optionsRef.current.onSubagentStarted ? { onSubagentStarted: (sessionId, payload) => optionsRef.current.onSubagentStarted!(sessionId, payload) } : {}),
       ...(optionsRef.current.desktopNotifyEnabled ? { desktopNotifyEnabled: () => optionsRef.current.desktopNotifyEnabled!() } : {}),
+      onSessionDeleted: (sessionId) => optionsRef.current.onSessionDeleted?.(sessionId),
       onReconnecting: setReconnecting,
     });
     routerRef.current = wiring.router;

@@ -16,17 +16,28 @@ export interface SearchMatch {
 }
 
 /** 大小写不敏感子串匹配：仅 user/assistant 消息的 text 内容块（工具结果等排除，避免噪音） */
+/** 消息文本小写缓存：消息内容不可变，逐键搜索不再对全部历史重复 toLowerCase。 */
+const lowerTextCache = new WeakMap<ChatMessage, string>();
+
+function messageLowerText(message: ChatMessage): string {
+  const cached = lowerTextCache.get(message);
+  if (cached !== undefined) return cached;
+  const text = message.content
+    .filter((block) => block.type === "text")
+    .map((block) => block.text ?? "")
+    .join("\n")
+    .toLowerCase();
+  lowerTextCache.set(message, text);
+  return text;
+}
+
 export function findMatches(messages: ChatMessage[], query: string): SearchMatch[] {
   const needle = query.toLowerCase();
   if (!needle) return [];
   const result: SearchMatch[] = [];
   for (const message of messages) {
     if (message.role !== "user" && message.role !== "assistant") continue;
-    const text = message.content
-      .filter((block) => block.type === "text")
-      .map((block) => block.text ?? "")
-      .join("\n")
-      .toLowerCase();
+    const text = messageLowerText(message);
     let from = 0;
     let occurrence = 0;
     for (;;) {

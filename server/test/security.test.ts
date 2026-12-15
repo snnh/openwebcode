@@ -9,7 +9,7 @@ import { buildAccessUrls, listLanAddresses, regenerateAccessToken, resolveAccess
 import type { AgentRunner } from "../src/agent/agent-runner.js";
 import type { TotpAuthService } from "../src/auth-totp.js";
 import { buildServer, sanitizeRequestUrl } from "../src/app.js";
-import { loadConfig } from "../src/config.js";
+import { isLoopbackHost, loadConfig } from "../src/config.js";
 import type { CoreClient } from "../src/core-client.js";
 import { PricingCatalog } from "../src/cost/pricing-catalog.js";
 import { EventBus } from "../src/events/event-bus.js";
@@ -53,6 +53,14 @@ async function listen(app: FastifyInstance): Promise<{ url: string; origin: stri
 }
 
 describe("remote listener security", () => {
+  it("loopback 判定只接受完整 127/8 字面量，域名前缀不能伪装", () => {
+    for (const host of ["127.0.0.1", "127.1.2.3", "localhost", "::1", "[::1]"]) expect(isLoopbackHost(host), host).toBe(true);
+    for (const host of ["127.0.0.1.evil.example", "127.0.0.999", "127.0.0", "localhost.evil.example", "::ffff:127.0.0.1"]) {
+      expect(isLoopbackHost(host), host).toBe(false);
+    }
+    expect(() => loadConfig({ OWC_DATA_DIR: "/" })).toThrow(/filesystem root/);
+  });
+
   it("非回环监听缺省自动生成令牌并同源放行；显式短 token 仍拒绝、显式 origins 严格", () => {
     const auto = loadConfig({ OWC_HOST: "0.0.0.0" }); expect(auto).toMatchObject({ host: "0.0.0.0", allowedOrigins: [], autoAllowSameOrigin: true }); expect(auto.accessToken).toBeUndefined();
     expect(() => loadConfig({ OWC_HOST: "0.0.0.0", OWC_ACCESS_TOKEN: "short" })).toThrow(/OWC_ACCESS_TOKEN/);
@@ -124,9 +132,12 @@ describe("remote listener security", () => {
     const token = `${"t".repeat(30)};=`;
     const { app } = await securityApp({ auth: { accessToken: token, allowedOrigins: ["https://owc.example.test"] } });
     try {
-      expect((await app.inject({ method: "GET", url: "/api/health" })).statusCode).toBe(401);
+      // 探活是唯一免 token 的 API：容器 healthcheck 无法携带 Bearer，且响应不含业务数据。
+      expect((await app.inject({ method: "GET", url: "/api/health" })).statusCode).toBe(200);
+      expect((await app.inject({ method: "GET", url: "/api/health" })).json()).toEqual({ status: "ok" });
       expect((await app.inject({ method: "GET", url: "/api/health", headers: { authorization: `Bearer ${token}` } })).json()).toEqual({ status: "ok" });
-      expect((await app.inject({ method: "GET", url: "/api/health", headers: { "x-openwebcode-token": "wrong" } })).statusCode).toBe(401);
+      expect((await app.inject({ method: "GET", url: "/api/sessions" })).statusCode).toBe(401);
+      expect((await app.inject({ method: "GET", url: "/api/sessions", headers: { "x-openwebcode-token": "wrong" } })).statusCode).toBe(401);
       const bootstrap = await app.inject({ method: "GET", url: `/?token=${encodeURIComponent(token)}` }); expect(bootstrap.statusCode).toBe(302); expect(bootstrap.headers.location).toBe("/");
       expect(bootstrap.headers["set-cookie"]).toContain("HttpOnly"); expect(bootstrap.headers["set-cookie"]).toContain(encodeURIComponent(token));
       // 明文 HTTP 不加 Secure（加了浏览器不回传）；TLS 反代（X-Forwarded-Proto: https）才加
@@ -139,6 +150,28 @@ describe("remote listener security", () => {
       const denied = await connectWebSocket(url, { authorization: `Bearer ${token}`, origin: "https://other.example.test" }); expect(denied.closeCode).toBe(1008);
       const accepted = await connectWebSocket(url, { authorization: `Bearer ${token}`, origin: "https://owc.example.test" }); expect(accepted.connected).toMatchObject({ type: "connected" });
       accepted.socket.close();
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe("HTTP API Origin/Fetch Metadata", () => {
+  it("拒绝跨站 Origin 与 cross-site Fetch Metadata，允许同源/非浏览器客户端", async () => {
+    const { app } = await securityApp();
+    try {
+      const crossOrigin = await app.inject({ method: "GET", url: "/api/health", headers: { origin: "https://evil.example.test" } });
+      expect(crossOrigin.statusCode).toBe(403);
+      expect(crossOrigin.json()).toEqual({ error: "Origin not allowed" });
+
+      const crossSite = await app.inject({ method: "GET", url: "/api/health", headers: { "sec-fetch-site": "cross-site" } });
+      expect(crossSite.statusCode).toBe(403);
+
+      const sameOrigin = await app.inject({ method: "GET", url: "/api/health", headers: { host: "localhost:3210", origin: "http://localhost:3210" } });
+      expect(sameOrigin.statusCode).toBe(200);
+
+      const native = await app.inject({ method: "GET", url: "/api/health" });
+      expect(native.statusCode).toBe(200);
     } finally {
       await app.close();
     }
@@ -161,6 +194,8 @@ describe("Host/Origin 同源策略", () => {
     try {
       const rebound = await loopback.app.inject({ method: "GET", url: "/api/health", headers: { host: "evil.example.test" } }); expect(rebound.statusCode).toBe(403);
       expect(rebound.json()).toEqual({ error: "Loopback mode requires a loopback Host header" });
+      const prefixRebound = await loopback.app.inject({ method: "GET", url: "/api/health", headers: { host: "127.0.0.1.evil.example" } });
+      expect(prefixRebound.statusCode).toBe(403);
       expect((await loopback.app.inject({ method: "GET", url: "/api/health", headers: { host: "localhost:3000" } })).statusCode).toBe(200);
       const { url, origin } = await listen(loopback.app);
       // 跨域 Origin / 非 http(s) Origin / DNS rebinding 形态的 Host：拒绝

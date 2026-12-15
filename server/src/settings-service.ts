@@ -182,6 +182,13 @@ function requireNonEmpty(value: SettingValue): void {
   if (String(value).trim() === "") throw new SettingsValidationError("不能为空");
 }
 
+/** 数据目录不能是文件系统根：root 身份下启动 chmod/chown 会波及整机。 */
+function requireDataDir(value: SettingValue): void {
+  requireNonEmpty(value);
+  const resolved = path.resolve(String(value));
+  if (resolved === path.parse(resolved).root) throw new SettingsValidationError("数据目录不能是文件系统根目录");
+}
+
 function requirePort(value: SettingValue): void {
   if (typeof value !== "number" || value < 1 || value > 65_535) {
     throw new SettingsValidationError("端口必须是 1-65535 的整数");
@@ -553,7 +560,7 @@ const FIELDS: FieldSpec[] = [
     env: "OWC_DATA_DIR",
     defaultValue: "../.openwebcode",
     restartRequired: true,
-    validate: requireNonEmpty,
+    validate: requireDataDir,
     description: "显式 OWC_DATA_DIR 优先；安装启动器未设置时注入 Windows %USERPROFILE%\\openwebcode 或 Linux ${XDG_DATA_HOME:-~/.local/share}/openwebcode。仅直接运行 server/dist/index.js 才以相对 server 目录的 ../.openwebcode 作为启动/设置目录；环境变量未设时，此处保存的值会在重启后决定业务数据目录。建议填写绝对路径。",
   },
   // 汇率（重启生效）

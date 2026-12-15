@@ -8,6 +8,8 @@ import { getUserAgent } from "../user-agent.js";
 /** MCP HTTP 响应体字节上限（与 provider SSE 上限对齐）：失控/恶意的 MCP 服务器
  * 可能持续推送无事件边界的字节，无界缓冲会拖垮内存；超限按传输错误处理。 */
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+/** stdio 无换行行缓冲上限：恶意/异常 server 持续输出无 \n 字节时不能无限增长。 */
+const MAX_STDOUT_BUFFER_BYTES = 8 * 1024 * 1024;
 
 export interface McpToolSpec {
   name: string;
@@ -107,6 +109,12 @@ class Client implements McpClient {
 
   private onStdout(chunk: string): void {
     this.stdoutBuffer += chunk;
+    if (this.stdoutBuffer.length > MAX_STDOUT_BUFFER_BYTES) {
+      this.stdoutBuffer = "";
+      this.failAll(new Error(`MCP server ${this.serverName} 输出超过 ${MAX_STDOUT_BUFFER_BYTES} 字节`));
+      void this.close();
+      return;
+    }
     for (;;) {
       const newline = this.stdoutBuffer.indexOf("\n");
       if (newline === -1) return;

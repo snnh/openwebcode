@@ -111,8 +111,15 @@ function validateCompactionOutput(mode: "toolcalls" | "overview", summary: strin
   return undefined;
 }
 
+const MAX_RENDER_BLOCK_CHARS = 4_000;
+const MAX_RENDER_MESSAGE_CHARS = 8_000;
+
 function renderBlock(block: MessageContent): string {
-  if (block.type === "text") return block.text;
+  if (block.type === "text") {
+    return block.text.length > MAX_RENDER_BLOCK_CHARS
+      ? `${block.text.slice(0, MAX_RENDER_BLOCK_CHARS)}…(truncated)`
+      : block.text;
+  }
   if (block.type === "thinking") return `[思考] ${block.text.slice(0, 200)}`;
   if (block.type === "tool_call") return `[调用工具 ${block.name}] ${JSON.stringify(block.input).slice(0, 300)}`;
   if (block.type === "tool_result") return `[工具结果${block.isError ? "（错误）" : ""}] ${block.content.slice(0, 800)}`;
@@ -122,13 +129,39 @@ function renderBlock(block: MessageContent): string {
 
 /** 渲染待压缩区段为纯文本转录，超长时保头留尾。 */
 function renderSpan(span: ChatMessage[], budget = 30_000): string {
-  const transcript = span
-    .map((message) => `【${message.role}】\n${message.content.map(renderBlock).filter(Boolean).join("\n")}`)
-    .join("\n\n");
-  if (transcript.length <= budget) return transcript;
-  const head = Math.floor(budget * 0.4);
-  const tail = budget - head;
-  return `${transcript.slice(0, head)}\n\n…[中段 ${transcript.length - budget} 字符省略]…\n\n${transcript.slice(-tail)}`;
+  const renderMessage = (message: ChatMessage): string => {
+    const body = message.content.map(renderBlock).filter(Boolean).join("\n");
+    const bounded = body.length > MAX_RENDER_MESSAGE_CHARS ? `${body.slice(0, MAX_RENDER_MESSAGE_CHARS)}…(truncated)` : body;
+    return `【${message.role}】\n${bounded}`;
+  };
+  const headLimit = Math.floor(budget * 0.4);
+  const tailLimit = budget - headLimit;
+  // 不先拼完整转录再 slice：大会话会瞬时分配数百 MB。普通区段保留完整文本；
+  // 超预算后只维持 head/tail 两个有界缓冲。
+  const parts: string[] = [];
+  let total = 0;
+  let overflowed = false;
+  let head = "";
+  let tail = "";
+  for (const message of span) {
+    const piece = renderMessage(message);
+    if (!overflowed) {
+      parts.push(piece);
+      total += piece.length + 2;
+      if (total > budget) {
+        const transcript = parts.join("\n\n");
+        head = transcript.slice(0, headLimit);
+        tail = transcript.slice(-tailLimit);
+        overflowed = true;
+        parts.length = 0;
+      }
+      continue;
+    }
+    total += piece.length + 2;
+    tail = `${tail}\n\n${piece}`.slice(-tailLimit);
+  }
+  if (!overflowed) return parts.join("\n\n");
+  return `${head}\n\n…[中段 ${Math.max(0, total - budget)} 字符省略]…\n\n${tail}`;
 }
 
 /** 无快速模型时的规则压缩：每个工具调用/用户消息压一行；既有摘要（上一次压缩）截段置顶承接，避免二次压缩丢失首段结论。 */
@@ -155,7 +188,7 @@ function ruleBasedToolcalls(span: ChatMessage[], previousSummary?: string): stri
  * 收缩后继续向下检查（级联收缩）。无对应结果的调用（中断轮残留）不算跨界——它本就无配对，
  * 压缩掉不制造新孤儿。
  */
-function alignCompactionBoundary(messages: ChatMessage[], uptoIndex: number): number {
+export function alignCompactionBoundary(messages: ChatMessage[], uptoIndex: number): number {
   let boundary = Math.min(Math.max(0, uptoIndex), messages.length);
   const resultIndex = new Map<string, number>();
   for (let index = 0; index < messages.length; index += 1) {
@@ -205,7 +238,7 @@ export class Compactor {
     this.compactMaxTokens = get;
   }
 
-  async compact(sessionId: string, mode: "toolcalls" | "overview", options: { forced?: boolean; promptOverrides?: { overview?: string; toolcalls?: string }; protectFromMessageId?: string } = {}): Promise<CompactResult> {
+  async compact(sessionId: string, mode: "toolcalls" | "overview", options: { forced?: boolean; promptOverrides?: { overview?: string; toolcalls?: string }; protectFromMessageId?: string; keepTail?: number; keepTailTokens?: number } = {}): Promise<CompactResult> {
     const context = new ContextManager(this.sessions.contextRoot(sessionId));
     const ledger = await context.load();
     // 活动段加载：/clear 或压缩锚点之后的后缀段（段首即边界）——整表在大会话上是 180MB 级瞬时/驻留
@@ -225,7 +258,23 @@ export class Compactor {
     const compactedUpto = ledger.compacted ? compactionIndexIn(activeMessages, ledger.compacted) : 0;
     const clearedUpto = Math.min(ledger.cleared?.uptoIndex ?? 0, activeMessages.length);
     const previousUpto = session.segmentBoundary ? 1 : Math.max(compactedUpto, clearedUpto);
-    let uptoIndex = Math.max(previousUpto, activeMessages.length - this.keepTail);
+    const keepTail = Math.max(0, Math.floor(options.keepTail ?? this.keepTail));
+    // 固定条数保护在“最近 10 条都是超大工具结果”时会让压缩永远没有区段。
+    // 自动压缩额外传 keepTailTokens：从尾部按 token 预算扩张保护段，预算内仍保留
+    // 至少最后一条消息；比条数保护更激进时只缩小区段，不会越过 previousUpto。
+    let uptoIndex = Math.max(previousUpto, activeMessages.length - keepTail);
+    if (options.keepTailTokens !== undefined && options.keepTailTokens > 0) {
+      let tailStart = activeMessages.length;
+      let tailTokens = 0;
+      while (tailStart > previousUpto) {
+        const cost = estimateFragmentTokens(activeMessages[tailStart - 1]!);
+        if (tailStart < activeMessages.length && tailTokens + cost > options.keepTailTokens) break;
+        tailTokens += cost;
+        tailStart -= 1;
+      }
+      // tailStart 是 token 预算内保留尾部的起点：比固定条数更靠后时压缩更多尾部。
+      uptoIndex = Math.max(uptoIndex, Math.max(previousUpto, tailStart));
+    }
     // 本轮触发消息保护（agent 主循环强制压缩）：触发消息及其之后的内容绝不进压缩区段——
     // 触发消息是本轮工作的出发点，被压缩掉会让模型失去当前任务目标。
     if (options.protectFromMessageId !== undefined) {
@@ -236,7 +285,7 @@ export class Compactor {
     // provider 配对修复静默丢弃，等于无损信道里丢信息）。
     uptoIndex = alignCompactionBoundary(activeMessages, uptoIndex);
     if (uptoIndex <= previousUpto) {
-      return { changed: false, mode, reason: `没有新的可压缩区段（保留最近 ${this.keepTail} 条消息，且触发消息与工具批次边界受保护）` };
+      return { changed: false, mode, reason: `没有新的可压缩区段（保留最近 ${keepTail} 条消息 / ${options.keepTailTokens ?? 0} tokens，且触发消息与工具批次边界受保护）` };
     }
     const span = activeMessages.slice(previousUpto, uptoIndex);
     const forced = options.forced === true;
@@ -341,7 +390,7 @@ export class Compactor {
     if (finalMode === "overview") {
       try {
         const facts = parseSedimentSections(summary);
-        if (facts.length > 0) await appendMemory(path.join(session.cwd, ".owc", "memory.md"), facts);
+        if (facts.length > 0) await appendMemory(path.join(session.cwd, ".owc", "memory.md"), facts, session.cwd);
       } catch (error) {
         process.stderr.write(`[memory] 沉淀失败：${error instanceof Error ? error.message : String(error)}\n`);
       }

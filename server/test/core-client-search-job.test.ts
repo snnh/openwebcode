@@ -98,6 +98,21 @@ describe("CoreClient.searchJob (fake transport)", () => {
     await expect(overflow.client.searchJob({ sessionId: "s1", cwd: "D:\\ws", kind: "glob", path: ".", pattern: "*" })).rejects.toThrow("glob job output truncated by core ring buffer");
   });
 
+  it("search job stdout 超过 8MiB 时取消 job 并报错，不无界缓冲", async () => {
+    const huge = "x".repeat(8 * 1024 * 1024 + 1);
+    const made = makeClient(jobHandler(
+      (afterSeq) => afterSeq === 0
+        ? { chunks: [{ seq: 1, stream: "stdout", data: b64(huge) }], nextSeq: 1, truncated: false }
+        : { chunks: [], nextSeq: afterSeq, truncated: false },
+      () => ({ state: "running" }),
+    ));
+    unitClient = made.client;
+    await made.client.start();
+    await expect(made.client.searchJob({ sessionId: "s1", cwd: "D:\\ws", kind: "grep", path: ".", pattern: "x" }))
+      .rejects.toThrow("exceeds 8388608 bytes");
+    expect(made.requests.some((request) => request.method === "job.cancel")).toBe(true);
+  });
+
   it("features 缺 grepJob/globJob 时回退同步 fs.glob/fs.grep；signal 中止先尽力 job.cancel 再抛错", async () => {
     const fallback = makeClient((request) => {
       if (request.method === "core.ping") return pingInfo();

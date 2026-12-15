@@ -621,8 +621,16 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
     const sessionId = request.params.id;
     const sessionPromise = sessions.getMeta(sessionId).catch(() => undefined);
     let ptyId: number | undefined;
+    const MAX_TERMINAL_BUFFERED_BYTES = 4 * 1024 * 1024;
     const send = (frame: Record<string, unknown>) => {
-      if (socket.readyState === 1) socket.send(JSON.stringify(frame));
+      if (socket.readyState !== 1) return;
+      // 终端输出无背压：持续 `yes`/大日志会把 ws 发送队列堆到进程 OOM。
+      // 超过阈值直接关闭慢客户端（前端可重连），而不是无限缓存。
+      if (socket.bufferedAmount > MAX_TERMINAL_BUFFERED_BYTES) {
+        socket.close(1013, "Terminal output backlog exceeded");
+        return;
+      }
+      socket.send(JSON.stringify(frame));
     };
     const closePty = () => {
       if (ptyId === undefined) return;

@@ -230,8 +230,12 @@ function nonNegativeInteger(value: string | undefined, maximum: number): number 
 
 export function isLoopbackHost(host: string): boolean {
   const normalized = host.trim().toLowerCase();
-  return normalized === "localhost" || normalized === "::1" || normalized === "[::1]" ||
-    normalized === "127.0.0.1" || normalized.startsWith("127.");
+  if (normalized === "localhost" || normalized === "::1" || normalized === "[::1]") return true;
+  // 只接受完整的 127.0.0.0/8 字面量。不能用 startsWith("127.")：DNS rebinding 域名
+  // `127.0.0.1.evil.example` 也满足该前缀，会被误判为回环。
+  const match = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(normalized);
+  if (!match) return false;
+  return match.slice(1).every((part) => Number(part) <= 255);
 }
 
 /** core 二进制默认路径：Windows 为 MSVC 多配置布局，POSIX 为单配置布局。 */
@@ -289,6 +293,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   }
   const providerStreamIdleMs = nonNegativeInteger(env.OWC_PROVIDER_STREAM_IDLE_MS, 86_400_000);
   const host = env.OWC_HOST ?? "127.0.0.1";
+  const dataDir = env.OWC_DATA_DIR ?? "../.openwebcode";
+  const resolvedDataDir = path.resolve(dataDir);
+  if (resolvedDataDir === path.parse(resolvedDataDir).root) {
+    throw new Error("OWC_DATA_DIR must not be a filesystem root");
+  }
   const accessToken = env.OWC_ACCESS_TOKEN?.trim() || undefined;
   const allowedOrigins = originList(env.OWC_ALLOWED_ORIGINS);
   // 非回环监听必须有认证：未显式设置时由启动流程自动生成并持久化（access-token.ts），
@@ -303,7 +312,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     allowedOrigins,
     ...(!isLoopbackHost(host) && allowedOrigins.length === 0 ? { autoAllowSameOrigin: true } : {}),
     corePath: env.OWC_CORE_PATH ?? defaultCorePath(),
-    dataDir: env.OWC_DATA_DIR ?? "../.openwebcode",
+    dataDir,
     coreRequestTimeoutMs: positiveInteger(env.OWC_CORE_REQUEST_TIMEOUT_MS, DEFAULT_CORE_REQUEST_TIMEOUT_MS),
     execTimeoutMs: boundedNonNegativeInteger(env.OWC_EXEC_TIMEOUT_MS, DEFAULT_EXEC_TIMEOUT_MS, MAX_EXEC_TIMEOUT_MS),
     chatRunTimeoutMs: boundedNonNegativeInteger(env.OWC_CHAT_RUN_TIMEOUT_MS, DEFAULT_CHAT_RUN_TIMEOUT_MS, MAX_CHAT_RUN_TIMEOUT_MS),

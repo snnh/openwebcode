@@ -44,6 +44,8 @@ export function ChatMessageList({ sessionId, reloadToken }: {
   const previousSessionRef = useRef(sessionId);
   const disconnectedRef = useRef(false);
   const prependPendingRef = useRef(false);
+  // 按会话记录在途 settle：同一组件切会话时旧会话的 REST 请求不应阻塞新会话的 connected 帧。
+  const settlingSessionsRef = useRef(new Set<string>());
   const firstMessageId = messages[0]?.id;
   const previousFirstMessageRef = useRef(firstMessageId);
   sessionRef.current = sessionId;
@@ -186,9 +188,17 @@ export function ChatMessageList({ sessionId, reloadToken }: {
 
     const es = new EventSource(`/api/chat/sessions/${sessionId}/stream`);
     const settleStream = async (): Promise<void> => {
-      streamBuffer.finish();
-      // 历史替换成功后才清理流式层；失败时保留已流出的正文，避免完成后空白。
-      if (await loadMessages(true)) streamBuffer.clear(sessionId);
+      // connected 帧可能在上一次 settle 的 REST 请求返回前再次到达；合并请求，
+      // 避免同一段历史被并发替换造成重复消息/闪烁。
+      if (settlingSessionsRef.current.has(sessionId)) return;
+      settlingSessionsRef.current.add(sessionId);
+      try {
+        streamBuffer.finish();
+        // 历史替换成功后才清理流式层；失败时保留已流出的正文，避免完成后空白。
+        if (await loadMessages(true)) streamBuffer.clear(sessionId);
+      } finally {
+        settlingSessionsRef.current.delete(sessionId);
+      }
     };
 
     es.onmessage = (event) => {

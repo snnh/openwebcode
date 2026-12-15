@@ -1,6 +1,5 @@
-import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { isMissing } from "./fs-utils.js";
+import { isMissing, readTextFileInsideRoot, writeFileInsideRoot } from "./fs-utils.js";
 
 /**
  * 长期记忆（plan §2.3/§7.5）：
@@ -13,11 +12,11 @@ import { isMissing } from "./fs-utils.js";
  * - 与文件中已有子弹（trim 后文本相同）重复的事实跳过
  * - 自动 mkdir recursive；新文件先写头（.owc 下为项目记忆，否则按全局记忆）
  */
-export async function appendMemory(filePath: string, facts: string[]): Promise<{ appended: number }> {
+export async function appendMemory(filePath: string, facts: string[], root: string): Promise<{ appended: number }> {
   const wanted = [...new Set(facts.map((fact) => fact.trim()).filter((fact) => fact !== ""))];
   let existing = "";
   try {
-    existing = await readFile(filePath, "utf8");
+    existing = await readTextFileInsideRoot(root, filePath, { maxBytes: 1024 * 1024 });
   } catch (error) {
     if (!isMissing(error)) throw error;
   }
@@ -30,13 +29,12 @@ export async function appendMemory(filePath: string, facts: string[]): Promise<{
   );
   const fresh = wanted.filter((fact) => !present.has(fact));
   if (fresh.length === 0) return { appended: 0 };
-  await mkdir(path.dirname(filePath), { recursive: true });
   const bullets = `${fresh.map((fact) => `- ${fact}`).join("\n")}\n`;
   if (existing === "") {
     const header = path.basename(path.dirname(filePath)) === ".owc" ? "# Memory\n" : "# Global Memory\n";
-    await writeFile(filePath, header + bullets, "utf8");
+    await writeFileInsideRoot(root, filePath, header + bullets, { mode: 0o600 });
   } else {
-    await appendFile(filePath, (existing.endsWith("\n") ? "" : "\n") + bullets, "utf8");
+    await writeFileInsideRoot(root, filePath, existing + (existing.endsWith("\n") ? "" : "\n") + bullets, { mode: 0o600 });
   }
   return { appended: fresh.length };
 }

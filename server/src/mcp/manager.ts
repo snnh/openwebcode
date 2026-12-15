@@ -27,6 +27,9 @@ interface McpToolBinding {
   warnings: string[];
 }
 
+/** 按 cwd 键控的配置/绑定缓存上限：长期运行访问过多工作目录时按 LRU 释放。 */
+const MAX_CACHED_WORKSPACES = 64;
+
 /**
  * MCP 连接管理器：连接与工具绑定都按 (cwd, server) 隔离——不同工作目录的
  * 并发会话互不影响（同名 server 在不同目录可以有不同配置）。
@@ -69,7 +72,13 @@ export class McpManager {
     }
     if (workspaceEntries?.size === 0) this.entriesByCwd.delete(canonicalCwd);
     const bindings = new Map<string, Binding>();
+    this.bindingsByCwd.delete(canonicalCwd);
     this.bindingsByCwd.set(canonicalCwd, bindings);
+    while (this.bindingsByCwd.size > MAX_CACHED_WORKSPACES) {
+      const oldest = this.bindingsByCwd.keys().next().value;
+      if (oldest === undefined) break;
+      this.bindingsByCwd.delete(oldest);
+    }
     const tools: ProviderTool[] = [];
     for (const [name, config] of Object.entries(servers)) {
       try {
@@ -108,6 +117,11 @@ export class McpManager {
     const files = [path.join(this.dataDir, "mcp.json"), ...(includeProject ? [path.join(canonicalCwd, ".owc", "mcp.json")] : [])];
     const fingerprints = await Promise.all(files.map((file) => McpManager.fingerprint(file)));
     const cached = this.configCache.get(canonicalCwd);
+    if (cached) {
+      // LRU 接触：命中后移到最新位。
+      this.configCache.delete(canonicalCwd);
+      this.configCache.set(canonicalCwd, cached);
+    }
     if (cached && cached.includeProject === includeProject && cached.files.length === fingerprints.length && cached.files.every((fp, index) => {
       const next = fingerprints[index];
       if (!fp || !next) return fp === (next ?? null);
@@ -116,7 +130,13 @@ export class McpManager {
       return cached.result;
     }
     const result = await loadMcpConfig(this.dataDir, canonicalCwd, { includeProject });
+    this.configCache.delete(canonicalCwd);
     this.configCache.set(canonicalCwd, { files: fingerprints, result, includeProject });
+    while (this.configCache.size > MAX_CACHED_WORKSPACES) {
+      const oldest = this.configCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.configCache.delete(oldest);
+    }
     return result;
   }
 

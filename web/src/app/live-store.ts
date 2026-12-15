@@ -278,6 +278,15 @@ export const live = {
       });
       return;
     }
+    if (event.type === "context.compact_skipped") {
+      // 自动压缩触发但无可压区段：撤掉运行中占位，不生成失败检查点（账本没有变化）。
+      liveStore.set((previous) => {
+        const list = previous.compactions[sessionId] ?? [];
+        const rest = list.filter((item) => item.status !== "running");
+        return rest.length === list.length ? {} : { compactions: { ...previous.compactions, [sessionId]: rest } };
+      });
+      return;
+    }
     if (event.type === "context.compact_failed") {
       const payload = event.payload as { message?: string };
       liveStore.set((previous) => {

@@ -20,7 +20,7 @@ import { RepoMapGenerator, DEFAULT_REPO_MAP_BUDGET } from "../context/repo-map.j
 import { IndexManager, IndexUnavailableError } from "../index/index-manager.js";
 import type { DiagnosticsService } from "../diagnostics/service.js";
 import type { ScmService } from "../scm/service.js";
-import { getModelProfile, type ModelProfile } from "../context/model-profile.js";
+import { estimateMessageTokens, estimateTokens, getModelProfile, type ModelProfile } from "../context/model-profile.js";
 import { calculateUsageCost } from "../cost/cost-calculator.js";
 import type { ExchangeRateService } from "../cost/exchange-rate.js";
 import type { PricingCatalog } from "../cost/pricing-catalog.js";
@@ -1027,23 +1027,17 @@ export class AgentRunner {
    * 返回压缩结果（changed:false 由调用方决策）；压缩异常原样抛出。
    */
   private async runForcedCompaction(
-
     sessionId: string,
     session: SessionMeta,
     vaultForce: boolean,
     protectFromMessageId: string,
     reason?: "overflow_recovery",
+    options: { keepTailTokens?: number } = {},
   ): Promise<CompactResult> {
     // 开始事件：压缩可能耗时（vault 多次快速模型调用），先给 UI 即时反馈
     this.events.publish({ source: "agent", type: "context.compacting", sessionId, payload: { forced: true, mode: vaultForce ? "vault" : "overview", ...(reason ? { reason } : {}) } });
-    let compacted: CompactResult;
-    if (vaultForce) {
-      const config = this.extensions?.list().find((item) => item.id === "compact-vault")?.config ?? {};
-      compacted = await this.vaultService!.compact(sessionId, {
-        ...(Number.isSafeInteger(config.keepTail) ? { keepTail: config.keepTail as number } : {}),
-        ...(Number.isSafeInteger(config.chunkSize) ? { chunkSize: config.chunkSize as number } : {}),
-      });
-    } else {
+    const compactWithCore = async (): Promise<CompactResult> => {
+      if (!this.compactor) throw new Error("Compactor is not configured");
       // 压缩提示词优先级：用户覆盖 > Agent 预设 > 内置；用户覆盖与主提示词覆盖共用 promptOverrideCache
       let override = this.promptOverrideCache.get(session.cwd);
       if (!override && this.dataDir) {
@@ -1054,7 +1048,38 @@ export class AgentRunner {
         ? await this.extensions.activeAgentPresetDetail(resolveSessionPreset(session))
         : null;
       const overviewPrompt = override?.compactOverviewOverride ?? preset?.compactOverviewPrompt;
-      compacted = await this.compactor!.compact(sessionId, "overview", { forced: true, protectFromMessageId, ...(overviewPrompt ? { promptOverrides: { overview: overviewPrompt } } : {}) });
+      return this.compactor.compact(sessionId, "overview", {
+        forced: true,
+        protectFromMessageId,
+        ...(options.keepTailTokens !== undefined ? { keepTailTokens: options.keepTailTokens } : {}),
+        ...(overviewPrompt ? { promptOverrides: { overview: overviewPrompt } } : {}),
+      });
+    };
+    let compacted: CompactResult;
+    if (vaultForce) {
+      const config = this.extensions?.list().find((item) => item.id === "compact-vault")?.config ?? {};
+      try {
+        compacted = await this.vaultService!.compact(sessionId, {
+          ...(Number.isSafeInteger(config.keepTail) ? { keepTail: config.keepTail as number } : {}),
+          ...(Number.isSafeInteger(config.chunkSize) ? { chunkSize: config.chunkSize as number } : {}),
+          ...(options.keepTailTokens !== undefined ? { keepTailTokens: options.keepTailTokens } : {}),
+          protectFromMessageId,
+        });
+        // vault 可能因保留尾部配置更保守而返回未变更；用核心 Compactor 再试一次，
+        // 避免启用了 compact-vault 后自动压缩安全网静默失效。
+        if (!compacted.changed && this.compactor) compacted = await compactWithCore();
+      } catch (error) {
+        if (!this.compactor) throw error;
+        this.events.publish({
+          source: "agent",
+          type: "context.compact_fallback",
+          sessionId,
+          payload: { message: `compact-vault 失败，回退核心压缩：${errorMessage(error)}` },
+        });
+        compacted = await compactWithCore();
+      }
+    } else {
+      compacted = await compactWithCore();
     }
     if (compacted.changed) {
       this.events.publish({ source: "agent", type: "context.compacted", sessionId, payload: { mode: compacted.mode, uptoIndex: compacted.uptoIndex ?? 0, ...(compacted.uptoMessageId ? { uptoMessageId: compacted.uptoMessageId } : {}), forced: true, ...(compacted.createdAt ? { createdAt: compacted.createdAt } : {}), ...(reason ? { reason } : {}) } });
@@ -1437,10 +1462,13 @@ export class AgentRunner {
         }
       }
       await this.state(sessionId, "preparing_context");
-      // 85% 水位强制概览压缩（§7.3 处理链⑤）：每次运行只触发一次
-      let forceCompacted = false;
-      // Provider 上下文溢出的一次性安全恢复（F4）：与水位 forceCompacted 相互独立——
-      // 水位是预防（阈值 100 可关），溢出恢复是兜底（恒开）；各每 run 至多一次。
+      // 水位自动压缩：每次 run 至多 3 次；按消息 token 增长推进重试，失败/无可压区段不会
+      // 永久锁死本 run，但同一消息 token 水位不重复尝试（防死循环）。
+      const MAX_AUTO_COMPACTIONS_PER_RUN = 3;
+      let autoCompactionAttempts = 0;
+      let autoCompactionAttemptedTokens = -1;
+      // Provider 上下文溢出的一次性安全恢复（F4）：与水位自动压缩相互独立——
+      // 水位是预防（阈值 100 可关），溢出恢复是兜底（恒开）；每次 run 至多一次。
       // 水位压缩已发生仍溢出时恢复仍可触发一次；恢复后再次溢出则按原错误失败。
       let overflowRecovered = false;
       // 会话级模型 fallback（仅主循环）：主模型在 streamProviderTurn 重试耗尽后仍抛
@@ -1508,6 +1536,9 @@ export class AgentRunner {
           { selection: contextSelection, ...(session.segmentBoundary ? { segmentBoundary: session.segmentBoundary } : {}) },
           turnLedger,
         );
+        // 水位估算以 buildView 的增量结果为基线；扩展 transform/beforeSend 若返回新数组，
+        // 再按最终消息重算，避免用变换前的 stats 判断压缩水位。
+        let contextMessageTokens = view.stats.totalTokens;
         // 首轮判定的用户消息计数在 hook 变换（transformContext/beforeSend）之前采样：
         // 扩展注入/改写的 user 消息不影响首轮形态判定；/clear 与压缩的视图裁剪仍生效
         //（clear 后重新计为首回合）。压缩摘要头（id 以 compaction: 开头的 user 角色占位
@@ -1529,7 +1560,9 @@ export class AgentRunner {
             messages: view.messages,
             ledger: ledgerSummary,
           });
+          const messagesBeforeTransform = view.messages;
           view.messages = transformed.messages;
+          if (view.messages !== messagesBeforeTransform) contextMessageTokens = estimateMessageTokens(view.messages);
           if (transformed.metadata) this.events.publish({ source: "agent", type: "extension.context_transformed", sessionId, payload: transformed.metadata });
           const beforeSend = await this.extensions.beforeSend({
             sessionId,
@@ -1537,7 +1570,9 @@ export class AgentRunner {
             messages: view.messages,
             ledger: ledgerSummary,
           });
+          const messagesBeforeBeforeSend = view.messages;
           view.messages = beforeSend.messages;
+          if (view.messages !== messagesBeforeBeforeSend) contextMessageTokens = estimateMessageTokens(view.messages);
         }
         const cacheBreakpoints = selectCacheBreakpoints(view.messages, view.ledger);
         await context.recordCacheBreakpoints(cacheBreakpoints, turnLedger);
@@ -1560,7 +1595,7 @@ export class AgentRunner {
         // repo map 预算段（§4.1 Phase 1）：默认不注入：显式开启（repoMapEnabled === true）才注入；
         // 生成失败降级为空段，不阻断运行。
         // 注入位置在稳定 system 前缀之后的动态侧（systemSuffix），避免其逐 turn 变化污染
-        // cache 断点；token 归因到 segments.system（系统提示词桶），Context 面板按段可见。
+        // cache 断点；token 由下方 systemPromptTokens 一并计入系统提示词桶。
         // repo map 内容段与 repo_map 工具联动：预设 hideBuiltIns 隐藏 repo_map 工具时，
         // 内容段也不注入（否则模型仍能看到仓库结构，违背工具隐藏意图）。预设仅在显式开启
         // 注入后惰性解析（repo map 默认关，避免每轮空解析/读用户预设目录）；解析失败按
@@ -1582,49 +1617,10 @@ export class AgentRunner {
                 budget: session.repoMapBudget ?? DEFAULT_REPO_MAP_BUDGET,
                 excludes: contextSelection.excludes,
               });
-              view.stats.segments.system += map.tokens;
               repoMapSection = `## Repository map (workspace structure; budget-bounded; key files carry symbol summaries when the index is available)\n${map.text}`;
             } catch (error) {
               this.events.publish({ source: "agent", type: "context.repo_map_failed", sessionId, payload: { message: errorMessage(error) } });
             }
-          }
-        }
-        // 增量构建的 token 估算与 estimateMessageTokens 同规则；等价性由 server 测试断言。
-        const estimatedTokens = view.stats.totalTokens;
-        // 输出预留：主循环不给 provider 请求下发 maxTokens（provider 用各自默认/端点默认），
-        // 水位按窗口的 1/8 预留输出空间（与 extended thinking 为正文留 1/8 余量同口径），
-        // 避免估算顶到窗口上限才触发压缩。
-        const outputReserve = Math.max(1, Math.floor(profile.contextWindow / 8));
-        // 工作预算扣除系统侧占用与输出预留（F3）：repo map 段已计入 segments.system（上方归因），
-        // 且必须在其之后计算水位，保证顺序一致。
-        const workingBudget = Math.max(1, profile.contextWindow - view.stats.segments.system - outputReserve);
-        const utilization = estimatedTokens / workingBudget;
-        // 自动压缩水位（设置页可调，热生效）：强制 = threshold%，建议 = threshold−15%；
-        // 100 = 关闭阈值型强制压缩（Provider overflow 的一次性安全恢复不受影响，见 catch 段）
-        const thresholdPercent = this.compactionThresholdPercent();
-        const forcedCompactionEnabled = thresholdPercent < 100;
-        const compactionThreshold = thresholdPercent / 100;
-        const compactionRecommend = (thresholdPercent - 15) / 100;
-        // pin 占用如实上报：超预算时给明确警告，不悄悄驱逐 pin 的消息。
-        const pinWarning = view.stats.pinnedTokens >= workingBudget ? "pins_over_budget" : undefined;
-        this.events.publish({ source: "agent", type: "context.watermark", sessionId, payload: { estimatedTokens, contextWindow: profile.contextWindow, workingBudget, utilization, warning: forcedCompactionEnabled && utilization >= compactionThreshold ? "force_compact" : utilization >= compactionRecommend ? "compact_recommended" : undefined, segments: view.stats.segments, pinnedTokens: view.stats.pinnedTokens, buildMs: view.stats.buildMs, incremental: view.stats.incremental, ...(pinWarning ? { pinWarning } : {}) } });
-        // 水位强制压缩（核心安全网，不随 context-saver 扩展开关）：压缩成功后重建视图（消耗一个 turn 防止死循环）。
-        // compact-vault 扩展启用时走档案库压缩（与手动 /compact 同口径）；compactor 缺失时 vault 单独兜底。
-        const vaultForce = this.vaultService !== undefined && this.extensions?.isEnabled("compact-vault") === true;
-        if (forcedCompactionEnabled && utilization >= compactionThreshold && (this.compactor || vaultForce) && !forceCompacted) {
-          forceCompacted = true;
-          try {
-            // 本轮触发用户消息受保护：压缩区段到触发消息之前为止（见 Compactor protectFromMessageId）
-            const compacted = await this.runForcedCompaction(sessionId, session, vaultForce, triggerMessage.id);
-            if (compacted.changed) {
-              // 压缩自身已落盘；commitTurn 检测到外部落盘会把本轮断点变更重放到最新账本
-              await context.commitTurn(turnLedger);
-              activeTurn = undefined;
-              continue;
-            }
-          } catch (error) {
-            // 压缩失败不阻断运行：记录后按未压缩视图继续
-            this.events.publish({ source: "agent", type: "context.compact_failed", sessionId, payload: { message: errorMessage(error) } });
           }
         }
         const provider = this.providers.get(effectiveProvider);
@@ -1789,16 +1785,7 @@ export class AgentRunner {
           this.promptOverrideCache.set(session.cwd, promptOverride);
         }
 
-        // 后台任务完成提示（读后即清）
-        // 后台任务是工具能力的一部分；不支持工具的模型既不注入也不消费待发送通知。
-        // 首轮精简提示词（minimalPromptTurn）不消费也不注入后台通知：通知保留到下一轮，
-        // 避免首轮形态泄漏后台信息。
-        const bgNotices = toolsEnabled && !minimalPromptTurn ? (this.backgroundTasks?.drainNotices(sessionId) ?? []) : [];
-        const bgNoticeSection = bgNotices.join("\n\n");
         const timelineToolsActive = timelineOn && toolsEnabled && availableToolNames.has("timeline_tasks");
-        const timelineContext = timelineToolsActive
-          ? await this.timeline!.renderContext(sessionId, timelineStaleIterations >= this.timeline!.config().reminderIterations)
-          : "";
 
         const baseProductSections = [
           workDisciplineSection(availableToolNames),
@@ -1847,6 +1834,89 @@ export class AgentRunner {
           ...(minimalPromptTurn ? { suppressTrailer: true } : {}),
           ...(promptTransform.promptStyle === "minimal" ? { minimal: true } : {}),
         });
+        // 最终请求水位：system prompt + 动态 suffix（repo map/后台/Timeline）+ 工具 schema
+        // 都在消息之外占用真实窗口。只在消息之外补这些开销，避免自动压缩在 70% 时误判安全、
+        // 到 Provider 才因上下文溢出失败。
+        const systemSuffix = repoMapSection;
+        const outputReserve = Math.max(1, Math.floor(profile.contextWindow / 8));
+        const systemPromptTokens = estimateTokens(system) + (systemSuffix ? estimateTokens(systemSuffix) : 0);
+        const toolSchemaTokens = estimateTokens(JSON.stringify(tools));
+        const estimatedTokens = contextMessageTokens + systemPromptTokens + toolSchemaTokens;
+        const workingBudget = Math.max(1, profile.contextWindow - outputReserve);
+        const utilization = estimatedTokens / workingBudget;
+        // 自动压缩水位（设置页可调，热生效）：强制 = threshold%，建议 = threshold−15%；
+        // 100 = 关闭阈值型强制压缩（Provider overflow 的一次性安全恢复不受影响，见 catch 段）
+        const thresholdPercent = this.compactionThresholdPercent();
+        const forcedCompactionEnabled = thresholdPercent < 100;
+        const compactionThreshold = thresholdPercent / 100;
+        const compactionRecommend = (thresholdPercent - 15) / 100;
+        // pin 占用如实上报：超预算时给明确警告，不悄悄驱逐 pin 的消息。
+        const pinWarning = view.stats.pinnedTokens >= workingBudget ? "pins_over_budget" : undefined;
+        this.events.publish({
+          source: "agent",
+          type: "context.watermark",
+          sessionId,
+          payload: {
+            estimatedTokens,
+            contextWindow: profile.contextWindow,
+            workingBudget,
+            utilization,
+            warning: forcedCompactionEnabled && utilization >= compactionThreshold ? "force_compact" : utilization >= compactionRecommend ? "compact_recommended" : undefined,
+            segments: view.stats.segments,
+            systemPromptTokens,
+            toolSchemaTokens,
+            pinnedTokens: view.stats.pinnedTokens,
+            buildMs: view.stats.buildMs,
+            incremental: view.stats.incremental,
+            ...(pinWarning ? { pinWarning } : {}),
+          },
+        });
+        // compact-vault 扩展启用时走档案库压缩（与手动 /compact 同口径）；失败/无变更时
+        // runForcedCompaction 会回退核心 Compactor，保证自动压缩安全网始终可用。
+        const vaultForce = this.vaultService !== undefined && this.extensions?.isEnabled("compact-vault") === true;
+        const canAutoCompact = forcedCompactionEnabled
+          && utilization >= compactionThreshold
+          && (this.compactor || vaultForce)
+          && autoCompactionAttempts < MAX_AUTO_COMPACTIONS_PER_RUN
+          && estimatedTokens > autoCompactionAttemptedTokens;
+        if (canAutoCompact) {
+          autoCompactionAttempts += 1;
+          autoCompactionAttemptedTokens = estimatedTokens;
+          try {
+            // 本轮触发用户消息受保护：压缩区段到触发消息之前为止（见 Compactor protectFromMessageId）
+            const compacted = await this.runForcedCompaction(sessionId, session, vaultForce, triggerMessage.id, undefined, {
+              keepTailTokens: Math.max(2_000, Math.floor(profile.contextWindow * 0.05)),
+            });
+            if (compacted.changed) {
+              // 压缩自身已落盘；commitTurn 检测到外部落盘会把本轮断点变更重放到最新账本
+              await context.commitTurn(turnLedger);
+              activeTurn = undefined;
+              // 下一次循环允许再评估一次（最多 MAX_AUTO_COMPACTIONS_PER_RUN 次）；
+              // 若已无可压区段，下一次会返回 changed:false 并停止。
+              autoCompactionAttemptedTokens = -1;
+              // 压缩是维护动作，不占用模型 turn；否则在 maxTurns 边界会把用户请求直接打成失败。
+              turnIndex -= 1;
+              continue;
+            }
+            this.events.publish({
+              source: "agent",
+              type: "context.compact_skipped",
+              sessionId,
+              payload: { reason: compacted.reason ?? "没有新的可压缩区段", utilization, threshold: compactionThreshold },
+            });
+          } catch (error) {
+            // 压缩失败不阻断运行：记录后按未压缩视图继续
+            this.events.publish({ source: "agent", type: "context.compact_failed", sessionId, payload: { message: errorMessage(error) } });
+          }
+        }
+        // 后台完成提示与 Timeline 上下文在自动压缩决策之后再消费：若本轮因压缩 continue，
+        // 这些“读后即清”的通知必须留到下一轮，不能在压缩前被 drain 掉。
+        const bgNotices = toolsEnabled && !minimalPromptTurn ? (this.backgroundTasks?.drainNotices(sessionId) ?? []) : [];
+        const bgNoticeSection = bgNotices.join("\n\n");
+        const timelineContext = timelineToolsActive
+          ? await this.timeline!.renderContext(sessionId, timelineStaleIterations >= this.timeline!.config().reminderIterations)
+          : "";
+        const finalSystemSuffix = [systemSuffix, bgNoticeSection.trim(), timelineContext].filter(Boolean).join("\n\n");
         await this.state(sessionId, "streaming", true);
         const providerCallStart = performance.now();
         // thinking/effort 用户优先、不设限透传（1.9.5 起不做模型级白名单过滤；
@@ -1894,9 +1964,7 @@ export class AgentRunner {
               system,
               // 动态尾块（repo map / 后台完成提示 / Timeline 当前计划）独立于稳定 system 前缀下发，
               // 其逐 turn 变化不会污染稳定前缀的缓存断点。
-              ...(repoMapSection || bgNoticeSection.trim() || timelineContext
-                ? { systemSuffix: [repoMapSection, bgNoticeSection.trim(), timelineContext].filter(Boolean).join("\n\n") }
-                : {}),
+              ...(finalSystemSuffix ? { systemSuffix: finalSystemSuffix } : {}),
               messages: view.messages,
               cacheBreakpoints,
               tools,
@@ -1938,9 +2006,9 @@ export class AgentRunner {
         } catch (error) {
           // Provider 上下文溢出的一次性安全恢复（F4；AGENTS.md：关闭阈值型 auto compact 后
           // overflow 仍可触发一次明确标记的安全恢复——threshold=100 只关水位、不关本路径）。
-          // 与水位 forceCompacted 独立：水位已压过仍溢出时这里再兜底一次；反之恢复后水位
-          // 标志保持已置位（同 run 内不再重复水位压缩）。恢复后换一轮重建视图重试 provider；
-          // 再次溢出（overflowRecovered 已置位）不再进入此分支，按原错误走下方失败路径。
+          // 与水位自动压缩相互独立：水位已压过仍溢出时这里再兜底一次；恢复后换一轮
+          // 重建视图重试 provider。再次溢出（overflowRecovered 已置位）不再进入此分支，
+          // 按原错误走下方失败路径。
           if (!controller.signal.aborted && !overflowRecovered && isContextOverflowError(error) && (this.compactor || vaultForce)) {
             overflowRecovered = true;
             let recovered: CompactResult | undefined;
@@ -1953,6 +2021,8 @@ export class AgentRunner {
             if (recovered?.changed) {
               await context.commitTurn(turnLedger);
               activeTurn = undefined;
+              // 溢出恢复也是维护动作，不把一次失败的 Provider 调用算成完整模型 turn。
+              turnIndex -= 1;
               continue;
             }
             throw new Error(`上下文超出模型上下文窗口，自动安全压缩后仍无可裁减区段（最近消息与本轮触发消息受保护）。请用 /clear 清空上下文、压缩范围后重试，或开启新会话。原始错误：${errorMessage(error)}`);
@@ -3936,7 +4006,7 @@ export class AgentRunner {
           ? (this.dataDir ? path.join(this.dataDir, "memory.md") : undefined)
           : path.join(session.cwd, ".owc", "memory.md");
         if (!target) throw new Error("Global memory is not available: server data directory is not configured");
-        const { appended } = await appendMemory(target, [fact]);
+        const { appended } = await appendMemory(target, [fact], scope === "global" ? this.dataDir! : session.cwd);
         const content = appended > 0
           ? `Remembered in ${scope} memory (${target}): ${appended} fact(s) appended.`
           : `Fact already present in ${scope} memory (${target}); nothing appended.`;
@@ -4280,7 +4350,8 @@ export class AgentRunner {
           const deadline = Date.now() + timeoutMs;
           const poll = async (): Promise<ReturnType<BackgroundTaskRegistry["get"]>> => {
             const entry = this.backgroundTasks!.get(taskId);
-            if (!entry) throw new Error(`Task not found: ${taskId}`);
+            // taskId 是全局注册表键；必须校验归属，避免同机其他会话读取/停止本会话任务。
+            if (!entry || entry.sessionId !== sessionId) throw new Error(`Task not found: ${taskId}`);
             if (entry.status !== "running") return entry;
             // run 中止或超时后返回当前状态，不再等满 timeoutMs
             if (signal.aborted || Date.now() >= deadline) return entry;
@@ -4298,7 +4369,7 @@ export class AgentRunner {
           return { type: "tool_result", toolCallId, content: bounded.content, isError: false };
         }
         const entry = this.backgroundTasks.get(taskId);
-        if (!entry) throw new Error(`Task not found: ${taskId}`);
+        if (!entry || entry.sessionId !== sessionId) throw new Error(`Task not found: ${taskId}`);
         const bounded = await boundToolResult(this.sessions.contextRoot(sessionId), name, JSON.stringify(entry));
         this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId, result: toolEventResult(bounded) } });
         return { type: "tool_result", toolCallId, content: bounded.content, isError: false };
@@ -4315,6 +4386,8 @@ export class AgentRunner {
         const taskId = String(input.taskId ?? "");
         if (!taskId) throw new Error("task_stop requires a non-empty taskId");
         if (!this.backgroundTasks) throw new Error("Background tasks are not enabled");
+        const entry = this.backgroundTasks.get(taskId);
+        if (!entry || entry.sessionId !== sessionId) throw new Error(`Task not found: ${taskId}`);
         const stopped = await this.backgroundTasks.stop(taskId);
         this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId, result: { stopped } } });
         return { type: "tool_result", toolCallId, content: JSON.stringify({ stopped }), isError: false };
@@ -4345,7 +4418,7 @@ export class AgentRunner {
         // 明确拒绝，避免任务启动后因无代理而静默失败。
         if (session.sandbox?.network === "filtered") throw new Error("filtered 网络会话不支持后台 bash：后台任务使用独立 core，无法挂载 sidecar 代理");
         if (session.workspace?.mode === "managed") throw new Error("托管工作区不支持后台 bash");
-        const taskId = `task-${randomUUID().slice(0, 8)}`;
+        const taskId = `task-${randomUUID()}`;
         await this.backgroundTasks.start({
           sessionId,
           taskId,

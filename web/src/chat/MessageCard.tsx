@@ -330,12 +330,41 @@ function MessageCard({ message, turn, toolIndex, liveSubagents, shellCmd }: Mess
 
 /** 内容块逐项相等：逐块引用比较先行，仅引用不同的块付序列化代价（事件重放/会话刷新
  * 会重建消息对象；流式期间的 60fps 帧不动历史块，不会走到序列化）。 */
+function sameContentBlock(previous: MessageContent, next: MessageContent): boolean {
+  if (previous === next) return true;
+  if (previous.type !== next.type) return false;
+  switch (previous.type) {
+    case "text":
+      return previous.text === next.text;
+    case "thinking":
+      return previous.text === next.text && previous.provider === next.provider;
+    case "image":
+    case "video":
+    case "audio":
+      // base64 直接按字符串比较，避免把整张图 JSON.stringify 一遍。
+      return previous.mediaType === next.mediaType && previous.data === next.data && previous.ref === next.ref;
+    case "web_search_call":
+      return previous.signature === next.signature && previous.status === next.status;
+    case "tool_call":
+      return previous.id === next.id
+        && previous.name === next.name
+        && JSON.stringify(previous.input ?? null) === JSON.stringify(next.input ?? null);
+    case "tool_result":
+      return previous.toolCallId === next.toolCallId
+        && previous.content === next.content
+        && previous.isError === next.isError
+        && JSON.stringify(previous.media ?? null) === JSON.stringify(next.media ?? null)
+        && JSON.stringify(previous.subagentTasks ?? null) === JSON.stringify(next.subagentTasks ?? null);
+    default:
+      return JSON.stringify(previous) === JSON.stringify(next);
+  }
+}
+
 function sameContent(previous: MessageContent[], next: MessageContent[]): boolean {
   if (previous === next) return true;
   if (previous.length !== next.length) return false;
   for (let i = 0; i < previous.length; i += 1) {
-    if (previous[i] === next[i]) continue;
-    if (JSON.stringify(previous[i]) !== JSON.stringify(next[i])) return false;
+    if (!sameContentBlock(previous[i]!, next[i]!)) return false;
   }
   return true;
 }

@@ -26,6 +26,8 @@ import type { ProxyConfig } from "../proxy.js";
 /** 等待 sidecar 打印 OWC_PROXY_PORT 的超时（超时 cancel job 并报错）。 */
 const DEFAULT_PORT_TIMEOUT_MS = 30_000;
 const DEFAULT_POLL_MS = 100;
+/** sidecar 启动期间 stdout 上限：只等一行端口标记，跑飞输出不应无限驻留内存。 */
+const MAX_PROXY_STDOUT_CHARS = 256 * 1024;
 
 const moduleDirectory = import.meta.dirname;
 
@@ -72,7 +74,10 @@ function normalizeDenyEntry(entry: string): string {
 
 function isLoopbackHostname(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  return h === "localhost" || h.endsWith(".localhost") || h === "::1" || h.startsWith("127.");
+  if (h === "localhost" || h.endsWith(".localhost") || h === "::1") return true;
+  // 与 config.isLoopbackHost 同口径：完整 127/8 字面量，拒绝 127.0.0.1.evil 前缀伪装。
+  const match = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  return match !== null && match.slice(1).every((part) => Number(part) <= 255);
 }
 
 /** POSIX sh 单引号转义。 */
@@ -268,8 +273,17 @@ export class FilteredProxyManager {
     for (;;) {
       const output = await client.jobOutput({ sessionId, jobId, afterSeq: seq });
       seq = output.nextSeq;
+      if (output.truncated) {
+        await client.cancelJob({ sessionId, jobId }).catch(() => undefined);
+        throw new Error("filtered 代理 sidecar stdout 被 core ring 截断，未找到 OWC_PROXY_PORT");
+      }
       for (const chunk of output.chunks) {
-        if (chunk.stream === "stdout") stdout += chunk.data;
+        if (chunk.stream !== "stdout") continue;
+        stdout += chunk.data;
+        if (stdout.length > MAX_PROXY_STDOUT_CHARS) {
+          await client.cancelJob({ sessionId, jobId }).catch(() => undefined);
+          throw new Error(`filtered 代理 sidecar stdout 超过 ${MAX_PROXY_STDOUT_CHARS} 字符，未找到 OWC_PROXY_PORT`);
+        }
       }
       const match = /OWC_PROXY_PORT (\d+)/.exec(stdout);
       if (match) {

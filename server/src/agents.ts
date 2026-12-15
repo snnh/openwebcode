@@ -1,5 +1,6 @@
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import path from "node:path";
+import { readdirInsideRoot, readTextFileInsideRoot } from "./fs-utils.js";
 import { parseFrontmatter } from "./frontmatter.js";
 import { isModelRole, type ModelRole } from "./model-roles.js";
 
@@ -64,24 +65,24 @@ export class AgentRegistry {
 
   async listFor(cwd: string): Promise<AgentDefinition[]> {
     const byName = new Map<string, AgentDefinition>();
-    for (const agent of await this.scan(this.globalDir, "global")) byName.set(agent.name, agent);
-    for (const agent of await this.scan(path.join(cwd, ".owc", "agents"), "project")) byName.set(agent.name, agent);
+    for (const agent of await this.scan(this.globalDir, "global", this.globalDir)) byName.set(agent.name, agent);
+    for (const agent of await this.scan(path.join(cwd, ".owc", "agents"), "project", cwd)) byName.set(agent.name, agent);
     return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
 
   /** 仅全局目录（无项目 cwd 时的 REST 目录查询）。 */
   async listGlobal(): Promise<AgentDefinition[]> {
-    return this.scan(this.globalDir, "global");
+    return this.scan(this.globalDir, "global", this.globalDir);
   }
 
   async find(cwd: string, name: string): Promise<AgentDefinition | undefined> {
     return (await this.listFor(cwd)).find((agent) => agent.name === name);
   }
 
-  private async scan(dir: string, source: "project" | "global"): Promise<AgentDefinition[]> {
+  private async scan(dir: string, source: "project" | "global", root: string): Promise<AgentDefinition[]> {
     let entries;
     try {
-      entries = await readdir(dir, { withFileTypes: true });
+      entries = await readdirInsideRoot(root, dir);
     } catch {
       return [];
     }
@@ -105,7 +106,7 @@ export class AgentRegistry {
       return cached.agents.map((agent) => ({ ...agent, ...(agent.tools ? { tools: [...agent.tools] } : {}) }));
     }
     const agents = (await Promise.all(usable.map(async ({ name, filePath }) => {
-      try { return parseAgentMarkdown(await readFile(filePath, "utf8"), path.basename(name, path.extname(name)), source); } catch { return undefined; }
+      try { return parseAgentMarkdown(await readTextFileInsideRoot(root, filePath, { maxBytes: 1024 * 1024 }), path.basename(name, path.extname(name)), source); } catch { return undefined; }
     }))).filter((agent): agent is AgentDefinition => agent !== undefined);
     this.rememberScan(dir, { fingerprint, agents });
     return agents.map((agent) => ({ ...agent, ...(agent.tools ? { tools: [...agent.tools] } : {}) }));

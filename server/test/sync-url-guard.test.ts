@@ -20,6 +20,10 @@ describe("远程同步 URL 的 SSRF 网关", () => {
       "http://169.254.169.254/latest/meta-data/",
       "http://[::1]/catalog.json",
       "http://[::ffff:127.0.0.1]/catalog.json",
+      "http://[64:ff9b::7f00:1]/catalog.json",
+      "http://[2002:7f00:1::]/catalog.json",
+      "http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/catalog.json",
+      "http://[2001:10::1]/catalog.json",
       "file:///etc/passwd",
     ]) {
       expect(() => assertSafeWebUrl(url), url).toThrow();

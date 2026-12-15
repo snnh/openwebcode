@@ -29,6 +29,10 @@ export interface ContextWatermark {
   utilization: number;
   warning?: "force_compact" | "compact_recommended";
   segments: ContextSegmentBreakdown;
+  /** system prompt + 动态 suffix 的估算（消息之外）。旧 server 不返回。 */
+  systemPromptTokens?: number;
+  /** 工具 schema 的估算（消息之外）。旧 server 不返回。 */
+  toolSchemaTokens?: number;
   pinnedTokens: number;
   buildMs: number;
   incremental: boolean;

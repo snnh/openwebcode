@@ -411,6 +411,7 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
         // 纯缓存释放失败不阻断删除
       }
       dependencies.diagnostics?.discardSession(request.params.id);
+      configuredSessions.delete(request.params.id);
       // 删除后广播：多标签页/多客户端不再残留已删会话
       events.publish({ source: "session", type: "session.deleted", sessionId: request.params.id, payload: {} });
       return reply.code(204).send();

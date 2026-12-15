@@ -1,5 +1,6 @@
-import { lstat, readdir, readFile } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import path from "node:path";
+import { readdirInsideRoot, readTextFileInsideRoot } from "./fs-utils.js";
 import { parseFrontmatter } from "./frontmatter.js";
 
 interface Skill {
@@ -56,9 +57,9 @@ export class SkillRegistry {
 
   async listFor(cwd?: string): Promise<Skill[]> {
     const byName = new Map<string, Skill>();
-    for (const skill of await this.scan(this.globalDir, "global")) byName.set(skill.name, skill);
+    for (const skill of await this.scan(this.globalDir, "global", this.globalDir)) byName.set(skill.name, skill);
     if (cwd) {
-      for (const skill of await this.scan(path.join(cwd, ".owc", "skills"), "project")) byName.set(skill.name, skill);
+      for (const skill of await this.scan(path.join(cwd, ".owc", "skills"), "project", cwd)) byName.set(skill.name, skill);
     }
     return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
@@ -67,10 +68,10 @@ export class SkillRegistry {
     return (await this.listFor(cwd)).find((skill) => skill.name === name);
   }
 
-  private async scan(dir: string, source: "global" | "project"): Promise<Skill[]> {
+  private async scan(dir: string, source: "global" | "project", root: string): Promise<Skill[]> {
     let entries;
     try {
-      entries = await readdir(dir, { withFileTypes: true });
+      entries = await readdirInsideRoot(root, dir);
     } catch {
       return [];
     }
@@ -94,7 +95,7 @@ export class SkillRegistry {
       return cached.skills.map((skill) => ({ ...skill }));
     }
     const skills = (await Promise.all(usable.map(async ({ name, filePath }) => {
-      try { return parseSkillMarkdown(await readFile(filePath, "utf8"), name, source, filePath); } catch { return undefined; }
+      try { return parseSkillMarkdown(await readTextFileInsideRoot(root, filePath, { maxBytes: 1024 * 1024 }), name, source, filePath); } catch { return undefined; }
     }))).filter((skill): skill is Skill => skill !== undefined);
     this.rememberScan(dir, { fingerprint, skills });
     return skills.map((skill) => ({ ...skill }));

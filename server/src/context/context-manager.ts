@@ -6,7 +6,7 @@
 import { mkdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { writeUtf8Atomically } from "../atomic-file.js";
-import { isMissing } from "../fs-utils.js";
+import { isMissing, readTextFileInsideRoot } from "../fs-utils.js";
 import { isCacheEntryIdle } from "../cache-policy.js";
 import type { ChatMessage } from "../sessions/types.js";
 import { type Currency } from "./model-profile.js";
@@ -677,7 +677,12 @@ export class ContextManager {
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error("offset must be a non-negative integer");
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 64_000) throw new Error("limit must be between 1 and 64000");
     try {
-      const content = await readFile(path.join(this.sessionRoot, "artifacts", `${artifactId}.txt`), "utf8");
+      const content = await readTextFileInsideRoot(
+        this.sessionRoot,
+        path.join(this.sessionRoot, "artifacts", `${artifactId}.txt`),
+        { maxBytes: 32 * 1024 * 1024 },
+      );
+      // 保持既有字符偏移语义（UI/模型按 content.slice 的返回长度推进 offset）。
       return content.slice(offset, offset + limit);
     } catch (error) {
       if (isMissing(error)) throw new Error("Artifact not found");

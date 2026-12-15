@@ -1,5 +1,5 @@
-import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { readdirInsideRoot, readTextFileInsideRoot } from "./fs-utils.js";
 import { parseFrontmatter } from "./frontmatter.js";
 
 interface CommandDefinition {
@@ -33,8 +33,8 @@ export class CommandRegistry {
 
   async listFor(cwd: string): Promise<CommandDefinition[]> {
     const byName = new Map<string, CommandDefinition>();
-    for (const command of await this.scan(this.globalDir, "global")) byName.set(command.name, command);
-    for (const command of await this.scan(path.join(cwd, ".owc", "commands"), "project")) byName.set(command.name, command);
+    for (const command of await this.scan(this.globalDir, "global", this.globalDir)) byName.set(command.name, command);
+    for (const command of await this.scan(path.join(cwd, ".owc", "commands"), "project", cwd)) byName.set(command.name, command);
     return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
 
@@ -42,10 +42,10 @@ export class CommandRegistry {
     return (await this.listFor(cwd)).find((command) => command.name === name);
   }
 
-  private async scan(dir: string, source: "project" | "global"): Promise<CommandDefinition[]> {
+  private async scan(dir: string, source: "project" | "global", root: string): Promise<CommandDefinition[]> {
     let entries;
     try {
-      entries = await readdir(dir, { withFileTypes: true });
+      entries = await readdirInsideRoot(root, dir);
     } catch {
       return [];
     }
@@ -54,7 +54,7 @@ export class CommandRegistry {
       if (!entry.isFile() || path.extname(entry.name).toLowerCase() !== ".md") continue;
       try {
         const filePath = path.join(dir, entry.name);
-        const command = parseCommandMarkdown(await readFile(filePath, "utf8"), path.basename(entry.name, path.extname(entry.name)), source);
+        const command = parseCommandMarkdown(await readTextFileInsideRoot(root, filePath, { maxBytes: 1024 * 1024 }), path.basename(entry.name, path.extname(entry.name)), source);
         if (command) commands.push(command);
       } catch {
         // unreadable command definitions are ignored

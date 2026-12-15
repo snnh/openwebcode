@@ -89,6 +89,10 @@ ensureHomeEnv();
 // 但不改变 settings 文件自身的位置（否则重启后会丢失配置入口）。
 const envConfig = loadConfig();
 const bootDataDir = resolveFromServer(envConfig.dataDir);
+const assertNotFilesystemRoot = (dir: string): void => {
+  if (path.parse(dir).root === dir) throw new Error(`Refusing to use filesystem root as data directory: ${dir}`);
+};
+assertNotFilesystemRoot(bootDataDir);
 // 设置目录含敏感文件（API Key、访问令牌）：POSIX 收紧 0700（Windows no-op）
 await ensureDirWithMode(bootDataDir, 0o700);
 // 解析服务版本并初始化全局 User-Agent（所有出站 HTTP 统一注入 UA）
@@ -111,6 +115,7 @@ const config = settings.effective();
 setCacheScale(runtimeProfile(config.runtimeMode).cacheScale);
 setSessionCacheIdleMinutes(effectiveIdleMinutes(config.runtimeMode, config.sessionCacheIdleMinutes));
 const dataDir = resolveFromServer(config.dataDir);
+assertNotFilesystemRoot(dataDir);
 // 出站代理：按当前设置安装全局 dispatcher（off/env/custom），先于一切出站请求；
 // 设置保存后由 SettingsService.hotApply 热重应用
 const proxyDescription = applyProxyConfig(config.proxy);

@@ -1,5 +1,6 @@
-import { readFile, stat } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import path from "node:path";
+import { readTextFileInsideRoot } from "../fs-utils.js";
 
 const MEMORY_SECTION_LIMIT = 8_000;
 
@@ -43,10 +44,10 @@ export class MemorySectionBuilder {
       sections.push(`## ${title}\n${text}`);
     };
     for (const name of ["CLAUDE.md", "AGENTS.md"]) {
-      add(name, await this.readMemoryFileCached(path.join(cwd, name)));
+      add(name, await this.readMemoryFileCached(cwd, path.join(cwd, name)));
     }
-    add("Project memory (.owc/memory.md)", await this.readMemoryFileCached(path.join(cwd, ".owc", "memory.md")));
-    if (this.dataDir) add("Global memory", await this.readMemoryFileCached(path.join(this.dataDir, "memory.md")));
+    add("Project memory (.owc/memory.md)", await this.readMemoryFileCached(cwd, path.join(cwd, ".owc", "memory.md")));
+    if (this.dataDir) add("Global memory", await this.readMemoryFileCached(this.dataDir, path.join(this.dataDir, "memory.md")));
     return sections.length === 0 ? "" : `\n\n${sections.join("\n\n")}`;
   }
 
@@ -54,11 +55,16 @@ export class MemorySectionBuilder {
    * 带 mtimeMs+size 指纹缓存的记忆文件读取：文件未变（指纹一致）直接返回缓存内容，
    * 避免每轮 4 次无缓存磁盘读；不存在/不可读一律按空串处理（同注入路径语义）。
    */
-  private async readMemoryFileCached(filePath: string): Promise<string> {
-    let stats: { mtimeMs: number; size: number };
+  private async readMemoryFileCached(root: string, filePath: string): Promise<string> {
+    let stats: Awaited<ReturnType<typeof lstat>>;
     try {
-      stats = await stat(filePath);
+      stats = await lstat(filePath);
     } catch {
+      this.memoryFileCache.delete(filePath);
+      return "";
+    }
+    // 项目文件不允许 symlink：否则 AGENTS.md -> ~/.ssh/id_rsa 会被注入系统提示词。
+    if (stats.isSymbolicLink() || !stats.isFile()) {
       this.memoryFileCache.delete(filePath);
       return "";
     }
@@ -71,7 +77,7 @@ export class MemorySectionBuilder {
     }
     let content = "";
     try {
-      content = await readFile(filePath, "utf8");
+      content = await readTextFileInsideRoot(root, filePath, { maxBytes: 1024 * 1024 });
     } catch {
       // stat 成功但读失败（权限/竞态删除）：按不存在处理，不写缓存
       this.memoryFileCache.delete(filePath);
@@ -92,14 +98,14 @@ export class MemorySectionBuilder {
     const found: string[] = [];
     for (const relative of candidates) {
       try {
-        await stat(path.join(cwd, relative));
-        found.push(relative.split(path.sep).join("/"));
+        const info = await lstat(path.join(cwd, relative));
+        if (info.isFile() && !info.isSymbolicLink()) found.push(relative.split(path.sep).join("/"));
       } catch {
         // 不存在即跳过
       }
     }
     const globalMemory = this.dataDir
-      ? await this.readMemoryFileCached(path.join(this.dataDir, "memory.md"))
+      ? await this.readMemoryFileCached(this.dataDir, path.join(this.dataDir, "memory.md"))
       : "";
     const sections: string[] = [];
     if (found.length > 0) sections.push(`## Workspace instruction files (read as needed)\n${found.map((file) => `- ${file}`).join("\n")}`);

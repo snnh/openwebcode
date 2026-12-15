@@ -9,7 +9,7 @@ import type { HookRunner } from "../hooks.js";
 import { appendMemory, parseSedimentSections } from "../memory.js";
 import { ContextManager, compactionIndexIn, estimateFragmentTokens, recordCompaction } from "../context/context-manager.js";
 import { pickSegmentBoundary } from "../context/context-ledger-ops.js";
-import { extractInstructions, mergeInstructions, type CompactResult } from "../context/compactor.js";
+import { alignCompactionBoundary, extractInstructions, mergeInstructions, type CompactResult } from "../context/compactor.js";
 import { withTimeout } from "../http-utils.js";
 import type { ProviderRegistry } from "../providers/provider.js";
 import { activePathMessages } from "../sessions/session-tree.js";
@@ -182,7 +182,7 @@ export class CompactVaultService {
     } = {},
   ) {}
 
-  async compact(sessionId: string, options: { keepTail?: number; chunkSize?: number; maxTokens?: number } = {}): Promise<CompactResult> {
+  async compact(sessionId: string, options: { keepTail?: number; keepTailTokens?: number; chunkSize?: number; maxTokens?: number; protectFromMessageId?: string } = {}): Promise<CompactResult> {
     const context = new ContextManager(this.sessions.contextRoot(sessionId));
     const ledger = await context.load();
     // 活动段加载：/clear 或压缩锚点之后的后缀段（段首即边界）——整表在大会话上是 180MB 级
@@ -196,7 +196,26 @@ export class CompactVaultService {
     // 段模式（getActive 返回段）：段首即既有边界消息，previousUpto 恒为 1（段空间下标）
     const previousUpto = session.segmentBoundary ? 1 : Math.max(compactedUpto, clearedUpto);
     const keepTail = Math.max(0, Math.floor(options.keepTail ?? 10));
-    const uptoIndex = Math.max(previousUpto, activeMessages.length - keepTail);
+    let uptoIndex = Math.max(previousUpto, activeMessages.length - keepTail);
+    if (options.keepTailTokens !== undefined && options.keepTailTokens > 0) {
+      let tailStart = activeMessages.length;
+      let tailTokens = 0;
+      while (tailStart > previousUpto) {
+        const cost = estimateFragmentTokens(activeMessages[tailStart - 1]!);
+        if (tailStart < activeMessages.length && tailTokens + cost > options.keepTailTokens) break;
+        tailTokens += cost;
+        tailStart -= 1;
+      }
+      // tailStart 是 token 预算内保留尾部的起点：比固定条数更靠后时压缩更多尾部。
+      uptoIndex = Math.max(uptoIndex, Math.max(previousUpto, tailStart));
+    }
+    // 自动压缩触发的当前用户消息必须保留；与 Compactor 同语义。
+    if (options.protectFromMessageId !== undefined) {
+      const protectIndex = activeMessages.findIndex((message) => message.id === options.protectFromMessageId);
+      if (protectIndex >= 0) uptoIndex = Math.min(uptoIndex, protectIndex);
+    }
+    // 与 Compactor 同纪律：不截断 tool_call/tool_result 批次，避免压缩后留下孤儿结果。
+    uptoIndex = alignCompactionBoundary(activeMessages, uptoIndex);
     if (uptoIndex <= previousUpto) {
       return { changed: false, mode: "vault", reason: `没有新的可压缩区段（保留最近 ${keepTail} 条消息）` };
     }
@@ -270,7 +289,7 @@ export class CompactVaultService {
     // 长期记忆沉淀（与 Compactor 同纪律）：目录索引的「未决事项」等小节落进项目 memory.md
     try {
       const facts = parseSedimentSections(indexText);
-      if (facts.length > 0) await appendMemory(path.join(session.cwd, ".owc", "memory.md"), facts);
+      if (facts.length > 0) await appendMemory(path.join(session.cwd, ".owc", "memory.md"), facts, session.cwd);
     } catch (error) {
       process.stderr.write(`[memory] 沉淀失败：${error instanceof Error ? error.message : String(error)}\n`);
     }

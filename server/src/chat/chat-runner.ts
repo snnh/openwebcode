@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readBufferInsideRoot } from "../fs-utils.js";
 import type { ProviderRegistry, StreamChatRequest } from "../providers/provider.js";
 import type { ModelProfile } from "../context/model-profile.js";
 import type { ProviderProfilesService } from "../provider-profiles.js";
@@ -336,7 +336,7 @@ export class ChatRunner {
         const block = content[blockIndex]!;
         if (block.type !== "image" || block.data || !block.ref) continue;
         try {
-          const data = (await readFile(resolveSessionPath(sessionDir, block.ref))).toString("base64");
+          const data = (await readBufferInsideRoot(sessionDir, resolveSessionPath(sessionDir, block.ref), { maxBytes: 10 * 1024 * 1024 })).toString("base64");
           if (!changed) {
             content = [...content];
             changed = true;

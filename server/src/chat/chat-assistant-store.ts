@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { readFile } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import { writeUtf8Atomically } from "../atomic-file.js";
-import { ensureDirWithMode } from "../fs-utils.js";
+import { ensureDirWithMode, isMissing } from "../fs-utils.js";
 import type { ChatAssistant } from "./chat-types.js";
 
 /** 聊天助手预设存储（<dataDir>/chat-assistants.json），内存整表 + 原子落盘。 */
@@ -11,12 +11,16 @@ export class ChatAssistantStore {
 
   constructor(private filePath: string) {}
 
-  /** 加载助手列表；文件缺失/损坏时写入内置默认助手。 */
+  /** 加载助手列表；文件缺失时写默认值，损坏时先备份原文件再重建，避免静默覆盖用户数据。 */
   async init(): Promise<void> {
     try {
-      const raw = JSON.parse(await readFile(this.filePath, "utf8"));
-      this.assistants = Array.isArray(raw) ? raw : [];
-    } catch {
+      const raw = JSON.parse(await readFile(this.filePath, "utf8")) as unknown;
+      if (!Array.isArray(raw)) throw new Error("chat-assistants.json must be an array");
+      this.assistants = raw as ChatAssistant[];
+    } catch (error) {
+      if (!isMissing(error)) {
+        await rename(this.filePath, `${this.filePath}.corrupt-${Date.now()}`).catch(() => undefined);
+      }
       this.assistants = this.defaultAssistants();
       await this.persist();
     }

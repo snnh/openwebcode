@@ -65,6 +65,8 @@ export interface EventRouterDeps {
   stream: StreamBuffer;
   /** resync 命中当前会话时的附加清理（分页缓存等，由聊天视图装配注入） */
   onResyncCurrent?(sessionId: string): void;
+  /** 其他客户端删除会话：清理按会话键控的前端状态并按需切换当前会话。 */
+  onSessionDeleted?(sessionId: string): void;
 }
 
 export interface EventRouter {
@@ -296,9 +298,27 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
       const modeLabel = payload.mode === "truncated" ? t(...compactionModeText("truncated")) : t(...compactionModeText(payload.mode ?? "overview"));
       deps.notify(t(`已压缩上下文（${payload.forced ? "自动 · " : ""}${modeLabel}）`, `Context compacted (${payload.forced ? "auto · " : ""}${modeLabel})`));
     }
+    if (event.type === "context.compact_skipped" && event.sessionId === currentId) {
+      deps.applyCompactionEvent(event);
+      const reason = (event.payload as { reason?: string }).reason;
+      deps.notify(t(`上下文未压缩：${reason ?? "没有可压缩区段"}`, `Context not compacted: ${reason ?? "no compactable span"}`));
+    }
+    if (event.type === "context.compact_fallback" && event.sessionId === currentId) {
+      deps.notify(t(`上下文压缩降级：${(event.payload as { message?: string }).message ?? "已回退核心压缩"}`, `Context compaction fallback: ${(event.payload as { message?: string }).message ?? "fell back to core compactor"}`));
+    }
     if (event.type === "context.compact_failed" && event.sessionId === currentId) {
       deps.applyCompactionEvent(event);
       deps.notify(t(`上下文压缩失败：${(event.payload as { message?: string }).message ?? "未知错误"}`, `Context compaction failed: ${(event.payload as { message?: string }).message ?? "unknown error"}`), "error");
+    }
+    // 会话生命周期（可能来自其他客户端/标签页）：created/deleted 都要刷新列表；
+    // deleted 还需清理 live/流式/分页等按会话键控状态，否则当前视图会继续显示已删除会话。
+    if (event.type === "session.created") {
+      queryClient.invalidateQueries({ queryKey: qk.sessions });
+    }
+    if (event.type === "session.deleted" && event.sessionId) {
+      queryClient.invalidateQueries({ queryKey: qk.sessions });
+      deps.onSessionDeleted?.(event.sessionId);
+      return;
     }
     // 会话显示属性变更（重命名/置顶，可能来自其他客户端）：任何会话都刷新列表；详情仅当前会话
     if (event.type === "session.updated" && event.sessionId) {

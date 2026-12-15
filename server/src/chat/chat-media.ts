@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { writeFileInsideRoot } from "../fs-utils.js";
 import { fetchFollowingRedirects, readResponseLimited, withTimeout } from "../http-utils.js";
 import { getUserAgent } from "../user-agent.js";
 import type { Provider, ProviderRegistry } from "../providers/provider.js";
@@ -222,7 +222,6 @@ export async function saveGeneratedImage(sessionDir: string, image: { data: stri
   const ext = extForMediaType(image.mediaType) ?? "png";
   const ref = `generated/${randomUUID()}.${ext}`;
   const resolved = resolveSessionPath(sessionDir, ref);
-  await mkdir(path.dirname(resolved), { recursive: true });
-  await writeFile(resolved, Buffer.from(image.data, "base64"));
+  await writeFileInsideRoot(sessionDir, resolved, Buffer.from(image.data, "base64"), { mode: 0o600 });
   return ref;
 }

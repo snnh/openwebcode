@@ -23,7 +23,7 @@ function setup(currentSessionId = "s1") {
     queryClient, getCurrentSessionId: () => currentSessionId, getSessions: () => sessions, t: (chinese: string) => chinese,
     notify: vi.fn(), pushEventNotification: vi.fn(), desktopNotify: vi.fn(),
     applyRunEvent: vi.fn(), applyActivityEvent: vi.fn(), applySubagentEvent: vi.fn(), applyCompactionEvent: vi.fn(),
-    clearRunningCompaction: vi.fn(), clearSubagentRuns: vi.fn(), stream, onResyncCurrent: vi.fn(),
+    clearRunningCompaction: vi.fn(), clearSubagentRuns: vi.fn(), stream, onResyncCurrent: vi.fn(), onSessionDeleted: vi.fn(),
   };
   const router = createEventRouter(deps);
   return { queryClient, stream, deps, router, route: (event: Partial<AppEvent>) => router.route(makeEvent(event)) };
@@ -31,6 +31,16 @@ function setup(currentSessionId = "s1") {
 const DIRTY_KEYS = ["scm-status", "scm-worktrees", "scm-diff", "files", "file-content"];
 describe("createEventRouter", () => {
   beforeEach(() => sessionStore.set({ agentStates: {}, watermarks: {}, usages: {}, previousUsages: {}, runFailures: {}, problemsBadges: {}, pendingPermissions: [] }));
+  it("session.created/deleted：刷新列表并清理被删会话状态", () => {
+    const { queryClient, deps, route } = setup("s1");
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    route({ type: "session.created", payload: {} });
+    expect(invalidate.mock.calls.map((call) => JSON.stringify(call[0]?.queryKey))).toContain(JSON.stringify(qk.sessions));
+    route({ type: "session.deleted", sessionId: "s2", payload: {} });
+    expect(deps.onSessionDeleted).toHaveBeenCalledWith("s2");
+    expect(invalidate.mock.calls.filter((call) => JSON.stringify(call[0]?.queryKey) === JSON.stringify(qk.sessions)).length).toBe(2);
+  });
+
   it("resync.required：失效该会话全部查询、清权限卡并回调；无活跃 run 时清 busy 与运行中压缩占位，活跃 run 保留", async () => {
     const { queryClient, deps, route, stream } = setup("s1");
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");

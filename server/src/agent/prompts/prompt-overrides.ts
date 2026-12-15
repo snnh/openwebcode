@@ -1,6 +1,5 @@
-import { mkdir, readFile, unlink } from "node:fs/promises";
 import path from "node:path";
-import { writeUtf8Atomically } from "../../atomic-file.js";
+import { readTextFileInsideRoot, unlinkInsideRoot, writeUtf8AtomicallyInsideRoot } from "../../fs-utils.js";
 
 /**
  * 可编辑的系统提示词覆盖（plan 提示词修改功能），七个配置面：
@@ -53,9 +52,9 @@ const OVERRIDE_FACES = [
 type OverrideFaceKey = (typeof OVERRIDE_FACES)[number]["key"];
 
 /** 文件不存在的错误按 undefined 处理；其他读取错误同样不阻断 agent 循环。 */
-async function readFileIfExists(filePath: string): Promise<string | undefined> {
+async function readFileIfExists(root: string, filePath: string): Promise<string | undefined> {
   try {
-    const content = await readFile(filePath, "utf8");
+    const content = await readTextFileInsideRoot(root, filePath, { maxBytes: 1024 * 1024 });
     return content.trim() === "" ? undefined : content.trim();
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
@@ -66,10 +65,10 @@ async function readFileIfExists(filePath: string): Promise<string | undefined> {
 }
 
 /** 只读单个目录下的四面覆盖文件（不做两级合并），供按作用域读取。 */
-export async function loadScopedPromptOverride(dir: string): Promise<PromptOverride> {
+export async function loadScopedPromptOverride(dir: string, root: string): Promise<PromptOverride> {
   const override: Partial<Record<OverrideFaceKey, string>> = {};
   for (const face of OVERRIDE_FACES) {
-    const value = await readFileIfExists(path.join(dir, face.file));
+    const value = await readFileIfExists(root, path.join(dir, face.file));
     if (value) override[face.key] = value;
   }
   return override;
@@ -80,8 +79,8 @@ export async function loadScopedPromptOverride(dir: string): Promise<PromptOverr
  * 逐面独立合并：项目级某面存在时覆盖全局同面；均不存在时返回空对象（沿用内置）。
  */
 export async function loadPromptOverride(dataDir: string, cwd: string): Promise<PromptOverride> {
-  const global = await loadScopedPromptOverride(dataDir);
-  const project = cwd ? await loadScopedPromptOverride(path.join(cwd, ".owc")) : {};
+  const global = await loadScopedPromptOverride(dataDir, dataDir);
+  const project = cwd ? await loadScopedPromptOverride(path.join(cwd, ".owc"), cwd) : {};
   const merged: Partial<Record<OverrideFaceKey, string>> = {};
   for (const face of OVERRIDE_FACES) {
     const value = project[face.key] ?? global[face.key];
@@ -93,34 +92,24 @@ export async function loadPromptOverride(dataDir: string, cwd: string): Promise<
 export type PromptOverrideWriteBody = Partial<Record<OverrideFaceKey, string>>;
 
 /** 把四面覆盖写入指定目录：非空写入（trim + 末尾换行），空/缺省删除对应文件。 */
-async function writePromptOverrideTo(dir: string, body: PromptOverrideWriteBody): Promise<void> {
-  await mkdir(dir, { recursive: true });
+async function writePromptOverrideTo(dir: string, root: string, body: PromptOverrideWriteBody): Promise<void> {
   for (const face of OVERRIDE_FACES) {
     const target = path.join(dir, face.file);
     const value = body[face.key];
     if (value && value.trim() !== "") {
-      await writeUtf8Atomically(target, `${value.trim()}\n`);
+      await writeUtf8AtomicallyInsideRoot(root, target, `${value.trim()}\n`);
     } else {
-      await safeUnlink(target);
+      await unlinkInsideRoot(root, target);
     }
   }
 }
 
 /** 写入全局级（<dataDir>/）覆盖文件。 */
 export async function writeGlobalPromptOverride(dataDir: string, body: PromptOverrideWriteBody): Promise<void> {
-  await writePromptOverrideTo(dataDir, body);
+  await writePromptOverrideTo(dataDir, dataDir, body);
 }
 
 /** 写入项目级（<cwd>/.owc/）覆盖文件；cwd 合法性由调用方（REST 层会话校验）保证。 */
 export async function writeProjectPromptOverride(cwd: string, body: PromptOverrideWriteBody): Promise<void> {
-  await writePromptOverrideTo(path.join(cwd, ".owc"), body);
-}
-
-async function safeUnlink(filePath: string): Promise<void> {
-  try {
-    await unlink(filePath);
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
-    throw error;
-  }
+  await writePromptOverrideTo(path.join(cwd, ".owc"), cwd, body);
 }

@@ -185,7 +185,12 @@ export class EventBus extends EventEmitter {
       const history = this.history.filter((entry) => entry.event.sessionId === sessionId);
       const oldest = history[0]?.event.sessionSeq ?? (this.sessionSequences.get(sessionId) ?? 0) + 1;
       const latestSeq = this.sessionSequences.get(sessionId) ?? 0;
-      const requiresResync = after > 0 && after < oldest - 1;
+      const latestRetained = history.at(-1)?.event.sessionSeq ?? 0;
+      // 服务重启后 sequence 从 0 重来：客户端游标可能大于当前 latestSeq，必须 resync。
+      // 同时 after=0 且首条保留事件已被淘汰时（oldest>1）也说明客户端缺了开头；
+      // 尾部 latest 未保留（单条 oversize 不进入历史）且客户端尚未拿到时同样无法补齐。
+      const requiresResync = after > latestSeq ||
+        (after < latestSeq && (after + 1 < oldest || latestRetained !== latestSeq));
       return {
         entries: requiresResync ? [] : history.filter((entry) => (entry.event.sessionSeq ?? 0) > after),
         requiresResync,
@@ -197,7 +202,11 @@ export class EventBus extends EventEmitter {
     // after+1 开始补拉，但 after+1 已早于现存最旧事件 oldest，无法连续补齐 → 要求 REST resync。
     const oldest = this.history[0]?.event.seq ?? this.sequence + 1;
     const latestRetained = this.history.at(-1)?.event.seq ?? 0;
-    const requiresResync = (after > 0 && after < oldest - 1) || (after < this.sequence && latestRetained !== this.sequence);
+    // after > sequence：服务重启/游标来自另一实例，不能假装“无新事件”。
+    // after + 1 < oldest：客户端要的下一条已被淘汰，无法连续补齐。
+    // 尾部最新事件未保留（oversize）且客户端还没拿到它时，同样需要 REST resync。
+    const requiresResync = after > this.sequence ||
+      (after < this.sequence && (after + 1 < oldest || latestRetained !== this.sequence));
     const entries = requiresResync ? [] : this.history.filter((entry) => entry.event.seq > after);
     return { entries, requiresResync, latestSeq: this.sequence };
   }

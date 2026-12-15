@@ -27,13 +27,16 @@ export function deriveWindowInfo(
   model: ModelProfile | undefined,
 ): ContextWindowInfo | undefined {
   if (watermark) {
+    // 新 server 的 estimatedTokens 包含消息之外的 system prompt + 工具 schema；
+    // 把它们并入 system 段，保证分段堆叠条与总量口径一致（旧 server 两字段缺省）。
+    const overhead = (watermark.systemPromptTokens ?? 0) + (watermark.toolSchemaTokens ?? 0);
     return {
       estimatedTokens: watermark.estimatedTokens,
       contextWindow: watermark.contextWindow,
       workingBudget: watermark.workingBudget,
       utilization: watermark.utilization,
       ...(watermark.warning ? { warning: watermark.warning } : {}),
-      segments: watermark.segments,
+      segments: overhead > 0 ? { ...watermark.segments, system: watermark.segments.system + overhead } : watermark.segments,
       pinnedTokens: watermark.pinnedTokens,
     };
   }

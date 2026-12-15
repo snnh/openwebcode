@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { Fragment, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import type { ChatMessage, LiveSubagentRun } from "../lib/contracts";
 import { isSubagentToolCallName } from "../lib/subagent-runs";
 import { useI18n } from "../i18n";
@@ -213,7 +213,8 @@ export function MessageList({
     setActiveMatch(0);
   }, [session.id]);
 
-  const matches = useMemo(() => findMatches(messages, query), [messages, query]);
+  const deferredQuery = useDeferredValue(query);
+  const matches = useMemo(() => findMatches(messages, deferredQuery), [messages, deferredQuery]);
   const currentMatch = matches.length === 0 ? 0 : Math.min(activeMatch, matches.length - 1);
 
   // 高亮：不动 React 渲染，layout effect 内对 article 文本节点包/拆 <mark>（content-visibility 下 DOM 常驻可达）。
@@ -239,7 +240,7 @@ export function MessageList({
       for (const [messageId, activeOccurrence] of activeByMessage) {
         const article = articleByMessageId.get(messageId);
         if (!article) continue;
-        highlightArticle(article, query, activeOccurrence);
+        highlightArticle(article, deferredQuery, activeOccurrence);
         if (activeOccurrence >= 0) article.classList.add("conv-search-active");
       }
     };
@@ -247,7 +248,7 @@ export function MessageList({
     if (!searchOpen || !query || matches.length === 0) return undefined;
     const active = matches[currentMatch];
     if (active) {
-      const scrollKey = `${query}#${currentMatch}`;
+      const scrollKey = `${deferredQuery}#${currentMatch}`;
       if (scrollKeyRef.current !== scrollKey) {
         scrollKeyRef.current = scrollKey;
         const target = root.querySelector(`article[data-message-id="${active.messageId}"]`);
@@ -262,7 +263,7 @@ export function MessageList({
     });
     observer.observe(root, { childList: true, subtree: true });
     return () => observer.disconnect();
-  }, [searchOpen, query, matches, currentMatch]);
+  }, [searchOpen, query, deferredQuery, matches, currentMatch]);
 
   // ===== 渲染 =====
   // clear 分隔线与压缩检查点行同视觉族：图标 + 文案，清空时间经 title 悬浮可见

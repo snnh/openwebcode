@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { rm, stat } from "node:fs/promises";
 import path from "node:path";
+import { ensureDirectoryInsideRoot, readdirInsideRoot, readBufferInsideRoot, writeFileInsideRoot } from "../fs-utils.js";
 import type { JobOutputRequest, JobOutputResult, JobStartRequest, JobStatus } from "../core-client.js";
 import type { SandboxPolicy } from "../sessions/types.js";
 import type { ChatPythonEnv } from "./chat-python-env.js";
@@ -80,17 +81,20 @@ export async function executePython(
   const tmpDir = path.join(sessionDir, "tmp");
   const mplDir = path.join(tmpDir, "mpl");
   const imgDir = path.join(tmpDir, "img");
-  await mkdir(mplDir, { recursive: true });
+  // tmp/ 位于可写的 session 目录内，必须逐段拒绝 symlink：否则上一轮 Python
+  // 代码可把 tmp 指向宿主目录，下一轮 host 侧 mkdir/rm 就会跟随到外部。
+  await ensureDirectoryInsideRoot(sessionDir, tmpDir);
+  await ensureDirectoryInsideRoot(sessionDir, mplDir);
   // 批次隔离：清空上一轮图片，只收集本次执行产生的
   await rm(imgDir, { recursive: true, force: true });
-  await mkdir(imgDir, { recursive: true });
+  await ensureDirectoryInsideRoot(sessionDir, imgDir);
   const scriptPath = path.join(tmpDir, `${randomUUID()}.py`);
   const wrapperPath = path.join(tmpDir, "wrapper.py");
 
   // wrapper 拦截危险模块、强制 matplotlib Agg 后端、施加资源限制
   const wrapper = buildWrapper(scriptPath, imgDir, mplDir, sessionDir);
-  await writeFile(wrapperPath, wrapper, "utf8");
-  await writeFile(scriptPath, code, "utf8");
+  await writeFileInsideRoot(sessionDir, wrapperPath, wrapper, { mode: 0o600 });
+  await writeFileInsideRoot(sessionDir, scriptPath, code, { mode: 0o600 });
 
   const cwd = await resolveCwd(sessionDir, options?.cwd);
   const platform = options?.platform ?? process.platform;
@@ -119,7 +123,7 @@ export async function executePython(
     const run = await runWithLimits(cmd, args, { cwd, env: sandboxEnv }, signal);
     result = { ...run, isolated, containment: isolated ? "bwrap" : "none" };
   }
-  const images = await collectImages(imgDir);
+  const images = await collectImages(sessionDir, imgDir);
   return { ...result, images };
 }
 
@@ -463,14 +467,16 @@ function runWithLimits(
 }
 
 /** 收集 img 目录中本次执行生成的图片（base64 内联返回）。 */
-async function collectImages(imgDir: string): Promise<{ data: string; mediaType: string }[]> {
+async function collectImages(sessionDir: string, imgDir: string): Promise<{ data: string; mediaType: string }[]> {
+  const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
   try {
-    const files = await readdir(imgDir);
+    const files = await readdirInsideRoot(sessionDir, imgDir);
     const images: { data: string; mediaType: string }[] = [];
     for (const file of files) {
-      const mediaType = IMAGE_MEDIA_TYPES[path.extname(file).toLowerCase()];
+      if (!file.isFile()) continue;
+      const mediaType = IMAGE_MEDIA_TYPES[path.extname(file.name).toLowerCase()];
       if (!mediaType) continue;
-      const data = await readFile(path.join(imgDir, file));
+      const data = await readBufferInsideRoot(sessionDir, path.join(imgDir, file.name), { maxBytes: MAX_IMAGE_BYTES });
       images.push({ data: data.toString("base64"), mediaType });
     }
     return images;

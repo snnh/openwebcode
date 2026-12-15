@@ -158,7 +158,7 @@ docker logs openwebcode | grep 访问链接
 ### 3. 上下文治理与成本透明
 
 - **统一上下文账本**：实时展示窗口占比、分段 Token 归因、缓存命中率与前缀复用率，以及按 Provider/Model 统计的 USD/CNY 成本报表（支持日/会话维度与自定义定价目录）。
-- **自动与手动压缩**：支持自定义触发阈值（50–100%，默认 85%），由快速模型生成经格式校验的结构化摘要（预算默认 65,536 tokens，失败自动降级为规则截断）；也可随时执行 `/compact`、`/compact tools` 或 `/clear`。
+- **自动与手动压缩**：支持自定义触发阈值（50–100%，默认 85%）；水位按最终请求估算（system prompt、工具 schema、repo map 与消息），同一 run 可继续压缩最多 3 次，最近消息按 token 预算保留。摘要由快速模型生成并做格式校验（预算默认 65,536 tokens，失败自动降级为规则截断；`compact-vault` 失败自动回退核心压缩）；也可随时执行 `/compact`、`/compact tools` 或 `/clear`。
 - **有界工具结果**：超长输出自动截断并落盘为 artifact 指针，Agent 可通过 `read_artifact` 按需召回，防止超大 Diff 或日志瞬间撑爆上下文。
 - **官方上下文增强扩展**：开箱启用 `context-saver`（滚动驱逐、逐条 pin/排除/恢复）与 `attention-optimizer`（关键约束锚定），可选开启 `compact-vault`（压缩前完整归档，支持按 key 召回）。
 
@@ -225,7 +225,7 @@ docker logs openwebcode | grep 访问链接
 - **高危文件默认拒绝写入**：工作区内的 `.env`、`.owc/hooks.json`、`.owc/mcp.json` 默认列入 `denyPaths`，防止 Agent 通过改写凭据或宿主配置逃逸沙盒。
 - **项目级可执行配置默认不信任**：`.owc/hooks.json` 与 `.owc/mcp.json` 默认关闭（`trustProjectExecConfig=false`），克隆外部仓库时请保持默认设置。
 - **Git 凭据最小化挂载**：沙盒内默认仅只读挂载实际存在的 `~/.gitconfig` 及 `~/.config/git/config|ignore|attributes`；`.git-credentials`、`~/.config/gh`、`~/.ssh` 默认不挂载，需在会话中显式勾选开启。
-- **远程访问鉴权**：非回环地址监听强制要求访问令牌（≥ 32 字符），支持开启 TOTP 全局登录与允许来源（Origin）白名单。OWC 自身不终止 TLS，公网或跨网段部署请套一层 HTTPS 反向代理。
+- **远程访问鉴权**：非回环地址监听强制要求访问令牌（≥ 32 字符），支持开启 TOTP 全局登录与允许来源（Origin）白名单；HTTP API 统一校验 Origin / `Sec-Fetch-Site`，WebSocket 额外校验 Origin/Host，WebUI 响应带 CSP 与防点击劫持头。OWC 自身不终止 TLS，公网或跨网段部署请套一层 HTTPS 反向代理。
 
 > [!WARNING]
 > 1. **远程终端无沙盒**：远程终端以 Server 身份直接运行在宿主机，**不经过沙盒**（需启用 TOTP 并明确配置监听地址），它与输入框 `!` 命令走完全不同的通道。
@@ -375,7 +375,7 @@ owc run "给 main.ts 补充单元测试" --cwd . --json --yolo
 
 ## 从源码构建与目录结构
 
-**构建前置**：Node.js ≥ 24.22.1、CMake ≥ 3.19、C11 编译器、Python 3（`core` 协议测试）、Git ≥ 2.25（拉取 `@snnh/llm-api` 依赖）；Linux 完整沙盒测试需安装 `bubblewrap`。
+**构建前置**：Node.js ≥ 24.22.1（开发基线 24.24.0，仓库根 `.nvmrc`；nvm/fnm 用户可直接 `nvm use` / `fnm use`）、CMake ≥ 3.19、C11 编译器、Python 3（`core` 协议测试）、Git ≥ 2.25（拉取 `@snnh/llm-api` 依赖）；可选 uv 0.13.15（`uv-*` Python 环境与 Chat Python）；Linux 完整沙盒测试需安装 `bubblewrap`。
 
 <details>
 <summary>展开三层独立构建与本地联调命令</summary>

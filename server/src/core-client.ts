@@ -27,6 +27,9 @@ interface RpcErrorBody {
  *   与 mcp/client.ts 的 ENV_PASSTHROUGH 保持一致。均为路径变量，不含凭据。
  * 键名大小写不敏感匹配（Windows 环境变量大小写不敏感，存储大小写随来源），输出保留原大小写。
  */
+/** search/index job 文本收集上限：合法大结果走分页/artifacts，不能把整个 job 无界堆进内存。 */
+const MAX_SEARCH_JOB_STDOUT_BYTES = 8 * 1024 * 1024;
+
 export function sanitizedCoreEnv(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
@@ -74,8 +77,9 @@ function isCoreEnvAllowed(key: string): boolean {
       return true;
   }
   // OWC_* 放行 server 自身运行时配置（端口/数据目录/沙盒开关等），但绝不放行凭据：
-  // 显式配置的 OWC_ACCESS_TOKEN 若经环境变量注入，沙盒内命令可直接 env 读取后假冒 CLI。
-  if (upper === "OWC_ACCESS_TOKEN") return false;
+  // 显式配置的 OWC_ACCESS_TOKEN 若经环境变量注入，沙盒内命令可直接 env 读取后假冒 CLI；
+  // OWC_PROXY_* 可能含代理用户名/密码，也没有必要进入 core 进程。
+  if (upper === "OWC_ACCESS_TOKEN" || upper === "OWC_PROXY_HTTP" || upper === "OWC_PROXY_HTTPS" || upper === "OWC_PROXY_NO_PROXY") return false;
   if (upper.startsWith("LC_") || upper.startsWith("OWC_")) return true;
   return upper === "HTTP_PROXY" || upper === "HTTPS_PROXY" || upper === "NO_PROXY";
 }
@@ -660,6 +664,7 @@ export class CoreClient extends EventEmitter {
    */
   private async collectSearchJobText(sessionId: string, jobId: string, kind: string, signal?: AbortSignal): Promise<string> {
     let seq = 0;
+    let stdoutBytes = 0;
     const stdout: Buffer[] = [];
     for (;;) {
       if (signal?.aborted) {
@@ -671,7 +676,14 @@ export class CoreClient extends EventEmitter {
       for (;;) {
         if (output.truncated) throw new Error(`${kind} job output truncated by core ring buffer`);
         for (const chunk of output.chunks) {
-          if (chunk.stream === "stdout") stdout.push(Buffer.from(chunk.data, "base64"));
+          if (chunk.stream !== "stdout") continue;
+          const bytes = Buffer.from(chunk.data, "base64");
+          stdoutBytes += bytes.length;
+          if (stdoutBytes > MAX_SEARCH_JOB_STDOUT_BYTES) {
+            await this.cancelJob({ sessionId, jobId }).catch(() => undefined);
+            throw new Error(`${kind} job stdout exceeds ${MAX_SEARCH_JOB_STDOUT_BYTES} bytes`);
+          }
+          stdout.push(bytes);
         }
         if (output.nextSeq === seq || output.chunks.length === 0) break;
         seq = output.nextSeq;

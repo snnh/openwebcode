@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readBufferInsideRoot, readTextFileInsideRoot, writeFileInsideRoot } from "../fs-utils.js";
 import type { ChatMessage, MessageContent } from "../sessions/types.js";
 import type { SearchProvider, WebFetchProvider } from "../web-tools.js";
 import {
@@ -6,6 +6,7 @@ import {
   mediaTypeForFile,
   resolveSessionPath,
   saveGeneratedImage,
+  CHAT_IMAGE_MAX_BYTES,
   IMAGE_ASPECT_RATIOS,
   type ImageAspectRatio,
   type VisionReasoning,
@@ -98,7 +99,7 @@ async function resolveVisionSource(source: unknown, ctx: ChatToolContext): Promi
         if (block.data) return { data: block.data, mediaType: block.mediaType };
         if (block.ref) {
           const resolved = resolveSessionPath(ctx.sessionDir, block.ref);
-          return { data: (await readFile(resolved)).toString("base64"), mediaType: block.mediaType };
+          return { data: (await readBufferInsideRoot(ctx.sessionDir, resolved, { maxBytes: CHAT_IMAGE_MAX_BYTES })).toString("base64"), mediaType: block.mediaType };
         }
       }
     }
@@ -111,7 +112,7 @@ async function resolveVisionSource(source: unknown, ctx: ChatToolContext): Promi
   const resolved = resolveSessionPath(ctx.sessionDir, source);
   const mediaType = mediaTypeForFile(resolved);
   if (!mediaType) throw new Error(`Unsupported image type: ${source}`);
-  return { data: (await readFile(resolved)).toString("base64"), mediaType };
+  return { data: (await readBufferInsideRoot(ctx.sessionDir, resolved, { maxBytes: CHAT_IMAGE_MAX_BYTES })).toString("base64"), mediaType };
 }
 
 /**
@@ -421,7 +422,7 @@ export function chatTools(): ChatToolDef[] {
       requiresSandbox: true,
       handler: async (input, ctx) => {
         const resolved = resolveSessionPath(ctx.sessionDir, requireString(input, "path"));
-        return text(await readFile(resolved, "utf8"));
+        return text(await readTextFileInsideRoot(ctx.sessionDir, resolved, { maxBytes: 2 * 1024 * 1024 }));
       },
     },
     {
@@ -441,7 +442,7 @@ export function chatTools(): ChatToolDef[] {
       handler: async (input, ctx) => {
         const resolved = resolveSessionPath(ctx.sessionDir, requireString(input, "path"));
         const content = requireString(input, "content");
-        await writeFile(resolved, content, "utf8");
+        await writeFileInsideRoot(ctx.sessionDir, resolved, content, { mode: 0o600 });
         return text(`Wrote ${content.length} characters to ${input.path as string}`);
       },
     },

@@ -74,14 +74,26 @@ function blockedIpv6(hostname: string): boolean {
     const ipv4 = `${words[6]! >>> 8}.${words[6]! & 0xff}.${words[7]! >>> 8}.${words[7]! & 0xff}`;
     if (blockedIpv4(ipv4)) return true;
   }
+  // NAT64 well-known prefix 64:ff9b::/96 与 6to4 2002::/16 内嵌 IPv4：
+  // 在 NAT64/6to4 网络中可映射到 127.0.0.1/10.x 等内网地址。
+  if (first === 0x0064 && words[1] === 0xff9b && words[2] === 0 && words[3] === 0 && words[4] === 0 && words[5] === 0) {
+    const ipv4 = `${words[6]! >>> 8}.${words[6]! & 0xff}.${words[7]! >>> 8}.${words[7]! & 0xff}`;
+    if (blockedIpv4(ipv4)) return true;
+  }
+  if (first === 0x2002) {
+    const ipv4 = `${words[1]! >>> 8}.${words[1]! & 0xff}.${words[2]! >>> 8}.${words[2]! & 0xff}`;
+    if (blockedIpv4(ipv4)) return true;
+  }
   // :: is unspecified, ::1 is loopback.
   if (words.every((word) => word === 0) || (words.slice(0, 7).every((word) => word === 0) && words[7] === 1)) return true;
   // fc00::/7 unique local; fe80::/10 link-local; fec0::/10 deprecated site-local;
-  // ff00::/8 multicast. Also reject discard, benchmark and documentation ranges.
+  // ff00::/8 multicast. Also reject discard, benchmark, documentation, Teredo,
+  // ORCHID and 6to4 transition ranges.
   return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80 ||
     (first & 0xffc0) === 0xfec0 || (first & 0xff00) === 0xff00 ||
     (first === 0x0100 && words[1] === 0 && words[2] === 0 && words[3] === 0) ||
-    (first === 0x2001 && (words[1] === 0x0002 || words[1] === 0x0db8));
+    (first === 0x2001 && (words[1] === 0x0000 || words[1] === 0x0002 || words[1] === 0x0db8 || (words[1]! & 0xfff0) === 0x0010)) ||
+    (first === 0x2002);
 }
 
 export function assertSafeWebUrl(value: string): URL {

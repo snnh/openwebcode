@@ -13,6 +13,7 @@ import { ui, uiStore } from "./ui-store";
 import { router, useRoute } from "./router";
 import { readChatModeEnabled } from "./chat-mode-sync";
 import { sessionMeta, sessionStore } from "./session-store";
+import { chatMode } from "./chat-mode-store";
 import { useAppWiring } from "./wiring";
 import { isBusyState } from "../lib/agent-state";
 import { pruneDrafts } from "../lib/drafts";
@@ -307,18 +308,41 @@ export function App(): ReactElement {
     focusComposer();
   }, [focusComposer]);
 
+  const sessionsRef = useRef(sessions.data);
+  sessionsRef.current = sessions.data;
+
+  // 会话删除清理：本客户端主动删除与其他客户端 session.deleted 事件共用。
+  // 全部状态存储按会话键控，删除后必须同步释放，避免切回已删会话时读到残留。
+  const cleanupSessionState = useCallback((id: string): void => {
+    if (uiStore.get().sessionId === id) {
+      ui.selectSession(sessionsRef.current?.find((session) => session.id !== id)?.id);
+    }
+    sessionMeta.removeSession(id);
+    live.removeSession(id);
+    subagentTabs.removeSession(id);
+    terminalTabs.removeSession(id);
+    chatMode.removeSession(id);
+    clearComposerState(id);
+    streamBuffer.discard(id);
+    clearOlderMessages(id);
+  }, [subagentTabs, terminalTabs]);
+  const deletedSessionHandlerRef = useRef<(id: string) => void>(() => undefined);
+
   // WS 事件流 + 路由接线（t 经 ref 取最新，语言切换后通知文案跟随）
   const tRef = useRef(t);
   tRef.current = t;
-  const sessionsRef = useRef(sessions.data);
-  sessionsRef.current = sessions.data;
   const { reconnecting, routerRef } = useAppWiring({
     queryClient,
     getT: () => tRef.current,
     getSessions: () => sessionsRef.current,
     applyRunEvent: agentRun.applyEvent,
     onSubagentStarted: subagentTabs.openFromStarted,
+    onSessionDeleted: (id) => deletedSessionHandlerRef.current(id),
   });
+  deletedSessionHandlerRef.current = (id) => {
+    cleanupSessionState(id);
+    routerRef.current?.forgetSession(id);
+  };
 
   // 启动后自动选中首个会话
   useEffect(() => {
@@ -378,15 +402,7 @@ export function App(): ReactElement {
     if (!id) return;
     api.deleteSession(id)
       .then(() => {
-        if (sessionId === id) ui.selectSession(sessions.data?.find((session) => session.id !== id)?.id);
-        // 同步清理按会话键控的内存状态，避免已删会话的条目残留
-        sessionMeta.removeSession(id);
-        live.removeSession(id);
-        subagentTabs.removeSession(id);
-        terminalTabs.removeSession(id);
-        clearComposerState(id);
-        streamBuffer.discard(id);
-        clearOlderMessages(id);
+        cleanupSessionState(id);
         routerRef.current?.forgetSession(id);
         void queryClient.invalidateQueries({ queryKey: qk.sessions });
       })

@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, readFile, stat, writeFile } from "node:fs/promises";
 import type { ServerResponse } from "node:http";
 import path from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -9,6 +9,7 @@ import { hashSharePassword, verifySharePassword } from "../chat/share-password.j
 import type { MessageContent } from "../sessions/types.js";
 import type { ChatAssistant, ChatConfig, ChatImageInput, ChatRunner, ChatSessionMeta, ChatShare } from "../chat/index.js";
 import { CHAT_IMAGE_MAX_BYTES, CHAT_INLINE_IMAGE_MAX_BYTES, extForMediaType, mediaTypeForFile, resolveSessionPath } from "../chat/index.js";
+import { readBufferInsideRoot, writeFileInsideRoot } from "../fs-utils.js";
 import { CHAT_IMAGE_BODY_LIMIT } from "./route-context.js";
 import type { RouteContext } from "./route-context.js";
 
@@ -128,7 +129,20 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
   // 分享口令校验限流：按 remoteAddress 连续 5 次失败锁 60 秒，成功清零（与 TOTP 登录限流同款语义）
   const SHARE_VERIFY_MAX_FAILURES = 5;
   const SHARE_VERIFY_LOCK_MS = 60_000;
-  const shareVerifyAttempts = new Map<string, { failures: number; lockedUntil: number }>();
+  const SHARE_VERIFY_ENTRY_TTL_MS = 10 * 60_000;
+  const SHARE_VERIFY_MAX_ENTRIES = 4_096;
+  const shareVerifyAttempts = new Map<string, { failures: number; lockedUntil: number; updatedAt: number }>();
+  const sweepShareVerifyAttempts = (now: number): void => {
+    for (const [ip, entry] of shareVerifyAttempts) {
+      if (entry.lockedUntil <= now && now - entry.updatedAt > SHARE_VERIFY_ENTRY_TTL_MS) shareVerifyAttempts.delete(ip);
+    }
+    // 大量唯一源 IP 不能在进程生命周期内无界增长；先清过期，超上限再淘汰最旧。
+    if (shareVerifyAttempts.size <= SHARE_VERIFY_MAX_ENTRIES) return;
+    const oldest = [...shareVerifyAttempts.entries()]
+      .sort((left, right) => left[1].updatedAt - right[1].updatedAt)
+      .slice(0, shareVerifyAttempts.size - SHARE_VERIFY_MAX_ENTRIES);
+    for (const [ip] of oldest) shareVerifyAttempts.delete(ip);
+  };
   const shareVerifyLockedSeconds = (ip: string): number => {
     const entry = shareVerifyAttempts.get(ip);
     if (!entry || entry.lockedUntil <= Date.now()) return 0;
@@ -140,11 +154,13 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
     if (!entry || entry.lockedUntil > now) {
       // 锁定期间不计数；无记录则新建
       if (entry) return;
-      entry = { failures: 0, lockedUntil: 0 };
+      entry = { failures: 0, lockedUntil: 0, updatedAt: now };
     }
     entry.failures += 1;
+    entry.updatedAt = now;
     // failures 不清零：锁定期满后下一次失败即重新锁定，避免每轮都换到完整 5 次尝试
     if (entry.failures >= SHARE_VERIFY_MAX_FAILURES) entry.lockedUntil = now + SHARE_VERIFY_LOCK_MS;
+    sweepShareVerifyAttempts(now);
     shareVerifyAttempts.set(ip, entry);
   };
 
@@ -438,12 +454,16 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
       const mediaType = typeof body.mediaType === "string" ? body.mediaType.toLowerCase() : "";
       const ext = extForMediaType(mediaType);
       if (!ext) return reply.code(400).send({ error: "mediaType must be image/png, image/jpeg, image/webp or image/gif" });
-      const bytes = Buffer.from(body.data, "base64");
+      const normalized = body.data.replace(/\s+/g, "");
+      if (normalized.length === 0 || normalized.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(normalized)) {
+        return reply.code(400).send({ error: "data must be valid base64" });
+      }
+      const bytes = Buffer.from(normalized, "base64");
       if (bytes.length > CHAT_IMAGE_MAX_BYTES) return reply.code(413).send({ error: "image exceeds 10MB" });
       const ref = `uploads/${randomUUID()}.${ext}`;
-      const resolved = resolveSessionPath(chatSessions.sessionDir(request.params.id), ref);
-      await mkdir(path.dirname(resolved), { recursive: true });
-      await writeFile(resolved, bytes);
+      const sessionDir = chatSessions.sessionDir(request.params.id);
+      const resolved = resolveSessionPath(sessionDir, ref);
+      await writeFileInsideRoot(sessionDir, resolved, bytes, { mode: 0o600 });
       return reply.code(201).send({ ref });
     },
   );
@@ -455,7 +475,7 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
     const mediaType = mediaTypeForFile(resolved);
     if (!mediaType) return reply.code(400).send({ error: "Invalid image ref" });
     try {
-      const bytes = await readFile(resolved);
+      const bytes = await readBufferInsideRoot(sessionDir, resolved, { maxBytes: CHAT_IMAGE_MAX_BYTES });
       return reply.header("Content-Type", mediaType).header("Cache-Control", "private, max-age=3600").send(bytes);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return reply.code(404).send({ error: "Image not found" });
@@ -601,7 +621,7 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
     const password = request.body?.password;
     if (password !== undefined && typeof password !== "string") return reply.code(400).send({ error: "password must be a string" });
     const share: ChatShare = {
-      id: randomUUID().replaceAll("-", "").slice(0, 8),
+      id: randomUUID().replaceAll("-", "").slice(0, 24),
       // slug 只保留 [a-z0-9-]：CJK 等字符折叠为连字符，与 web 路由 / 公开面 gate 的 [\w-]+ 正则兼容；
       // 折叠重复 "-"、去首尾 "-"，空则回退 "chat"
       slug: meta.title.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "").slice(0, 30) || "chat",
@@ -721,12 +741,13 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
   });
 
   // ---- 分享公开面（无凭据；口令校验在路由内）----
-  /** 口令校验：无口令分享直接通过；有口令时 SHA-256 摘要比对；按 IP 连续 5 次失败锁 60 秒。 */
+  /** 口令校验：无口令分享直接通过；有口令时走 scrypt 派生校验；按 IP 连续 5 次失败锁 60 秒。 */
   app.post<{ Params: { shareId: string }; Body: { password?: string } }>("/api/share/:shareId/verify", async (request, reply) => {
     if (!chatSessions) return reply.code(503).send(chatUnavailable());
     const shareId = request.params.shareId;
-    if (!/^[0-9a-f]{8}$/.test(shareId)) return reply.code(400).send({ error: "Invalid share ID" });
+    if (!/^[0-9a-f]{8}(?:[0-9a-f]{16})?$/.test(shareId)) return reply.code(400).send({ error: "Invalid share ID" });
     const ip = request.socket.remoteAddress ?? "unknown";
+    sweepShareVerifyAttempts(Date.now());
     const lockedSeconds = shareVerifyLockedSeconds(ip);
     if (lockedSeconds > 0) return reply.code(429).send({ error: `Too many attempts, try again in ${lockedSeconds}s` });
     const session = (await chatSessions.list()).find((entry) => entry.share?.id === shareId);
@@ -750,7 +771,7 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
   app.get<{ Params: { shareId: string }; Querystring: { token?: string } }>("/api/share/:shareId/messages", async (request, reply) => {
     if (!chatSessions) return reply.code(503).send(chatUnavailable());
     const shareId = request.params.shareId;
-    if (!/^[0-9a-f]{8}$/.test(shareId)) return reply.code(400).send({ error: "Invalid share ID" });
+    if (!/^[0-9a-f]{8}(?:[0-9a-f]{16})?$/.test(shareId)) return reply.code(400).send({ error: "Invalid share ID" });
     const session = (await chatSessions.list()).find((entry) => entry.share?.id === shareId);
     if (!session?.share) return reply.code(404).send({ error: "Share not found" });
     // 密码保护：校验 verify 颁发的 token（HMAC-SHA256(secret, shareId:passwordHash)）
@@ -768,7 +789,7 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
   app.get<{ Params: { shareId: string; "*": string }; Querystring: { token?: string } }>("/api/share/:shareId/images/*", async (request, reply) => {
     if (!chatSessions) return reply.code(503).send(chatUnavailable());
     const shareId = request.params.shareId;
-    if (!/^[0-9a-f]{8}$/.test(shareId)) return reply.code(400).send({ error: "Invalid share ID" });
+    if (!/^[0-9a-f]{8}(?:[0-9a-f]{16})?$/.test(shareId)) return reply.code(400).send({ error: "Invalid share ID" });
     const session = (await chatSessions.list()).find((entry) => entry.share?.id === shareId);
     if (!session?.share) return reply.code(404).send({ error: "Share not found" });
     if (session.share.passwordHash) {

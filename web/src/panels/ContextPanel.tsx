@@ -92,7 +92,7 @@ function WindowSection({ info, latestUsage, previousUsage, prefixEstimateTokens,
       <p
         className="ctx-window-label"
         title={info.workingBudget !== undefined
-          ? t(`工作预算 ${formatTokens(info.workingBudget)} tokens（上下文窗口扣除系统侧占用与输出预留）；工作预算占用 ${budgetPct ?? 0}%（自动压缩水位按工作预算计算）`, `Working budget ${formatTokens(info.workingBudget)} tokens (context window minus system-side usage and output reserve); working budget usage ${budgetPct ?? 0}% (auto-compaction threshold uses this budget)`)
+          ? t(`工作预算 ${formatTokens(info.workingBudget)} tokens（上下文窗口扣除输出预留，system prompt 与工具 schema 计入已用）；工作预算占用 ${budgetPct ?? 0}%（自动压缩水位按工作预算计算）`, `Working budget ${formatTokens(info.workingBudget)} tokens (context window minus output reserve; system prompt and tool schemas count as used); working budget usage ${budgetPct ?? 0}% (auto-compaction threshold uses this budget)`)
           : undefined}
       >
         {info.contextWindow !== undefined && pct !== undefined

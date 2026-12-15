@@ -18,6 +18,9 @@ export const TOTP_TICKET_TTL_MS = 12 * 60 * 60 * 1_000;
 /** 每 IP 连续失败次数上限与锁定时长 */
 const LOGIN_MAX_FAILURES = 5;
 const LOGIN_LOCK_MS = 60_000;
+/** 失败记录的保留期：无新失败后释放，避免按源 IP 的表随扫描/代理噪声常驻。 */
+const LOGIN_ATTEMPT_TTL_MS = 10 * 60_000;
+const LOGIN_ATTEMPT_MAX_IPS = 4_096;
 
 const BASE32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -137,8 +140,8 @@ export class TotpAuthService {
   private pendingSecret: string | undefined;
   /** 会话票据表：随机 token → 过期时间；仅内存，重启即重新登录 */
   private readonly tickets = new Map<string, number>();
-  /** 登录限流：IP → 连续失败计数与锁定截止 */
-  private readonly loginAttempts = new Map<string, { failures: number; lockedUntil: number }>();
+  /** 登录限流：IP → 连续失败计数、锁定截止与最近失败时间 */
+  private readonly loginAttempts = new Map<string, { failures: number; lockedUntil: number; lastFailureAt: number }>();
   private readonly now: () => number;
 
   constructor(private readonly filePath: string, options: { now?: () => number } = {}) {
@@ -236,22 +239,42 @@ export class TotpAuthService {
     if (token !== undefined) this.tickets.delete(token);
   }
 
+  /** 释放过期/超量的失败记录；Map 迭代序为插入序，超限时丢最旧。 */
+  private pruneLoginAttempts(now: number): void {
+    for (const [key, entry] of this.loginAttempts) {
+      if (now - entry.lastFailureAt > LOGIN_ATTEMPT_TTL_MS) this.loginAttempts.delete(key);
+    }
+    while (this.loginAttempts.size > LOGIN_ATTEMPT_MAX_IPS) {
+      const oldest = this.loginAttempts.keys().next().value;
+      if (oldest === undefined) break;
+      this.loginAttempts.delete(oldest);
+    }
+  }
+
   /** 该 IP 剩余锁定秒数；0 = 未锁定 */
   loginLockedSeconds(ip: string): number {
+    const now = this.now();
+    this.pruneLoginAttempts(now);
     const entry = this.loginAttempts.get(ip);
-    if (!entry || entry.lockedUntil <= this.now()) return 0;
-    return Math.ceil((entry.lockedUntil - this.now()) / 1_000);
+    if (!entry || entry.lockedUntil <= now) return 0;
+    return Math.ceil((entry.lockedUntil - now) / 1_000);
   }
 
   recordLoginFailure(ip: string): void {
     const now = this.now();
+    this.pruneLoginAttempts(now);
     let entry = this.loginAttempts.get(ip);
-    if (!entry || entry.lockedUntil > now) {
-      // 锁定期间不计数；无记录则新建
-      if (entry) return;
-      entry = { failures: 0, lockedUntil: 0 };
+    if (entry && now - entry.lastFailureAt > LOGIN_ATTEMPT_TTL_MS) {
+      this.loginAttempts.delete(ip);
+      entry = undefined;
+    }
+    if (entry?.lockedUntil !== undefined && entry.lockedUntil > now) return;
+    if (!entry) {
+      if (this.loginAttempts.size >= LOGIN_ATTEMPT_MAX_IPS) this.pruneLoginAttempts(now);
+      entry = { failures: 0, lockedUntil: 0, lastFailureAt: now };
     }
     entry.failures += 1;
+    entry.lastFailureAt = now;
     if (entry.failures >= LOGIN_MAX_FAILURES) {
       entry.lockedUntil = now + LOGIN_LOCK_MS;
       // 保留 failures 计数不清零：锁定期满后下一次失败即累计达到上限，

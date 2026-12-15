@@ -103,9 +103,11 @@ function parseNoProxyList(raw: string | undefined): string[] {
 }
 
 function isLoopbackHostname(hostname: string): boolean {
-  const h = hostname.toLowerCase();
-  return h === "localhost" || h.endsWith(".localhost") ||
-    h === "::1" || h === "127.0.0.1" || h.startsWith("127.");
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (h === "localhost" || h.endsWith(".localhost") || h === "::1") return true;
+  // 与 config.isLoopbackHost 同口径：完整 127/8 字面量，拒绝 127.0.0.1.evil 前缀伪装。
+  const match = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  return match !== null && match.slice(1).every((part) => Number(part) <= 255);
 }
 
 /**

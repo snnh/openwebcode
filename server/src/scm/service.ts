@@ -151,6 +151,8 @@ function parseStatusPorcelainZ(text: string): Omit<GitStatusResult, "isRepo"> {
  * 测试可注入 GitExec 直连真实 git。worktree 落在 <worktreeRoot>/<sessionId>/ 下
  * （仓库 .git 之外的服务端数据目录），会话结束不自动删除，用户经 REST 决定清理。
  */
+const MAX_SCM_READ_CACHE_ENTRIES = 128;
+
 export class ScmService {
   private readonly readCache = new Map<string, { at: number; value: unknown }>();
   private readonly inflight = new Map<string, Promise<unknown>>();
@@ -188,6 +190,7 @@ export class ScmService {
     if (!fresh) {
       const hit = this.readCache.get(key);
       if (hit && Date.now() - hit.at < ttlMs) return hit.value as T;
+      if (hit) this.readCache.delete(key);
     }
     const running = this.inflight.get(key);
     if (running) return running as Promise<T>;
@@ -195,6 +198,11 @@ export class ScmService {
       try {
         const value = await compute();
         this.readCache.set(key, { at: Date.now(), value });
+        while (this.readCache.size > MAX_SCM_READ_CACHE_ENTRIES) {
+          const oldest = this.readCache.keys().next().value;
+          if (oldest === undefined) break;
+          this.readCache.delete(oldest);
+        }
         return value;
       } finally {
         this.inflight.delete(key);

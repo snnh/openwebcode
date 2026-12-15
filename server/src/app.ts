@@ -267,6 +267,26 @@ export async function buildServer(dependencies: ServerDependencies): Promise<Fas
       return reply.code(403).send({ error: "Loopback mode requires a loopback Host header" });
     }
   });
+  // 无认证 loopback / 带 token 的 HTTP API 也需要 Origin / Fetch Metadata 防线：
+  // Host 校验只挡 DNS rebinding，不挡已解析到 127.0.0.1 的跨站页面发起的有副作用请求。
+  // WS 升级留给路由守卫（保持文档化的 1008 关闭）；分享公开面是只读/口令校验，保持可用。
+  app.addHook("onRequest", async (request, reply) => {
+    const upgrade = Array.isArray(request.headers.upgrade) ? request.headers.upgrade[0] : request.headers.upgrade;
+    if (upgrade?.toLowerCase() === "websocket") return;
+    if (!isApiRequest(request)) return;
+    const pathname = request.url.split("?", 1)[0] ?? "";
+    if (isSharePublicRoute(pathname)) return;
+    const originHeader = request.headers.origin;
+    const origin = Array.isArray(originHeader) ? originHeader[0] : originHeader;
+    const fetchSiteHeader = request.headers["sec-fetch-site"];
+    const fetchSite = Array.isArray(fetchSiteHeader) ? fetchSiteHeader[0] : fetchSiteHeader;
+    if (fetchSite === "cross-site" || fetchSite === "cross-origin" || (!origin && fetchSite !== undefined && fetchSite !== "same-origin" && fetchSite !== "none")) {
+      return reply.code(403).send({ error: "Cross-site API requests are not allowed" });
+    }
+    if (origin && !originAllowed(origin, false, Array.isArray(request.headers.host) ? request.headers.host[0] : request.headers.host)) {
+      return reply.code(403).send({ error: "Origin not allowed" });
+    }
+  });
   if (auth) {
     app.addHook("onRequest", async (request, reply) => {
       if (!isApiRequest(request)) {
@@ -284,6 +304,9 @@ export async function buildServer(dependencies: ServerDependencies): Promise<Fas
       }
       if (isAuthorized(request)) return;
       const pathname = request.url.split("?", 1)[0] ?? "";
+      // 容器/编排探活无法携带 Bearer；health 只返回 {status:"ok"}，不暴露任何业务数据。
+      // 与下方 TOTP 门禁的 /api/health 豁免保持一致（否则 Docker healthcheck 恒 401）。
+      if (pathname === "/api/health") return;
       // 分享公开路由直接放行（校验口令在路由内完成）
       if (isSharePublicRoute(pathname)) return;
       // TOTP 已启用：/api/auth/* 匿名可达（登录入口）；有效 TOTP 票据与 bearer 并存放行
@@ -347,7 +370,7 @@ export async function buildServer(dependencies: ServerDependencies): Promise<Fas
     // 仅作用于非 /api 响应（JSON API 无渲染面，叠加 CSP 无意义）。
     app.addHook("onSend", async (request, reply) => {
       if (isApiRequest(request)) return;
-      reply.header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; script-src 'self' 'unsafe-inline'");
+      reply.header("Content-Security-Policy", "default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; worker-src 'self' blob:; script-src 'self' 'unsafe-inline'");
       reply.header("X-Content-Type-Options", "nosniff");
       // 点击劫持防线（frame-ancestors 的老浏览器副本）；页面不做嵌入。
       reply.header("X-Frame-Options", "DENY");

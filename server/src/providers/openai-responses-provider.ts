@@ -403,7 +403,15 @@ export class OpenAIResponsesProvider implements Provider {
                   // B3 回填：completed output 携带 encrypted_content 而持久化签名缺失时，合并
                   // 密文补发第二次 thinking_end（store:false 多轮回放依赖该密文原样回传）
                   if (item.encrypted_content) {
-                    const stored = JSON.parse(finished.signature) as Record<string, unknown>;
+                    // signature 可能来自其他 Provider/旧数据/损坏文件；解析失败时退化为
+                    // 仅携带 encrypted_content，不能让整轮 Responses 调用失败。
+                    let stored: Record<string, unknown> = {};
+                    try {
+                      const parsed = JSON.parse(finished.signature) as unknown;
+                      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) stored = parsed as Record<string, unknown>;
+                    } catch {
+                      stored = {};
+                    }
                     if (!stored.encrypted_content) {
                       yield {
                         type: "thinking_end",

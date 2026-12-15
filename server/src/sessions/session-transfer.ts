@@ -61,6 +61,7 @@ export function parseSessionImport(text: string): ParsedSessionImport {
     throw new SessionTransferError("meta.session.id 不是合法的会话 id");
   }
   const messages: ChatMessage[] = [];
+  const seenIds = new Set<string>();
   for (let index = 1; index < lines.length; index += 1) {
     let parsed: ChatMessage;
     try {
@@ -71,8 +72,14 @@ export function parseSessionImport(text: string): ParsedSessionImport {
     if (!parsed || !ROLES.includes(parsed.role) || !Array.isArray(parsed.content)) {
       throw new SessionTransferError(`第 ${index + 1} 行不是合法的消息（role/content 缺失）`);
     }
+    const candidateId = typeof parsed.id === "string" ? parsed.id : "";
+    // 保留前缀由 UI/压缩器特殊解释（inj: 隐藏、compaction: 归因为摘要）；导入文件不能伪造。
+    const id = candidateId !== "" && !candidateId.startsWith("inj:") && !candidateId.startsWith("compaction:") && !seenIds.has(candidateId)
+      ? candidateId
+      : randomUUID();
+    seenIds.add(id);
     messages.push({
-      id: typeof parsed.id === "string" ? parsed.id : randomUUID(),
+      id,
       role: parsed.role,
       content: parsed.content,
       createdAt: typeof parsed.createdAt === "string" ? parsed.createdAt : new Date().toISOString(),

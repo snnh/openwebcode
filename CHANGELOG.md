@@ -9,6 +9,21 @@
 - **`@snnh/llm-api` 0.4.1 适配**：依赖升级到 `1ef5cef`（v0.4.1）。模型目录可声明 OpenAI `service_tier` 白名单、Responses `reasoning.mode`（standard/pro）、音频输入模态与 persistent reasoning/background 能力；输入区模型弹层新增服务层级、Pro 推理模式与「持续思考（24h）」开关，配置按会话持久化并在下一轮生效。OpenAI Chat/Responses 请求会按模型声明透传 `service_tier` / `reasoning.mode`；`read_media` 支持音频（wav/mp3/m4a 等），按端点能力投递为 Chat `input_audio`、Responses `input_audio` 或 Gemini `inlineData`，Anthropic 明确拒绝。持续思考走 `llm.responses.create/wait` 后台生命周期（自动注入 clock 与 24h deadline），与 effort/Pro mode 互斥；后台任务以「background」活动标签展示，完成后再回放最终文本/思考/工具调用。`done` 事件补带上游实际 `service_tier`。
 - **Timeline 任务树（实验性）**：新增官方 `timeline` 扩展（默认关闭）。启用后 Agent 通过 `timeline_tree` / `timeline_tasks` / `timeline_pull` / `timeline_read` 维护跨轮任务树与加权进度，`todo_write` 默认由任务树替代；底部面板新增「时间线」页签，输入框上方显示分段进度条，工具更新后在对话内显示进度卡。计划按会话持久化到 `timeline.json`，支持建树、选树、删除树、任务修订历史与优先级；底部面板可直接新增根/子任务，在任务详情中调整标题、状态、优先级与权重，并移除任务（默认隐藏、保留修订历史）；支持编辑任务树标题/描述、报告历史整理，以及包含历史/评论/报告的完整 JSON 导出与覆盖导入；配置快速模型后可在面板中手动生成 Markdown 进度报告，也可按 `reportIntervalMinutes` 在 run 结束后节流生成自动报告；任务级/任务树级评论与 Agent 回复（`timeline_reply`）会进入下一轮上下文。
 
+### 修复
+
+- **回环判定与探活加固**：`127.0.0.1.evil.example` 之类的 DNS rebinding 域名不再被 `startsWith("127.")` 误判为回环；`/api/health` 与 TOTP 门禁口径一致，免 Bearer 供容器探活（仍只返回 `{status:"ok"}`）。
+- **项目/会话文件禁止 symlink 逃逸**：`AGENTS.md`、`.owc/memory.md`、提示词覆盖、技能/代理/命令、聊天 `read_file`/图片与 Python 临时目录统一拒绝路径上的符号链接；记忆沉淀与图片上传改走 no-follow 安全写入并限制大小。
+- **重连与导入/任务边界**：EventBus 在重启游标回退、历史开头/尾部缺失时正确要求 resync；后台任务按会话校验归属并使用完整 UUID；会话导入拒绝文件系统根 cwd、净化保留前缀与重复消息 id。
+- **有界缓存与损坏恢复**：MCP stdio 行缓冲、SCM 读缓存、MCP 按 cwd 缓存、压缩转录与 artifact 读取均加上限；cron.json 非法日期/表达式逐条跳过而不阻断启动；损坏的聊天助手文件先备份再重建。
+- **自动压缩水位与安全网**：水位现在计入 system prompt、工具 schema、repo map 与扩展改写后的消息，避免“显示 70% 实际已溢出”；同一 run 允许按新增消息 token 继续压缩（最多 3 次），无可压区段会发出明确事件而不是静默跳过；最近消息保护改为按 token 预算，compact-vault 启用时也保护本轮触发消息，失败/无变更回退核心 Compactor。压缩与溢出恢复不再占用模型 turn，避免在 maxTurns 边界把请求直接打成失败。
+- **HTTP API 跨站防护**：无认证 loopback 与 token 模式下，`/api/**` 统一校验 Origin / `Sec-Fetch-Site`，补上只校验 Host 无法覆盖的 CSRF 面；分享只读路由保持可用。
+- **有界输出与限流**：filtered-proxy 启动阶段 stdout 限制 256 KiB 并处理 core ring 截断；search job stdout 限制 8 MiB；分享口令失败表增加 TTL/容量上限；聊天图片读取前检查 10 MiB 上限。
+- **依赖与前端加固**：升级 `ws` 8.23.2、`glob` 14.0.9、`dompurify` 3.5.1（生产 `npm audit` 清零）；CSP 增加 `worker-src`、`object-src`、`base-uri`、`form-action`；补充高亮 HTML 转义回归测试；SSE 完成刷新合并并发请求，消息比较避免对整段 base64 做 JSON 序列化。
+
+### 工程
+
+- **开发/沙盒 Node 基线**：仓库根新增 `.nvmrc`（Node 24.24.0）。项目最低支持版本仍为 24.22.1，`engines`、CI 与安装器不变；nvm/fnm 用户在仓库根执行 `nvm use` / `fnm use` 即可使用 24.24.0。文档补充推荐 uv 0.13.15（宿主命令，仅记录、不做硬校验）。
+
 ## [1.20.5] - 2026-12-13
 
 ### 变更

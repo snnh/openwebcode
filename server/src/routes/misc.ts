@@ -45,10 +45,12 @@ export function registerMiscRoutes(app: FastifyInstance, ctx: RouteContext): voi
     const cwd = typeof request.query.cwd === "string" ? request.query.cwd : "";
     if (scope === "project") {
       if (!cwd || !(await isKnownSessionCwd(cwd))) return reply.code(400).send({ error: "scope=project requires cwd of an existing session" });
-      return promptView(await loadScopedPromptOverride(path.join(cwd, ".owc")));
+      return promptView(await loadScopedPromptOverride(path.join(cwd, ".owc"), cwd));
     }
-    if (scope === "global") return promptView(await loadScopedPromptOverride(dataDir));
-    // 旧契约：不带 scope 时按 内置->全局->项目 合并读取（cwd 可缺省）
+    if (scope === "global") return promptView(await loadScopedPromptOverride(dataDir, dataDir));
+    // 旧契约：不带 scope 时按 内置->全局->项目 合并读取（cwd 可缺省）；
+    // 项目作用域仍必须来自已存在会话，避免用任意目录读取 .owc/system-prompt.md。
+    if (cwd && !(await isKnownSessionCwd(cwd))) return reply.code(400).send({ error: "cwd must be an existing session workspace" });
     return promptView(await loadPromptOverride(dataDir, cwd));
   });
   app.put<{ Body: { scope?: string; cwd?: string; identityOverride?: string | null; baseOverride?: string | null; customAppend?: string | null; subAgentAppend?: string | null; initOverride?: string | null; compactOverviewOverride?: string | null; compactToolcallsOverride?: string | null } }>("/api/prompt", async (request, reply) => {
@@ -111,12 +113,13 @@ export function registerMiscRoutes(app: FastifyInstance, ctx: RouteContext): voi
 
 
   // ── 目录浏览（新建会话对话框） ──────────────────────────────────────────
-  // browseRoots：可配置浏览根（OWC_BROWSE_ROOTS / server-settings.json），空则回退家目录
-  const browseRoots: string[] = (() => {
+  // browseRoots：可配置浏览根（OWC_BROWSE_ROOTS / server-settings.json），空则回退家目录。
+  // 设置项标注热生效，因此每次请求现读，不能在注册路由时固化。
+  const browseRoots = (): string[] => {
     const fromSettings = dependencies.settings?.effective().browseRoots;
     return fromSettings?.length ? fromSettings.map((r: string) => path.resolve(r)) : [path.resolve(homedir())];
-  })();
-  app.get("/api/browse/roots", async () => ({ roots: browseRoots }));
+  };
+  app.get("/api/browse/roots", async () => ({ roots: browseRoots() }));
 
   app.get<{ Querystring: { path?: string } }>("/api/browse", async (request, reply) => {
     const raw = request.query.path;
@@ -133,7 +136,7 @@ export function registerMiscRoutes(app: FastifyInstance, ctx: RouteContext): voi
     const resolvedTarget = await realpathOf(target);
     if (!resolvedTarget) return reply.code(404).send({ error: "path not found" });
     const resolvedRoots: string[] = [];
-    for (const root of browseRoots) resolvedRoots.push((await realpathOf(root)) ?? root);
+    for (const root of browseRoots()) resolvedRoots.push((await realpathOf(root)) ?? root);
     const root = resolvedRoots.find((candidate) => isWithinRoot(resolvedTarget, candidate));
     if (!root) return reply.code(403).send({ error: "path is outside of browse roots" });
 
