@@ -281,7 +281,7 @@ export const OFFICIAL_EXTENSIONS: ExtensionManifest[] = [
           minimum: 0,
           maximum: 1440,
           title: "自动报告间隔（分钟）",
-          description: "运行结束后按此间隔节流生成自动报告；0 关闭。需要配置快速模型。",
+          description: "运行结束后按此间隔节流生成自动报告；任务树全部完成后不再生成（重新打开任务后恢复），0 关闭。需要配置快速模型。",
           default: 0,
         },
       },

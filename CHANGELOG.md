@@ -18,6 +18,7 @@
 
 ### 修复
 
+- **时间线自动报告在任务全部完成后停止调用模型**：此前自动报告只检查活动树存在且含非已移除任务，任务树 100% 完成后每次 run 结束只要超过 `reportIntervalMinutes` 仍会调用快速模型生成报告；现在活动树全部任务完成（`treeMeasure.status === "done"`）时跳过自动报告，重新打开任务或新增未完成任务后恢复，手动「报告」不受影响；扩展配置说明同步更新。
 - **安全边界与权限自动放行加固**：只读 bash 自动放行拦截 `git grep -O/--open-files-in-pager/--paginate`、`sort --compress-program/-T` 与 `uniq IN OUT` 等可执行外部命令/写文件的形态；会话导入剥离 `snapshotBackend` 与 `kind=local`（避免任意 ZFS 数据集操作或无沙盒全盘根）；`/api/exec` 要求会话存在且 cwd 与会话一致，并忽略客户端 `shellPath`/`shellBackend`；`compact-vault` 归档写入改走逐段 symlink 拒绝的原子写；汇率与模型/价目目录请求接入 SSRF 网关与响应体上限；分享口令要求 6–128 位、访问令牌带 7 天有效期与随机 nonce、口令校验限制并发；loopback + 显式访问令牌下同源请求自动放行；TOTP 登录限流在反代后按 `X-Forwarded-For` 首跳区分并修复锁定期满后的立即重锁；聊天 Python 缺少 bwrap/Job Object 时 fail-closed；更新检查 `html_url` 仅接受 http(s)；`provider-connection-test` 拒绝云元数据/链路本地地址；安装脚本 Node SHASUMS 校验失败一律中止、更新改为 staging+备份原子替换、测试钩子需显式开启；`owc.cmd` 引号化路径与 `NODE_OPTIONS`，Docker 默认仅绑定宿主回环。
 - **运行与客户端修复**：消息队列崩溃后回退 `consuming` 并修复 `requestId` 幂等复用已终结项；交互卡在 run 结束/abort/重启后取消孤儿 pending；用量报表缓存键避免区间碰撞且重写改为原子写；repo-map 扫描缓存校验 cwd；索引增量刷新随工作区释放中止；Windows 策略比较兼容大小写/分隔符；前端修复 Ctrl+S/Ctrl+\ 双触发、`/compact <参数>` 成功路径正则、权限卡错误静默、Overlay 焦点被父重渲抢回、Ctrl+F 抢占 Monaco/聊天模式、消息卡 memo 被工具索引引用击穿、拖拽尺寸每帧写 localStorage、消息列表实时子代理 O(n×m)、目录浏览器/聊天模式错误态、批量删除误报成功、错误边界复制与语言混排、登录页格式校验、分享图片路径编码等。
 - **core 执行器修复**：`json_size` 边界转换 UB；`configure_policy` 归一化 deny/read/write/allow/readOnly 根；符号提取 O(符号数×文件长度) 降为单次扫描；grep 子串匹配与节点预算优化；`fs.write` 保留既有文件权限并随机化临时名；`fs.list` 倍增扩容；`index.extract` 失败路径不丢已生成输出；PTY 不再执行环境变量 `SHELL`；修正 `rpc.c` 非 ASCII 注释与残留死代码。

@@ -281,6 +281,21 @@ describe("Timeline 报告", () => {
     expect(complete).toHaveBeenCalledTimes(2);
     expect((await automatic.getView(sessionId)).reports?.at(-1)?.trigger).toBe("timer");
   });
+
+  it("任务树全部完成后不再自动生成报告，重新打开任务后恢复", async () => {
+    const { store, sessionId } = await sessionStore();
+    const complete = vi.fn(async () => ({ text: "# Report\n\nDone." }));
+    const automatic = new TimelineService(store, undefined, () => ({ reportIntervalMinutes: 15 }), () => true, { configured: true, complete });
+    const treeId = await automatic.createTree(sessionId, "Completed plan");
+    await automatic.patchTasks(sessionId, treeId, [{ id: "step", title: "Finish", status: "done" }]);
+    await automatic.maybeGenerateReport(sessionId);
+    expect(complete).not.toHaveBeenCalled();
+
+    await automatic.patchTasks(sessionId, treeId, [{ id: "step", status: "active", note: "reopened" }]);
+    await automatic.maybeGenerateReport(sessionId);
+    expect(complete).toHaveBeenCalledOnce();
+    expect((await automatic.getView(sessionId)).reports?.at(-1)?.trigger).toBe("timer");
+  });
 });
 
 

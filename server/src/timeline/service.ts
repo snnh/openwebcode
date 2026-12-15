@@ -797,7 +797,11 @@ export class TimelineService {
     return report;
   }
 
-  /** 在 run 结束后按 reportIntervalMinutes 节流生成自动报告；未配置快速模型/间隔为 0 时跳过。 */
+  /**
+   * 在 run 结束后按 reportIntervalMinutes 节流生成自动报告；未配置快速模型/间隔为 0 时跳过。
+   * 活动任务树全部完成（或仅剩已移除任务）后不再自动调用模型；重新打开任务或新增未完成任务后恢复。
+   * 手动「报告」按钮走 generateReport，不受该限制。
+   */
   async maybeGenerateReport(sessionId: string): Promise<void> {
     if (!this.enabled()) return;
     const interval = this.config().reportIntervalMinutes;
@@ -805,6 +809,7 @@ export class TimelineService {
     const view = await this.load(sessionId);
     const tree = view.trees.find((item) => item.id === view.activeTreeId);
     if (!tree || !tree.tasks.some((task) => task.status !== "retired")) return;
+    if (treeMeasure(tree.tasks).status === "done") return;
     const latest = (view.reports ?? []).filter((report) => report.treeId === tree.id).at(-1);
     if (latest && Date.now() - Date.parse(latest.createdAt) < interval * 60_000) return;
     this.reportInFlight.add(sessionId);
