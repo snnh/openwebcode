@@ -110,7 +110,11 @@ export function BottomPanel({ sessionId, agentState, mobile = false }: BottomPan
   const extensions = useExtensionsQuery();
   const evalEnabled = extensions.data?.some((extension) => extension.id === "owc-eval" && extension.enabled) === true;
   const dshSyncEnabled = extensions.data?.some((extension) => extension.id === "dsh-sync" && extension.enabled) === true;
-  const timelineEnabled = extensions.data?.some((extension) => extension.id === "timeline" && extension.enabled) === true;
+  const timelineExtension = extensions.data?.find((extension) => extension.id === "timeline");
+  const timelineEnabled = timelineExtension?.enabled === true;
+  const timelineDecimals = typeof timelineExtension?.config.progressDecimals === "number"
+    ? Math.max(0, Math.min(3, timelineExtension.config.progressDecimals))
+    : 2;
 
   // 扩展未启用时对应页签不出现（allTabs 过滤 + 下方兜底复位当前页签）
   const allTabs = (Object.keys(TAB_META) as BottomTab[]).filter((item) =>
@@ -248,7 +252,7 @@ export function BottomPanel({ sessionId, agentState, mobile = false }: BottomPan
           <Suspense fallback={<div className="panel-loading">{t("加载中…", "Loading…")}</div>}>
           {tab === "context" && <ContextPanel sessionId={sessionId} running={running} />}
           {tab === "timeline" && <CheckpointsPanel sessionId={sessionId} running={running} />}
-          {tab === "taskTimeline" && timelineEnabled && <TimelinePanel sessionId={sessionId} running={running} />}
+          {tab === "taskTimeline" && timelineEnabled && <TimelinePanel sessionId={sessionId} running={running} decimals={timelineDecimals} />}
           {tab === "subagents" && <SubagentsPanel sessionId={sessionId} />}
           {tab === "sandbox" && <SandboxPanel sessionId={sessionId} />}
           {tab === "cost" && <CostPanel />}

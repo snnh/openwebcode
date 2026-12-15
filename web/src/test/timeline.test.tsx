@@ -183,8 +183,8 @@ describe("TimelinePanel", () => {
     const file = { size: 100, text: async () => JSON.stringify(view) } as File;
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [file] } });
-    const dialog = await screen.findByRole("dialog", { name: "导入时间线" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "导入" }));
+    const dialog = await screen.findByRole("dialog", { name: "覆盖导入时间线" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "覆盖导入" }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith("/api/sessions/s1/timeline-state/import", expect.objectContaining({ method: "POST" })));
     expect((await screen.findAllByText("Imported")).length).toBeGreaterThan(0);
   });

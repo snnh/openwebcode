@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import { Icon } from "../components/Icon";
 import { useI18n } from "../i18n";
 import type { TimelineTree } from "../lib/contracts";
-import { measureTimelineTree, timelineOpenLeaves } from "../lib/timeline";
+import { formatTimelinePercent, measureTimelineTree, timelineOpenLeaves } from "../lib/timeline";
 
 /**
  * 主区标签条右端的时间线入口（原 Todo chip 位）：一行显示「时间线 · 22.38%」+ 迷你分段进度条；
@@ -21,7 +21,7 @@ export function TimelineChip({ tree, decimals = 2, onOpen }: {
   const leaves = timelineOpenLeaves(tree);
   const visibleLeaves = leaves.slice(0, 6);
   const remaining = leaves.length - visibleLeaves.length;
-  const percent = (progress.progress * 100).toFixed(Math.max(0, Math.min(3, decimals)));
+  const percent = formatTimelinePercent(progress.progress, decimals);
 
   const close = (): void => {
     if (detailsRef.current) detailsRef.current.open = false;
@@ -59,15 +59,16 @@ export function TimelineChip({ tree, decimals = 2, onOpen }: {
       onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
       <summary
-        aria-label={t(`时间线：${tree.title}，完成 ${percent}%`, `Timeline: ${tree.title}, ${percent}% complete`)}
+        aria-label={t(`时间线：${tree.title}，完成 ${percent}`, `Timeline: ${tree.title}, ${percent} complete`)}
         title={t("查看任务树进度摘要", "View task tree progress summary")}
       >
         <Icon name="list" size={12} />
-        <span className="timeline-chip-label">{t("时间线", "Timeline")} · {percent}%</span>
+        <span className="timeline-chip-label">{t("时间线", "Timeline")} · {percent}</span>
         <span className="timeline-chip-bar" aria-hidden>
           <i className="timeline-seg-done" style={{ width: `${progress.parts.done * 100}%` }} />
           <i className="timeline-seg-active" style={{ width: `${progress.parts.active * 100}%` }} />
           <i className="timeline-seg-pending" style={{ width: `${progress.parts.pending * 100}%` }} />
+          <i className="timeline-seg-paused" style={{ width: `${progress.parts.paused * 100}%` }} />
           <i className="timeline-seg-blocked" style={{ width: `${progress.parts.blocked * 100}%` }} />
         </span>
       </summary>
@@ -80,6 +81,7 @@ export function TimelineChip({ tree, decimals = 2, onOpen }: {
           <span><i className="timeline-seg-done" />{t("已完成", "Done")}</span>
           <span><i className="timeline-seg-active" />{t("进行中", "Active")}</span>
           <span><i className="timeline-seg-pending" />{t("待开始", "Pending")}</span>
+          <span><i className="timeline-seg-paused" />{t("已暂停", "Paused")}</span>
           <span><i className="timeline-seg-blocked" />{t("已阻塞", "Blocked")}</span>
         </div>
         {visibleLeaves.length > 0 ? (

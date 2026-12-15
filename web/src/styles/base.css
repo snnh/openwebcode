@@ -102,6 +102,22 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .btn.danger-outline:hover:not(:disabled) { background: var(--danger-bg); }
 .btn.small { min-height: 28px; padding: 4px 10px; font-size: var(--text-xs); }
 
+/* 文本按钮基类（时间线评论解决/重新打开、编辑树、导出时间线卡“查看”等）：补齐可点击外形与最小命中区 */
+.copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-4);
+  min-height: 26px;
+  padding: 2px 8px;
+  border-radius: var(--radius-s);
+  color: var(--text-3);
+  font-size: var(--text-2xs);
+  transition: opacity var(--dur-1) var(--ease-standard), background-color var(--dur-1) var(--ease-standard), color var(--dur-1) var(--ease-standard);
+}
+.copy-btn:hover:not(:disabled) { background: var(--surface-inset); color: var(--accent); }
+.copy-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
 .icon-btn {
   display: inline-flex;
   align-items: center;
@@ -290,6 +306,7 @@ button, a, [role="button"], summary, select, .icon-btn {
 @media (hover: none) {
   .btn { min-height: 40px; }
   .btn.small { min-height: 36px; }
+  .copy-btn { min-height: 36px; padding: 4px 10px; }
   .icon-btn { min-width: 36px; min-height: 36px; }
 }
 

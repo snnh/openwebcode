@@ -4,6 +4,7 @@ interface TimelineProgressParts {
   done: number;
   active: number;
   pending: number;
+  paused: number;
   blocked: number;
 }
 
@@ -14,11 +15,11 @@ export interface TimelineProgress {
 }
 
 function emptyParts(): TimelineProgressParts {
-  return { done: 0, active: 0, pending: 0, blocked: 0 };
+  return { done: 0, active: 0, pending: 0, paused: 0, blocked: 0 };
 }
 
-function remainderState(status: TimelineTaskStatus): "active" | "pending" | "blocked" {
-  return status === "active" || status === "blocked" ? status : "pending";
+function remainderState(status: TimelineTaskStatus): "active" | "pending" | "paused" | "blocked" {
+  return status === "active" || status === "blocked" || status === "paused" ? status : "pending";
 }
 
 function leafProgress(task: TimelineTask): TimelineProgress {
@@ -64,14 +65,16 @@ export function measureTimelineTree(tasks: readonly TimelineTask[]): TimelinePro
       parts.done += share * measure.parts.done;
       parts.active += share * measure.parts.active;
       parts.pending += share * measure.parts.pending;
+      parts.paused += share * measure.parts.paused;
       parts.blocked += share * measure.parts.blocked;
     }
     parts.done = progress;
-    const rest = parts.active + parts.pending + parts.blocked;
+    const rest = parts.active + parts.pending + parts.paused + parts.blocked;
     if (rest > 0) {
       const scale = (1 - progress) / rest;
       parts.active *= scale;
       parts.pending *= scale;
+      parts.paused *= scale;
       parts.blocked *= scale;
     } else if (progress < 1) {
       parts[remainderState(status)] = 1 - progress;
@@ -108,4 +111,17 @@ export function timelineOpenLeaves(tree: TimelineTree): TimelineTask[] {
   return tree.tasks
     .filter((task) => task.status !== "done" && task.status !== "retired" && !parents.has(task.id))
     .sort((a, b) => Number(b.status === "active") - Number(a.status === "active"));
+}
+
+/** 统一进度百分比展示：小数位遵循 timeline 扩展的 progressDecimals（0–3，默认 2）。 */
+export function formatTimelinePercent(value: number, decimals = 2): string {
+  const digits = Math.max(0, Math.min(3, Number.isFinite(decimals) ? decimals : 2));
+  return `${(value * 100).toFixed(digits)}%`;
+}
+
+/** 缺失/损坏的秒级时间（服务端 1970 兜底）显示为「未知」，不展示 1970 日期。 */
+export function isUnknownTimelineTime(value: string | undefined): boolean {
+  if (!value) return true;
+  const ms = Date.parse(value);
+  return !Number.isFinite(ms) || new Date(ms).getUTCFullYear() <= 1970;
 }

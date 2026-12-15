@@ -62,6 +62,7 @@
 .timeline-seg-done { background: var(--ok); }
 .timeline-seg-active { background: var(--accent); }
 .timeline-seg-pending { background: var(--border-strong); }
+.timeline-seg-paused { background: var(--amber); }
 .timeline-seg-blocked { background: var(--danger); }
 
 .timeline-status-dot {
@@ -279,7 +280,11 @@
 
 .plan-timeline-task-row:hover { background: var(--surface-subtle); color: var(--text); }
 .plan-timeline-task.selected > .plan-timeline-task-row { background: var(--accent-soft); color: var(--text); }
-.plan-timeline-task.retired { opacity: 0.55; }
+.plan-timeline-task.retired .plan-timeline-task-title {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+.plan-timeline-task.retired .plan-timeline-task-row { color: var(--text-3); }
 
 .plan-timeline-task-status {
   display: inline-flex;
@@ -613,7 +618,10 @@
 }
 
 .plan-timeline-annotation.resolved {
-  opacity: 0.6;
+  background: var(--surface-card);
+}
+.plan-timeline-annotation.resolved p {
+  color: var(--text-3);
 }
 
 .plan-timeline-annotation header {
@@ -650,4 +658,48 @@
   flex: 1 1 auto;
   min-width: 0;
   resize: vertical;
+}
+
+
+/* 时间线面板：报告进行中 / 未配置快速模型引导 / 表单校验 / 导入禁用原因 */
+.plan-timeline-spinner {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: plan-timeline-spin 0.8s linear infinite;
+}
+@keyframes plan-timeline-spin { to { transform: rotate(360deg); } }
+html[data-motion="reduced"] .plan-timeline-spinner { animation: none; border-right-color: currentColor; opacity: 0.75; }
+.plan-timeline-report-blocked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--amber-border);
+  border-radius: var(--radius-s);
+  background: var(--amber-bg);
+  color: var(--text-2);
+  font-size: var(--text-xs);
+}
+.plan-timeline-form-error {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--text-2xs);
+}
+.plan-timeline-import-hint {
+  align-self: center;
+  font-size: var(--text-2xs);
+  color: var(--text-3);
+}
+.plan-timeline-panel .panel-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }

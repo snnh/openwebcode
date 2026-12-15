@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Icon } from "../components/Icon";
 import { Markdown } from "../components/Markdown";
@@ -6,8 +6,8 @@ import { useConfirmDialog } from "../components/ConfirmDialog";
 import { api } from "../lib/api";
 import type { TimelineAction, TimelineActionResponse, TimelineAnnotation, TimelinePriority, TimelineReport, TimelineTask, TimelineTaskStatus, TimelineTree, TimelineView } from "../lib/contracts";
 import { formatDateTime, formatRelativeTime } from "../lib/format";
-import { measureTimelineTree, timelineTaskDepth } from "../lib/timeline";
-import { qk, useTimelineStateQuery } from "../app/queries";
+import { formatTimelinePercent, isUnknownTimelineTime, measureTimelineTree, timelineTaskDepth } from "../lib/timeline";
+import { qk, useServerSettingsQuery, useTimelineStateQuery } from "../app/queries";
 import { ui } from "../app/ui-store";
 import { useI18n } from "../i18n";
 
@@ -39,6 +39,29 @@ function importSummary(value: unknown): { trees: number; tasks: number } | undef
   return { trees: record.trees.length, tasks };
 }
 
+type Translate = (zh: string, en: string) => string;
+
+function timelineErrorMessage(error: unknown, t: Translate): string {
+  const message = error instanceof Error ? error.message.trim() : "";
+  if (/^Timeline reports require a configured fast model$/i.test(message)) {
+    return t("尚未配置快速模型，无法生成进度报告", "Configure a fast model before generating progress reports");
+  }
+  if (/^Timeline report model returned an empty summary$/i.test(message)) {
+    return t("快速模型返回了空报告，请重试", "The fast model returned an empty report; try again");
+  }
+  if (/^Timeline extension is disabled$/i.test(message)) return t("时间线扩展已停用", "Timeline extension is disabled");
+  if (/^Timeline import is disabled while a run is active$/i.test(message)) return t("运行结束后才能导入时间线", "Timeline cannot be imported while a run is active");
+  return message || t("时间线操作失败", "Timeline action failed");
+}
+
+function timelineRelativeTime(value: string | undefined, locale: "zh-CN" | "en-US", t: Translate): string {
+  return isUnknownTimelineTime(value) ? t("未知", "Unknown") : formatRelativeTime(value!, locale);
+}
+
+function timelineDateTime(value: string | undefined, locale: "zh-CN" | "en-US", t: Translate): string {
+  return isUnknownTimelineTime(value) ? t("未知", "Unknown") : formatDateTime(value!, locale);
+}
+
 const STATUS_LABEL: Record<TimelineTaskStatus, [string, string]> = {
   pending: ["待开始", "Pending"],
   active: ["进行中", "Active"],
@@ -64,6 +87,7 @@ function ProgressBar({ tree }: { tree: TimelineTree }): ReactElement {
       <i className="timeline-seg-done" style={{ width: `${progress.parts.done * 100}%` }} />
       <i className="timeline-seg-active" style={{ width: `${progress.parts.active * 100}%` }} />
       <i className="timeline-seg-pending" style={{ width: `${progress.parts.pending * 100}%` }} />
+      <i className="timeline-seg-paused" style={{ width: `${progress.parts.paused * 100}%` }} />
       <i className="timeline-seg-blocked" style={{ width: `${progress.parts.blocked * 100}%` }} />
     </span>
   );
@@ -96,8 +120,13 @@ function AnnotationThread({ annotations, onSubmit, onResolve, busy, emptyLabel }
         <article key={annotation.id} className={`plan-timeline-annotation${annotation.resolved ? " resolved" : ""}`}>
           <header>
             <b>{annotation.author === "agent" ? t("Agent", "Agent") : t("你", "You")}</b>
-            <time dateTime={annotation.createdAt} title={formatDateTime(annotation.createdAt, locale)}>{formatRelativeTime(annotation.createdAt, locale)}</time>
-            {annotation.resolved ? <span className="pill small">{t("已解决", "Resolved")}</span> : (
+            <time dateTime={annotation.createdAt} title={timelineDateTime(annotation.createdAt, locale, t)}>{timelineRelativeTime(annotation.createdAt, locale, t)}</time>
+            {annotation.resolved ? (
+              <>
+                <span className="pill small">{t("已解决", "Resolved")}</span>
+                <button type="button" className="copy-btn" disabled={busy} onClick={() => onResolve(annotation.id, false)}>{t("重新打开", "Reopen")}</button>
+              </>
+            ) : (
               <button type="button" className="copy-btn" disabled={busy} onClick={() => onResolve(annotation.id, true)}>{t("标记解决", "Resolve")}</button>
             )}
           </header>
@@ -112,6 +141,7 @@ function AnnotationThread({ annotations, onSubmit, onResolve, busy, emptyLabel }
           value={body}
           onChange={(event) => setBody(event.target.value)}
           placeholder={t("留一条评论给 Agent…", "Leave a comment for the agent…")}
+          aria-label={t("评论内容", "Comment")}
           disabled={busy || sending}
         />
         <button type="submit" className="btn small" disabled={busy || sending || !body.trim()}>{t("评论", "Comment")}</button>
@@ -141,7 +171,8 @@ function TaskCreateForm({ tasks, busy, onCreate, onCancel }: {
   const [weight, setWeight] = useState("1");
   const [sending, setSending] = useState(false);
   const parsedWeight = Number(weight);
-  const valid = Boolean(title.trim()) && Number.isFinite(parsedWeight) && parsedWeight > 0;
+  const weightInvalid = !Number.isFinite(parsedWeight) || parsedWeight <= 0;
+  const valid = Boolean(title.trim()) && !weightInvalid;
 
   const submit = (event: FormEvent): void => {
     event.preventDefault();
@@ -155,8 +186,15 @@ function TaskCreateForm({ tasks, busy, onCreate, onCancel }: {
     }).finally(() => setSending(false));
   };
 
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLFormElement>): void => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    onCancel();
+  };
+
   return (
-    <form className="plan-timeline-task-create" onSubmit={submit}>
+    <form className="plan-timeline-task-create" onSubmit={submit} onKeyDown={onKeyDown}>
       <input
         className="input"
         value={title}
@@ -168,9 +206,12 @@ function TaskCreateForm({ tasks, busy, onCreate, onCancel }: {
       />
       <select className="input" value={parent} onChange={(event) => setParent(event.target.value)} aria-label={t("父任务", "Parent task")}>
         <option value="">{t("根任务", "Root task")}</option>
-        {tasks.filter((task) => task.status !== "retired").map((task) => (
-          <option key={task.id} value={task.id}>{"  ".repeat(timelineTaskDepth(task, tasks))}{task.title}</option>
-        ))}
+        {tasks.filter((task) => task.status !== "retired").map((task) => {
+          const depth = timelineTaskDepth(task, tasks);
+          return (
+            <option key={task.id} value={task.id}>{depth > 0 ? `${"↳ ".repeat(depth)}${task.title}` : task.title}</option>
+          );
+        })}
       </select>
       <select className="input" value={priority} onChange={(event) => setPriority(event.target.value as TimelinePriority | "")} aria-label={t("优先级", "Priority")}>
         <option value="">{t("无优先级", "No priority")}</option>
@@ -184,19 +225,23 @@ function TaskCreateForm({ tasks, busy, onCreate, onCancel }: {
         value={weight}
         onChange={(event) => setWeight(event.target.value)}
         aria-label={t("权重", "Weight")}
+        aria-invalid={weightInvalid || undefined}
+        aria-describedby={weightInvalid ? "timeline-create-weight-error" : undefined}
       />
       <button type="submit" className="btn small primary" disabled={busy || sending || !valid}>{t("添加", "Add")}</button>
       <button type="button" className="btn small" onClick={onCancel} disabled={sending}>{t("取消", "Cancel")}</button>
+      {weightInvalid && <span id="timeline-create-weight-error" className="plan-timeline-form-error">{t("权重必须是大于 0 的数字", "Weight must be a number greater than 0")}</span>}
     </form>
   );
 }
 
-function TaskEditor({ task, leaf, busy, onSave, onRemove }: {
+function TaskEditor({ task, leaf, busy, onSave, onRemove, onCancel }: {
   task: TimelineTask;
   leaf: boolean;
   busy: boolean;
   onSave(patch: TaskUpdate): Promise<boolean>;
   onRemove(): void;
+  onCancel(): void;
 }): ReactElement {
   const { t } = useI18n();
   const [title, setTitle] = useState(task.title);
@@ -204,7 +249,8 @@ function TaskEditor({ task, leaf, busy, onSave, onRemove }: {
   const [priority, setPriority] = useState<TimelinePriority | "">(task.priority ?? "");
   const [weight, setWeight] = useState(String(task.weight));
   const parsedWeight = Number(weight);
-  const valid = Boolean(title.trim()) && Number.isFinite(parsedWeight) && parsedWeight > 0;
+  const weightInvalid = !Number.isFinite(parsedWeight) || parsedWeight <= 0;
+  const valid = Boolean(title.trim()) && !weightInvalid;
   const statusChanged = status !== task.status;
   const weightChanged = parsedWeight !== task.weight;
   const priorityValue = priority || null;
@@ -228,8 +274,15 @@ function TaskEditor({ task, leaf, busy, onSave, onRemove }: {
     });
   };
 
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLFormElement>): void => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    onCancel();
+  };
+
   return (
-    <form className="plan-timeline-task-editor" onSubmit={submit}>
+    <form className="plan-timeline-task-editor" onSubmit={submit} onKeyDown={onKeyDown}>
       <label className="plan-timeline-task-editor-title">
         <span>{t("标题", "Title")}</span>
         <input className="input" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={120} aria-label={t("任务标题", "Task title")} />
@@ -256,23 +309,38 @@ function TaskEditor({ task, leaf, busy, onSave, onRemove }: {
       </label>
       <label>
         <span>{t("权重", "Weight")}</span>
-        <input className="input plan-timeline-weight-input" type="number" min="0.1" step="0.1" value={weight} onChange={(event) => setWeight(event.target.value)} aria-label={t("权重", "Weight")} />
+        <input
+          className="input plan-timeline-weight-input"
+          type="number"
+          min="0.1"
+          step="0.1"
+          value={weight}
+          onChange={(event) => setWeight(event.target.value)}
+          aria-label={t("权重", "Weight")}
+          aria-invalid={weightInvalid || undefined}
+          aria-describedby={weightInvalid ? `timeline-weight-error-${task.id}` : undefined}
+        />
       </label>
       <button type="submit" className="btn small primary" disabled={busy || !valid || !dirty}>{t("保存", "Save")}</button>
       <button type="button" className="btn small danger-outline" disabled={busy} onClick={onRemove}>{t("移除", "Retire")}</button>
       {!leaf && <span className="plan-timeline-task-editor-hint">{t("状态由子任务推导", "Status follows children")}</span>}
+      {weightInvalid && <span id={`timeline-weight-error-${task.id}`} className="plan-timeline-form-error">{t("权重必须是大于 0 的数字", "Weight must be a number greater than 0")}</span>}
     </form>
   );
 }
 
-function ReportEntry({ report }: { report: TimelineReport }): ReactElement {
+function ReportEntry({ report, initiallyOpen = false, decimals = 2 }: { report: TimelineReport; initiallyOpen?: boolean; decimals?: number }): ReactElement {
   const { t, locale } = useI18n();
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (initiallyOpen && detailsRef.current) detailsRef.current.open = true;
+  }, [initiallyOpen]);
   return (
-    <details className="plan-timeline-report">
+    <details className="plan-timeline-report" ref={detailsRef}>
       <summary>
-        <time dateTime={report.createdAt} title={formatDateTime(report.createdAt, locale)}>{formatRelativeTime(report.createdAt, locale)}</time>
+        <time dateTime={report.createdAt} title={timelineDateTime(report.createdAt, locale, t)}>{timelineRelativeTime(report.createdAt, locale, t)}</time>
         <span className="pill small">{report.trigger === "timer" ? t("自动", "Auto") : t("手动", "Manual")}</span>
-        <span>{(report.stats.progress * 100).toFixed(0)}%</span>
+        <span>{formatTimelinePercent(report.stats.progress, decimals)}</span>
         <span className="plan-timeline-report-title">{report.treeTitle}</span>
       </summary>
       <div className="plan-timeline-report-body">
@@ -289,14 +357,16 @@ function ReportEntry({ report }: { report: TimelineReport }): ReactElement {
  * Agent 通过 timeline_* 工具写任务；面板提供建树/选树/删树、任务增改移除、
  * 树元数据、评论、报告以及完整时间线的导入导出。
  */
-export function TimelinePanel({ sessionId, running }: {
+export function TimelinePanel({ sessionId, running, decimals = 2 }: {
   sessionId?: string | undefined;
   running: boolean;
+  decimals?: number;
 }): ReactElement {
   const { t, locale } = useI18n();
   const confirm = useConfirmDialog();
   const queryClient = useQueryClient();
   const timeline = useTimelineStateQuery(sessionId);
+  const serverSettings = useServerSettingsQuery();
   const [selectedTask, setSelectedTask] = useState<string>();
   const [creating, setCreating] = useState(false);
   const [addingTask, setAddingTask] = useState(false);
@@ -306,7 +376,21 @@ export function TimelinePanel({ sessionId, running }: {
   const [treeDescription, setTreeDescription] = useState("");
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  const [highlightReportId, setHighlightReportId] = useState<string>();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const reportsRef = useRef<HTMLElement>(null);
+  const newTreeBtnRef = useRef<HTMLButtonElement>(null);
+  const addTaskBtnRef = useRef<HTMLButtonElement>(null);
+  const editTreeBtnRef = useRef<HTMLButtonElement>(null);
+  const fastModelField = useMemo(
+    () => (Array.isArray(serverSettings.data?.groups) ? serverSettings.data.groups.flatMap((group) => group.fields).find((field) => field.key === "fastModel") : undefined),
+    [serverSettings.data],
+  );
+  const fastModelConfigured = fastModelField
+    ? fastModelField.hasValue && String(fastModelField.value ?? "").trim() !== ""
+    : undefined;
+  const reportBlocked = fastModelConfigured === false;
 
   const activeTree = useMemo(
     () => timeline.data?.trees.find((tree) => tree.id === timeline.data?.activeTreeId),
@@ -327,7 +411,31 @@ export function TimelinePanel({ sessionId, running }: {
     setAddingTask(false);
     setShowRetired(false);
     setEditingTree(false);
+    setHighlightReportId(undefined);
   }, [activeTree?.id]);
+
+  const closeCreating = (): void => {
+    setCreating(false);
+    setTitle("");
+    requestAnimationFrame(() => newTreeBtnRef.current?.focus());
+  };
+
+  const closeTreeEdit = (): void => {
+    setEditingTree(false);
+    requestAnimationFrame(() => editTreeBtnRef.current?.focus());
+  };
+
+  const cancelAddTask = (): void => {
+    setAddingTask(false);
+    requestAnimationFrame(() => addTaskBtnRef.current?.focus());
+  };
+
+  const formEscape = (event: ReactKeyboardEvent<HTMLFormElement>, cancel: () => void): void => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancel();
+  };
 
   const send = async (body: TimelineAction): Promise<TimelineActionResponse | undefined> => {
     if (!sessionId) return undefined;
@@ -337,7 +445,7 @@ export function TimelinePanel({ sessionId, running }: {
       queryClient.setQueryData(qk.timelineState(sessionId), response.view);
       return response;
     } catch (error) {
-      ui.notify(error instanceof Error ? error.message : t("时间线操作失败", "Timeline action failed"), "error");
+      ui.notify(timelineErrorMessage(error, t), "error");
       return undefined;
     } finally {
       setBusy(false);
@@ -367,9 +475,20 @@ export function TimelinePanel({ sessionId, running }: {
     });
   };
 
-  const generateReport = (): void => {
-    if (!activeTree) return;
-    void action({ action: "report", treeId: activeTree.id });
+  const generateReport = async (): Promise<void> => {
+    if (!activeTree || !sessionId || reporting || reportBlocked) return;
+    setReporting(true);
+    try {
+      const response = await api.timelineAction(sessionId, { action: "report", treeId: activeTree.id });
+      queryClient.setQueryData(qk.timelineState(sessionId), response.view);
+      if (response.report?.id) setHighlightReportId(response.report.id);
+      ui.notify(t("进度报告已生成", "Progress report generated"));
+      requestAnimationFrame(() => reportsRef.current?.scrollIntoView({ block: "nearest" }));
+    } catch (error) {
+      ui.notify(timelineErrorMessage(error, t), "error");
+    } finally {
+      setReporting(false);
+    }
   };
 
   const startTreeEdit = (): void => {
@@ -378,6 +497,8 @@ export function TimelinePanel({ sessionId, running }: {
     setTreeDescription(activeTree.description);
     setEditingTree(true);
   };
+
+  const cancelTreeEdit = (): void => closeTreeEdit();
 
   const saveTree = (event: FormEvent): void => {
     event.preventDefault();
@@ -402,7 +523,7 @@ export function TimelinePanel({ sessionId, running }: {
       downloadTimeline(view, sessionId);
       ui.notify(t("时间线已导出", "Timeline exported"));
     } catch (error) {
-      ui.notify(error instanceof Error ? error.message : t("时间线导出失败", "Timeline export failed"), "error");
+      ui.notify(timelineErrorMessage(error, t), "error");
     } finally {
       setBusy(false);
     }
@@ -420,7 +541,7 @@ export function TimelinePanel({ sessionId, running }: {
       setShowRetired(false);
       ui.notify(t("时间线已导入", "Timeline imported"));
     } catch (error) {
-      ui.notify(error instanceof Error ? error.message : t("时间线导入失败", "Timeline import failed"), "error");
+      ui.notify(timelineErrorMessage(error, t), "error");
     } finally {
       setBusy(false);
     }
@@ -441,14 +562,16 @@ export function TimelinePanel({ sessionId, running }: {
         ui.notify(t("不是有效的 Timeline 导出文件", "Not a valid Timeline export"), "error");
         return;
       }
+      const currentTrees = timeline.data?.trees.length ?? 0;
+      const currentTasks = (timeline.data?.trees ?? []).reduce((sum, tree) => sum + tree.tasks.length, 0);
       confirm.ask({
-        title: t("导入时间线", "Import Timeline"),
+        title: t("覆盖导入时间线", "Overwrite Timeline"),
         body: t(
-          `将用所选文件覆盖当前时间线：${summary.trees} 棵树、${summary.tasks} 个任务，包含评论与报告。`,
-          `Replace the current Timeline with the selected file: ${summary.trees} tree(s), ${summary.tasks} task(s), including comments and reports.`,
+          `当前时间线将被替换：当前 ${currentTrees} 棵树、${currentTasks} 个任务 → 导入文件 ${summary.trees} 棵树、${summary.tasks} 个任务（包含评论与报告）。`,
+          `Replace the current Timeline: currently ${currentTrees} tree(s), ${currentTasks} task(s) → ${summary.trees} tree(s), ${summary.tasks} task(s) from the file (including comments and reports).`,
         ),
-        warning: t("当前会话的时间线数据会被替换。", "The current Timeline data will be replaced."),
-        confirmLabel: t("导入", "Import"),
+        warning: t("当前会话的时间线数据将被替换，此操作不可撤销。", "The current Timeline data will be replaced. This cannot be undone."),
+        confirmLabel: t("覆盖导入", "Overwrite import"),
         onConfirm: () => { void importTimeline(value); },
       });
     } catch {
@@ -559,7 +682,7 @@ export function TimelinePanel({ sessionId, running }: {
                 <span className={`pill small${item.status === "active" ? " accent" : item.status === "blocked" ? " danger" : ""}`}>{t(...STATUS_LABEL[item.status])}</span>
                 {item.priority && <span className={`plan-timeline-task-priority priority-${item.priority.toLowerCase()}`}>{item.priority}</span>}
                 <span>{t("权重", "Weight")} {item.weight}</span>
-                <span>{t("更新于", "Updated")} <time dateTime={item.updatedAt} title={formatDateTime(item.updatedAt, locale)}>{formatRelativeTime(item.updatedAt, locale)}</time></span>
+                <span>{t("更新于", "Updated")} <time dateTime={item.updatedAt} title={timelineDateTime(item.updatedAt, locale, t)}>{timelineRelativeTime(item.updatedAt, locale, t)}</time></span>
               </div>
               {item.status !== "retired" && (
                 <TaskEditor
@@ -569,27 +692,40 @@ export function TimelinePanel({ sessionId, running }: {
                   busy={busy}
                   onSave={(patch) => updateTask(item.id, patch)}
                   onRemove={() => removeTask(item)}
+                  onCancel={() => {
+                    setSelectedTask(undefined);
+                    requestAnimationFrame(() => {
+                      document.querySelector<HTMLElement>(`.plan-timeline-task-row[aria-controls="${detailId}"]`)?.focus();
+                    });
+                  }}
                 />
               )}
               {item.description && <p>{item.description}</p>}
               {item.details && <p className="plan-timeline-details">{item.details}</p>}
               {item.note && <p className="plan-timeline-note">{item.note}</p>}
-              {item.history.length > 0 && (
-                <details className="plan-timeline-history">
-                  <summary>{t(`更新历史（${item.history.length}）`, `History (${item.history.length})`)}</summary>
-                  <ul>
-                    {item.history.slice(-8).reverse().map((revision, index) => (
-                      <li key={`${revision.at}-${index}`}>
-                        <time dateTime={revision.at} title={formatDateTime(revision.at, locale)}>{formatRelativeTime(revision.at, locale)}</time>
-                        <span>{t(...STATUS_LABEL[revision.status])}</span>
-                        <span>{(revision.progress * 100).toFixed(0)}%</span>
-                        {revision.priority && <span className={`plan-timeline-task-priority priority-${revision.priority.toLowerCase()}`}>{revision.priority}</span>}
-                        {revision.note && <span className="plan-timeline-history-note">{revision.note}</span>}
-                      </li>
-                    ))}
-                  </ul>
-                </details>
-              )}
+              {item.history.length > 0 && (() => {
+                const shownHistory = item.history.slice(-8).reverse();
+                return (
+                  <details className="plan-timeline-history">
+                    <summary>
+                      {item.history.length > shownHistory.length
+                        ? t(`更新历史（最近 ${shownHistory.length} / 共 ${item.history.length}）`, `History (latest ${shownHistory.length} of ${item.history.length})`)
+                        : t(`更新历史（${item.history.length}）`, `History (${item.history.length})`)}
+                    </summary>
+                    <ul>
+                      {shownHistory.map((revision, index) => (
+                        <li key={`${revision.at}-${index}`}>
+                          <time dateTime={revision.at} title={timelineDateTime(revision.at, locale, t)}>{timelineRelativeTime(revision.at, locale, t)}</time>
+                          <span>{t(...STATUS_LABEL[revision.status])}</span>
+                          <span>{formatTimelinePercent(revision.progress, decimals)}</span>
+                          {revision.priority && <span className={`plan-timeline-task-priority priority-${revision.priority.toLowerCase()}`}>{revision.priority}</span>}
+                          {revision.note && <span className="plan-timeline-history-note">{revision.note}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                );
+              })()}
               <div className="plan-timeline-thread">
                 <b className="plan-timeline-thread-title">{t("任务讨论", "Task discussion")}</b>
                 <AnnotationThread
@@ -613,21 +749,30 @@ export function TimelinePanel({ sessionId, running }: {
       <div className="panel-head">
         <h2>{t("时间线", "Timeline")}{running && <span className="pill small accent">{t("运行中", "Running")}</span>}</h2>
         <div className="plan-timeline-head-actions">
-          <button type="button" className="btn small" onClick={() => setCreating((value) => !value)} disabled={busy}>
+          <button ref={newTreeBtnRef} type="button" className="btn small" onClick={() => { if (creating) closeCreating(); else setCreating(true); }} disabled={busy}>
             <Icon name="plus" size={12} /> {t("新建", "New")}
           </button>
           {activeTree && (
-            <button type="button" className="btn small" onClick={() => setAddingTask((value) => !value)} disabled={busy}>
+            <button ref={addTaskBtnRef} type="button" className="btn small" onClick={() => { if (addingTask) cancelAddTask(); else setAddingTask(true); }} disabled={busy}>
               <Icon name="plus" size={12} /> {t("任务", "Task")}
             </button>
           )}
           {activeTree && activeTree.tasks.some((task) => task.status !== "retired") && (
-            <button type="button" className="btn small" onClick={generateReport} disabled={busy} title={t("用快速模型生成进度报告", "Generate a progress report with the fast model")}>
-              <Icon name="file" size={12} /> {t("报告", "Report")}
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => void generateReport()}
+              disabled={busy || reporting || reportBlocked}
+              title={reportBlocked
+                ? t("请先在「模型选择」中配置快速模型", "Configure a fast model in Model selection first")
+                : t("用快速模型生成进度报告", "Generate a progress report with the fast model")}
+              aria-busy={reporting || undefined}
+            >
+              {reporting ? <span className="plan-timeline-spinner" aria-hidden /> : <Icon name="file" size={12} />} {reporting ? t("生成中…", "Generating…") : t("报告", "Report")}
             </button>
           )}
           {activeTree && (
-            <button type="button" className="btn small danger-outline" onClick={remove} disabled={busy} title={t("删除当前任务树", "Delete the current task tree")}>
+            <button type="button" className="btn small danger-outline" onClick={remove} disabled={busy} title={t("删除当前任务树", "Delete the current task tree")} aria-label={t("删除当前任务树", "Delete the current task tree")}>
               <Icon name="trash" size={12} />
             </button>
           )}
@@ -635,7 +780,7 @@ export function TimelinePanel({ sessionId, running }: {
       </div>
 
       {creating && (
-        <form className="plan-timeline-create" onSubmit={create}>
+        <form className="plan-timeline-create" onSubmit={create} onKeyDown={(event) => formEscape(event, closeCreating)}>
           <input
             className="input"
             value={title}
@@ -645,7 +790,7 @@ export function TimelinePanel({ sessionId, running }: {
             autoFocus
           />
           <button type="submit" className="btn small primary" disabled={busy || !title.trim()}>{t("创建", "Create")}</button>
-          <button type="button" className="btn small" onClick={() => { setCreating(false); setTitle(""); }} disabled={busy}>{t("取消", "Cancel")}</button>
+          <button type="button" className="btn small" onClick={closeCreating} disabled={busy}>{t("取消", "Cancel")}</button>
         </form>
       )}
 
@@ -663,8 +808,8 @@ export function TimelinePanel({ sessionId, running }: {
             </select>
           </label>
           {activeTree?.lastTaskUpdate && (
-            <span className="plan-timeline-updated" title={formatDateTime(activeTree.lastTaskUpdate, locale)}>
-              {t("更新于", "Updated")} {formatRelativeTime(activeTree.lastTaskUpdate, locale)}
+            <span className="plan-timeline-updated" title={timelineDateTime(activeTree.lastTaskUpdate, locale, t)}>
+              {t("更新于", "Updated")} {timelineRelativeTime(activeTree.lastTaskUpdate, locale, t)}
             </span>
           )}
         </div>
@@ -674,10 +819,11 @@ export function TimelinePanel({ sessionId, running }: {
         <button type="button" className="btn small" onClick={() => { void exportTimeline(); }} disabled={busy || !timeline.data} title={t("导出完整时间线 JSON", "Export full Timeline JSON")}>
           <Icon name="download" size={12} /> {t("导出", "Export")}
         </button>
-        <button type="button" className="btn small" onClick={() => fileInputRef.current?.click()} disabled={busy || running || !timeline.data} title={running ? t("运行结束后才能导入", "Stop the run before importing") : t("导入时间线 JSON", "Import Timeline JSON")}>
+        <button type="button" className="btn small" onClick={() => fileInputRef.current?.click()} disabled={busy || running || !timeline.data} title={running ? t("运行结束后才能导入", "Stop the run before importing") : t("导入时间线 JSON", "Import Timeline JSON")} aria-describedby={running ? "timeline-import-hint" : undefined}>
           <Icon name="upload" size={12} /> {t("导入", "Import")}
         </button>
         <input ref={fileInputRef} className="sr-only" type="file" accept=".json,application/json" onChange={(event) => { void onImportFile(event); }} />
+        {running && <span id="timeline-import-hint" className="plan-timeline-import-hint">{t("运行结束后才能导入", "Stop the run before importing")}</span>}
       </div>
 
       {retiredCount > 0 && (
@@ -692,18 +838,23 @@ export function TimelinePanel({ sessionId, running }: {
           tasks={tasks}
           busy={busy}
           onCreate={addTask}
-          onCancel={() => setAddingTask(false)}
+          onCancel={cancelAddTask}
         />
       )}
 
       {timeline.isPending && <p className="muted-empty panel-empty">{t("加载中…", "Loading…")}</p>}
-      {timeline.isError && <p className="panel-error">{t("无法加载时间线。", "Could not load Timeline.")}</p>}
+      {timeline.isError && (
+        <div className="panel-error" role="alert">
+          <span>{t("无法加载时间线。", "Could not load Timeline.")}</span>
+          <button type="button" className="btn small" onClick={() => { void timeline.refetch(); }}>{t("重试", "Retry")}</button>
+        </div>
+      )}
 
       {activeTree ? (
         <>
           <section className="plan-timeline-summary" aria-label={t("任务树进度", "Task tree progress")}>
             {editingTree ? (
-              <form className="plan-timeline-tree-edit" onSubmit={saveTree}>
+              <form className="plan-timeline-tree-edit" onSubmit={saveTree} onKeyDown={(event) => formEscape(event, cancelTreeEdit)}>
                 <input
                   className="input"
                   value={treeTitle}
@@ -722,14 +873,14 @@ export function TimelinePanel({ sessionId, running }: {
                   placeholder={t("任务树描述（可选）", "Task tree description (optional)")}
                 />
                 <button type="submit" className="btn small primary" disabled={busy || !treeTitle.trim()}>{t("保存", "Save")}</button>
-                <button type="button" className="btn small" onClick={() => setEditingTree(false)} disabled={busy}>{t("取消", "Cancel")}</button>
+                <button type="button" className="btn small" onClick={cancelTreeEdit} disabled={busy}>{t("取消", "Cancel")}</button>
               </form>
             ) : (
               <>
                 <div className="plan-timeline-summary-title">
                   <b>{activeTree.title}</b>
-                  <span>{((progress?.progress ?? 0) * 100).toFixed(2)}%</span>
-                  <button type="button" className="copy-btn" onClick={startTreeEdit} disabled={busy} title={t("编辑任务树标题与描述", "Edit tree title and description")} aria-label={t("编辑任务树", "Edit task tree")}>
+                  <span>{formatTimelinePercent(progress?.progress ?? 0, decimals)}</span>
+                  <button ref={editTreeBtnRef} type="button" className="copy-btn" onClick={startTreeEdit} disabled={busy} title={t("编辑任务树标题与描述", "Edit tree title and description")} aria-label={t("编辑任务树", "Edit task tree")}>
                     <Icon name="edit" size={12} />
                   </button>
                 </div>
@@ -741,6 +892,7 @@ export function TimelinePanel({ sessionId, running }: {
               <span><i className="timeline-seg-done" />{t("已完成", "Done")}</span>
               <span><i className="timeline-seg-active" />{t("进行中", "Active")}</span>
               <span><i className="timeline-seg-pending" />{t("待开始", "Pending")}</span>
+              <span><i className="timeline-seg-paused" />{t("已暂停", "Paused")}</span>
               <span><i className="timeline-seg-blocked" />{t("已阻塞", "Blocked")}</span>
             </div>
           </section>
@@ -750,7 +902,10 @@ export function TimelinePanel({ sessionId, running }: {
             <ul className="plan-timeline-tree">{renderTasks(null)}</ul>
           )}
           <section className="plan-timeline-discussion" aria-label={t("任务树讨论", "Task tree discussion")}>
-            <h3>{t("讨论", "Discussion")}{annotations.some((annotation) => !annotation.resolved) && <span className="pill small accent">{annotations.filter((annotation) => !annotation.resolved).length}</span>}</h3>
+            <h3>{t("讨论", "Discussion")}{(() => {
+              const unresolved = annotations.filter((annotation) => annotation.taskId === null && !annotation.resolved).length;
+              return unresolved > 0 ? <span className="pill small accent">{unresolved}</span> : null;
+            })()}</h3>
             <AnnotationThread
               annotations={annotations.filter((annotation) => annotation.taskId === null)}
               onSubmit={(body) => annotate(body)}
@@ -759,12 +914,18 @@ export function TimelinePanel({ sessionId, running }: {
               emptyLabel={t("还没有整体讨论。", "No tree-level comments yet.")}
             />
           </section>
-          <section className="plan-timeline-reports" aria-label={t("时间线报告", "Timeline reports")}>
+          <section className="plan-timeline-reports" aria-label={t("时间线报告", "Timeline reports")} ref={reportsRef}>
             <h3>{t("报告", "Reports")}{reports.length > 0 && <span className="pill small">{reports.length}</span>}</h3>
+            {reportBlocked && (
+              <div className="plan-timeline-report-blocked" role="note">
+                <span>{t("尚未配置快速模型，无法生成进度报告。", "Configure a fast model to generate progress reports.")}</span>
+                <button type="button" className="btn small" onClick={() => ui.openSettings("modelSelection")}>{t("配置快速模型", "Configure fast model")}</button>
+              </div>
+            )}
             {reports.length === 0 ? (
               <p className="muted">{t("还没有报告。点击「报告」生成，或配置快速模型后自动生成。", "No reports yet. Use Report to generate one, or configure a fast model for automatic reports.")}</p>
             ) : reports.map((report) => (
-              <ReportEntry key={report.id} report={report} />
+              <ReportEntry key={report.id} report={report} decimals={decimals} initiallyOpen={report.id === highlightReportId} />
             ))}
           </section>
         </>
