@@ -7,6 +7,7 @@ import { createStore, useStore } from "../app/store";
 import { createAppWiring } from "../app/wiring";
 import { createStreamBuffer } from "../chat/stream-buffer";
 import { sessionMeta, sessionStore } from "../app/session-store";
+import { live } from "../app/live-store";
 import { ui, uiStore } from "../app/ui-store";
 import type { AppEvent } from "../lib/contracts";
 import { installAppFetchMock } from "./helpers/app-fetch-mock";
@@ -187,6 +188,20 @@ describe("createEventSocket", () => {
 });
 describe("App 外壳冒烟", () => {
   setupStubWebSocket();
+  it("挂载时从 /subagents 水合运行中子代理并补建主区标签", async () => {
+    live.removeSession("s1");
+    installAppFetchMock({
+      session: makeSession({ id: "s1", title: "水合测试作业", messages: [] }),
+      models: [],
+      extra: (url, json) => url.endsWith("/api/sessions/s1/subagents")
+        ? json({ runs: [{ taskId: "t-run", toolCallId: "call-run", prompt: "水合任务", agent: "explore", status: "running", turns: 2, toolsUsed: [] }] })
+        : undefined,
+    });
+    const view = renderWithClient(<App />);
+    expect(await screen.findByRole("tab", { name: /水合任务/ })).toBeInTheDocument();
+    view.unmount();
+    live.removeSession("s1");
+  });
   it("渲染工作台（消息 + Composer + 会话列表）", async () => {
     installAppFetchMock({
       session: makeSession({ id: "s1", title: "冒烟测试作业", messages: [{ id: "m1", role: "user", createdAt: "2026-07-17T00:00:00.000Z", content: [{ type: "text", text: "请创建文件" }] }] }),

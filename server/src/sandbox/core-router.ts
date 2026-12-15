@@ -32,7 +32,6 @@ import type {
   GlobJobStartRequest,
   IndexExtractStartRequest,
   SearchJobRequest,
-  FsHashResult,
   FsStatResult,
   FsStatManyRequest,
   FsStatManyResult,
@@ -701,11 +700,6 @@ export class CoreRouter extends EventEmitter {
     const { client, meta } = await this.ensureConfigured(request.sessionId);
     const translated = await Promise.all(request.paths.map((path) => this.translatePath({ sessionId: request.sessionId, path }, meta)));
     return client.statFiles({ ...request, paths: translated.map((entry) => entry.path) });
-  }
-
-  async hashFile(request: FsPathRequest): Promise<FsHashResult> {
-    const { client, meta } = await this.ensureConfigured(request.sessionId);
-    return client.hashFile(await this.translatePath(request, meta));
   }
 
   async scanFiles(request: FsScanRequest): Promise<FsScanResult> {

@@ -41,6 +41,20 @@ describe("createEventRouter", () => {
     expect(invalidate.mock.calls.filter((call) => JSON.stringify(call[0]?.queryKey) === JSON.stringify(qk.sessions)).length).toBe(2);
   });
 
+  it("dispose 取消挂起的合并重取定时器并兑现等待者，不再触发 refetch", async () => {
+    vi.useFakeTimers();
+    try {
+      const { queryClient, router, route } = setup("s1");
+      const refetch = vi.spyOn(queryClient, "refetchQueries");
+      route({ type: "scm.updated", sessionId: "s1", payload: { reason: "file.write" } });
+      router.dispose();
+      vi.advanceTimersByTime(1_000);
+      await Promise.resolve();
+      expect(refetch).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("resync.required：失效该会话全部查询、清权限卡并回调；无活跃 run 时清 busy 与运行中压缩占位，活跃 run 保留", async () => {
     const { queryClient, deps, route, stream } = setup("s1");
     const invalidate = vi.spyOn(queryClient, "invalidateQueries");
@@ -138,6 +152,15 @@ describe("createEventRouter", () => {
     route({ type: "context.cleared", sessionId: "s1", payload: { uptoIndex: 4 } });
     expect(deps.clearSubagentRuns).toHaveBeenLastCalledWith("s1");
     expect(deps.notify).toHaveBeenCalledWith(expect.stringContaining("子代理列表已清空"));
+  });
+  it("subagent.progress/finished：实时失效该会话的活动转录查询", () => {
+    const { queryClient, route } = setup("s1");
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    for (const type of ["subagent.progress", "subagent.finished"] as const) {
+      invalidate.mockClear();
+      route({ type, sessionId: "s2", payload: { taskId: "t1", toolCallId: "c1", status: "done" } });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["subagent-transcript", "s2"], refetchType: "active" });
+    }
   });
   it("hook.project_config_untrusted：即使来自后台会话也进通知中心，并深链到服务信息页签", () => {
     const { deps, route } = setup("s1");

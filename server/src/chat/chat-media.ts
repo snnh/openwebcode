@@ -7,6 +7,7 @@ import type { Provider, ProviderRegistry } from "../providers/provider.js";
 import type { ProviderProfilesService } from "../provider-profiles.js";
 import type { ChatMessage } from "../sessions/types.js";
 import { assertPublicHostname, assertSafeWebUrl, type LookupAll } from "../web-tools.js";
+import { safeFetch } from "../net-guard.js";
 import type { ChatConfigService } from "./chat-config.js";
 import type { ImageGenProvider, VisionProvider } from "./chat-tools.js";
 
@@ -58,7 +59,7 @@ export async function fetchChatImage(
   value: string,
   options: { signal?: AbortSignal; fetchImpl?: typeof fetch; maxBytes?: number; lookupImpl?: LookupAll } = {},
 ): Promise<{ data: string; mediaType: string }> {
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const fetchImpl = options.fetchImpl ?? safeFetch;
   const lookup = options.lookupImpl;
   const maxBytes = options.maxBytes ?? CHAT_IMAGE_MAX_BYTES;
   const signal = withTimeout(options.signal, IMAGE_FETCH_TIMEOUT_MS);
@@ -111,6 +112,8 @@ function createOpenAIImageGenProvider(options: {
   fetchImpl?: typeof fetch;
 }): ImageGenProvider {
   const baseURL = options.baseURL.replace(/\/+$/, "");
+  // provider baseURL 由已认证用户配置（与模型 API 同信任级），允许本机/局域网服务；
+  // 远程图片 URL 抓取（fetchChatImage）才走 safeFetch SSRF 防护。
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   return {
     name: options.name,

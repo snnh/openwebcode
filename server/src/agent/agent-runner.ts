@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { CoreClientLike, CoreEvent } from "../core-client.js";
 import { CoreGateway } from "../core-gateway.js";
-import type { EventBus } from "../events/event-bus.js";
+import type { AppEvent, EventBus } from "../events/event-bus.js";
 import { withTimeout } from "../http-utils.js";
 import { fetchMedia } from "../media-fetch.js";
 import { MAX_AUDIO_BYTES, MAX_IMAGE_BASE64_CHARS, MAX_VIDEO_BYTES } from "../media-limits.js";
@@ -357,6 +357,24 @@ interface ResolvedSubAgent {
   toolNames: string[];
   maxTurns?: number;
 }
+
+/** GET /api/sessions/:id/subagents 返回的单个子代理运行快照（与前端 LiveSubagentRun 同形）。 */
+export interface SubagentRunSnapshot {
+  taskId: string;
+  toolCallId: string;
+  prompt: string;
+  agent?: string;
+  role?: string;
+  model?: string;
+  swarm?: { index: number; total: number };
+  status: "running" | "done" | "failed";
+  turns: number;
+  toolsUsed: string[];
+  error?: string;
+}
+
+/** 每会话保留的子代理运行快照上限（含终态；超出优先淘汰最旧终态）。 */
+const SUBAGENT_RUN_INDEX_LIMIT = 100;
 
 const SPAWN_SWARM_TOOL: ProviderTool = {
   name: "spawn_swarm",
@@ -845,6 +863,8 @@ export class AgentRunner {
   private readonly runs = new Map<string, AgentRunSnapshot>();
   /** Serialize per-run snapshots so a later state cannot overtake an earlier one on disk. */
   private readonly runWrites = new Map<string, Promise<void>>();
+  /** 每会话最近的子代理运行快照（事件驱动维护；页面刷新/重连后经 REST 水合前端 live-store）。 */
+  private readonly subagentRunIndex = new Map<string, Map<string, SubagentRunSnapshot>>();
   /** Final assistant output is durable, but hooks/queue cleanup are not yet. */
   private readonly settling = new Set<string>();
   private readonly shells = new Map<string, AbortController>();
@@ -1146,13 +1166,109 @@ export class AgentRunner {
       ) {
         pushCappedOutput(execution, { stream: payload.stream, data: payload.data, seq: payload.seq });
       }
+      // 只有生命周期事件进 EventBus；exec.output / pty.output / pty.exit 等
+      // 高频核心通知由直接监听者消费（agent executions / CoreRouter / background tasks），
+      // 全量转发会跨会话广播无 sessionId 的终端输出并快速挤爆有界事件历史。
+      if (event.type !== "core.ready" && event.type !== "core.exit" && event.type !== "core.error") return;
       this.events.publish({
         source: "core",
         type: event.type,
-        ...(execution ? { sessionId: execution.sessionId } : {}),
         payload: event.payload,
       });
     });
+    this.events.on("event", (event: AppEvent) => this.trackSubagentRunEvent(event));
+  }
+
+  /** 维护子代理运行索引：页面刷新/WS 重连后前端可经 GET /api/sessions/:id/subagents 恢复状态。 */
+  private trackSubagentRunEvent(event: AppEvent): void {
+    const sessionId = event.sessionId;
+    if (!sessionId) return;
+    if (event.type === "context.cleared" || event.type === "session.deleted") {
+      this.subagentRunIndex.delete(sessionId);
+      return;
+    }
+    if (event.type !== "subagent.started" && event.type !== "subagent.progress" && event.type !== "subagent.finished") return;
+    const payload = (event.payload && typeof event.payload === "object" ? event.payload : {}) as Record<string, unknown>;
+    const taskId = typeof payload.taskId === "string" ? payload.taskId : "";
+    if (!taskId) return;
+    let runs = this.subagentRunIndex.get(sessionId);
+    if (!runs) {
+      runs = new Map<string, SubagentRunSnapshot>();
+      this.subagentRunIndex.set(sessionId, runs);
+    }
+    const existing = runs.get(taskId);
+    const toolCallId = typeof payload.toolCallId === "string" && payload.toolCallId ? payload.toolCallId : existing?.toolCallId;
+    if (!toolCallId) return;
+    const swarmRaw = payload.swarm as { index?: unknown; total?: unknown } | undefined;
+    const swarm = swarmRaw && typeof swarmRaw.index === "number" && typeof swarmRaw.total === "number" && swarmRaw.total > 0
+      ? { index: swarmRaw.index, total: swarmRaw.total }
+      : existing?.swarm;
+    const payloadTools = Array.isArray(payload.toolsUsed)
+      ? payload.toolsUsed.filter((item): item is string => typeof item === "string")
+      : undefined;
+    const payloadTurns = typeof payload.turns === "number" && Number.isFinite(payload.turns) ? payload.turns : undefined;
+    let next: SubagentRunSnapshot;
+    if (event.type === "subagent.started") {
+      next = {
+        taskId,
+        toolCallId,
+        prompt: typeof payload.prompt === "string" ? payload.prompt : "",
+        ...(typeof payload.agent === "string" && payload.agent ? { agent: payload.agent } : {}),
+        ...(typeof payload.role === "string" && payload.role ? { role: payload.role } : {}),
+        ...(typeof payload.model === "string" && payload.model ? { model: payload.model } : {}),
+        ...(swarm ? { swarm } : {}),
+        status: "running",
+        turns: 0,
+        toolsUsed: [],
+      };
+    } else if (existing) {
+      next = {
+        ...existing,
+        ...(payload.agent !== undefined && typeof payload.agent === "string" && payload.agent ? { agent: payload.agent } : {}),
+        ...(payload.role !== undefined && typeof payload.role === "string" && payload.role ? { role: payload.role } : {}),
+        ...(payload.model !== undefined && typeof payload.model === "string" && payload.model ? { model: payload.model } : {}),
+        ...(swarm ? { swarm } : {}),
+        ...(payloadTurns !== undefined ? { turns: payloadTurns } : {}),
+        ...(payloadTools !== undefined ? { toolsUsed: payloadTools } : {}),
+        ...(event.type === "subagent.finished"
+          ? {
+              status: payload.status === "failed" ? "failed" as const : "done" as const,
+              ...(typeof payload.error === "string" && payload.error ? { error: payload.error } : {}),
+            }
+          : { status: existing.status }),
+      };
+    } else if (event.type === "subagent.finished") {
+      next = {
+        taskId,
+        toolCallId,
+        prompt: "",
+        ...(typeof payload.agent === "string" && payload.agent ? { agent: payload.agent } : {}),
+        ...(typeof payload.role === "string" && payload.role ? { role: payload.role } : {}),
+        ...(typeof payload.model === "string" && payload.model ? { model: payload.model } : {}),
+        ...(swarm ? { swarm } : {}),
+        status: payload.status === "failed" ? "failed" : "done",
+        turns: payloadTurns ?? 0,
+        toolsUsed: payloadTools ?? [],
+        ...(typeof payload.error === "string" && payload.error ? { error: payload.error } : {}),
+      };
+    } else {
+      return;
+    }
+    runs.set(taskId, next);
+    while (runs.size > SUBAGENT_RUN_INDEX_LIMIT) {
+      let victim: string | undefined;
+      for (const [id, run] of runs) {
+        if (run.status !== "running") { victim = id; break; }
+      }
+      if (victim === undefined) victim = runs.keys().next().value;
+      if (victim === undefined) break;
+      runs.delete(victim);
+    }
+  }
+
+  /** 列出会话最近的子代理运行快照（实时状态或刷新后的水合来源）。 */
+  listSubagentRuns(sessionId: string): SubagentRunSnapshot[] {
+    return [...(this.subagentRunIndex.get(sessionId)?.values() ?? [])];
   }
 
   setDefaultLanguage(language: string): void {
@@ -2979,7 +3095,7 @@ export class AgentRunner {
     if (active) {
       // A REST snapshot must never acknowledge a state that has not reached
       // durable storage yet. State writers are serialized per session.
-      await this.runWrites.get(sessionId);
+      await this.runWrites.get(sessionId)?.catch(() => undefined);
       return { ...active, ...(active.error ? { error: { ...active.error } } : {}) };
     }
     const store = new RunStore(this.sessions.contextRoot(sessionId));
@@ -4519,9 +4635,12 @@ export class AgentRunner {
         const cancel = () => { void this.core.cancelJob({ sessionId, jobId }).catch(() => undefined); };
         signal.addEventListener("abort", cancel, { once: true });
         try {
+          if (signal.aborted) { cancel(); signal.throwIfAborted(); }
           // jobControl 路径本身无 RPC 超时兜底：软超时由 settings.execTimeoutMs 提供（0 = 不限），轮询循环遇 timed_out 终止
           await this.core.startJob({ sessionId, jobId, kind: "exec", cmd, cwd: session.cwd, timeoutMs: this.execTimeoutMs(), ...coreExecShell(session.shellBackend ?? "default") });
           for (;;) {
+            // 取消后立即停轮询（abort 监听器已发 cancelJob），不再等到命令自然结束
+            signal.throwIfAborted();
             const page = await this.core.jobOutput({ sessionId, jobId, afterSeq, limit: 128 });
             for (const chunk of page.chunks) pushCappedOutput(acc, chunk);
             afterSeq = page.nextSeq;
@@ -4530,6 +4649,7 @@ export class AgentRunner {
               await new Promise<void>((resolve) => setTimeout(resolve, 50));
               continue;
             }
+            if (signal.aborted) signal.throwIfAborted();
             // Drain chunks produced between the last poll and terminal state.
             const tail = await this.core.jobOutput({ sessionId, jobId, afterSeq, limit: 128 });
             for (const chunk of tail.chunks) pushCappedOutput(acc, chunk);

@@ -134,7 +134,6 @@ export interface FsWriteBase64Request extends FsPathRequest { data: string; crea
 export interface FsEditRequest extends FsPathRequest { oldText: string; newText: string; replaceAll?: boolean }
 export interface FsSearchRequest extends FsPathRequest { pattern: string }
 export interface FsStatResult { type: "file" | "directory" | "other"; size: number; modifiedMs: number }
-export interface FsHashResult { sha256: string; size: number }
 /** fs.readBase64：size 为本次返回（base64 编码前）的字节数；文件超过 core 上限时只含前缀且 truncated 为 true。 */
 export interface FsReadBase64Result { base64: string; size: number; truncated: boolean }
 export interface FsStatManyRequest { sessionId: string; paths: string[] }
@@ -341,7 +340,6 @@ export interface CoreClientLike {
   editFile(request: FsEditRequest): Promise<{ matches: number }>;
   statFile(request: FsPathRequest): Promise<FsStatResult>;
   statFiles(request: FsStatManyRequest): Promise<FsStatManyResult>;
-  hashFile(request: FsPathRequest): Promise<FsHashResult>;
   scanFiles(request: FsScanRequest): Promise<FsScanResult>;
   watchFiles(request: FsWatchRequest): Promise<{ watchId: number }>;
   pollWatch(request: FsWatchPollRequest): Promise<FsWatchPollResult>;
@@ -607,7 +605,6 @@ export class CoreClient extends EventEmitter {
   editFile(request: FsEditRequest): Promise<{ matches: number }> { return this.call("fs.edit", request); }
   statFile(request: FsPathRequest): Promise<FsStatResult> { return this.call("fs.stat", request); }
   statFiles(request: FsStatManyRequest): Promise<FsStatManyResult> { return this.call("fs.statMany", request); }
-  hashFile(request: FsPathRequest): Promise<FsHashResult> { return this.call("fs.hash", request); }
   scanFiles(request: FsScanRequest): Promise<FsScanResult> { return this.call("fs.scan", request); }
   watchFiles(request: FsWatchRequest): Promise<{ watchId: number }> { return this.call("fs.watch", request); }
   pollWatch(request: FsWatchPollRequest): Promise<FsWatchPollResult> { return this.call("fs.watch.poll", request); }

@@ -14,6 +14,18 @@ function manualFrames() {
 const joined = (blocks: StreamBlock[], kind?: StreamBlock["kind"]): string =>
   blocks.filter((block) => !kind || block.kind === kind).map((block) => block.parts.join("")).join("");
 describe("createStreamBuffer", () => {
+  it("finish(sessionId) 只冲刷目标会话，其他会话仍按预算逐帧放出并保留待调度帧", () => {
+    const frames = manualFrames();
+    const buffer = createStreamBuffer(frames.env);
+    buffer.queueDelta("s1", "甲".repeat(10));
+    buffer.queueDelta("s2", "乙".repeat(10));
+    buffer.finish("s1");
+    expect(joined(buffer.blocksFor("s1"))).toBe("甲".repeat(10));
+    expect(buffer.blocksFor("s2")).toEqual([]);
+    expect(frames.pending()).toBe(1);
+    frames.runFrame();
+    expect(joined(buffer.blocksFor("s2"))).toHaveLength(3);
+  });
   it("同帧内多个 delta 合并为一次提交（同类并入同段）；跨帧追加到已提交之后；无内容会话共享空数组", () => {
     const frames = manualFrames();
     const buffer = createStreamBuffer(frames.env);

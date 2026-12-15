@@ -70,7 +70,8 @@ export function registerSystemRoutes(app: FastifyInstance, ctx: RouteContext): v
 
   // ---- 远程访问（局域网/移动端）：令牌状态与一键访问链接 ----
   // 路由挂在 /api/ 下，自动进入既有 token/TOTP 认证链；完整链接只发给已认证请求。
-  app.get("/api/remote-access", async () => {
+  app.get("/api/remote-access", async (_request, reply) => {
+    reply.header("Cache-Control", "no-store");
     const remote = dependencies.remoteAccess;
     return {
       host: remote?.host ?? listenHost,
@@ -82,6 +83,7 @@ export function registerSystemRoutes(app: FastifyInstance, ctx: RouteContext): v
     };
   });
   app.post("/api/remote-access/regenerate-token", async (_request, reply) => {
+    reply.header("Cache-Control", "no-store");
     const remote = dependencies.remoteAccess;
     if (!auth || !remote?.regenerate) {
       return reply.code(409).send({ error: "访问令牌由 OWC_ACCESS_TOKEN 环境变量显式配置，请在服务端环境中轮换" });

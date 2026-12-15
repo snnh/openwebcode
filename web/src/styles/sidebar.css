@@ -218,6 +218,8 @@
   cursor: pointer;
 }
 .session-group-toggle:hover { color: var(--text); background: var(--surface-hover); }
+.session-group-editing { cursor: default; }
+.session-group-editing:hover { color: var(--text-3); background: none; }
 .session-group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-600); }
 .session-group-count { flex: none; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .session-group-actions { display: inline-flex; align-items: center; gap: 2px; flex: none; opacity: 0; }

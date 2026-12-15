@@ -29,6 +29,8 @@ describe("全局权限设置", () => {
 
   it("保存时拒绝非法工具名与超长前缀；合法规则热生效", async () => {
     const settings = await load();
+    const cached = settings.effective();
+    expect(settings.effective()).toBe(cached);
     await expect(settings.update({ permissionGlobalRules: ["bad tool name"] })).rejects.toThrow(/工具名无效/);
     await expect(settings.update({ permissionGlobalRules: [`bash|${"x".repeat(513)}`] })).rejects.toThrow(/512/);
     await expect(settings.update({ permissionHighRiskTools: Array.from({ length: 33 }, (_, index) => `t${index}`) })).rejects.toThrow(/最多 32/);
@@ -43,5 +45,6 @@ describe("全局权限设置", () => {
       { tool: "web_search" },
     ]);
     expect(settings.effective().permissionHighRisk).toEqual({ commands: ["terraform apply"], tools: ["mcp__prod__deploy"] });
+    expect(settings.effective()).not.toBe(cached);
   });
 });

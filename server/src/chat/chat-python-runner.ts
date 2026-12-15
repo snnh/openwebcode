@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { rm, stat } from "node:fs/promises";
+import { realpath, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { ensureDirectoryInsideRoot, readdirInsideRoot, readBufferInsideRoot, writeFileInsideRoot } from "../fs-utils.js";
 import type { JobOutputRequest, JobOutputResult, JobStartRequest, JobStatus } from "../core-client.js";
@@ -134,16 +134,23 @@ function sandboxUnavailable(message: string): PythonExecResult {
   return { stdout: "", stderr: message, exitCode: 1, isolated: false, containment: "none" };
 }
 
-/** meta.cwd 覆盖：存在且为目录才采用，否则回落 sessionDir。 */
+/** meta.cwd 覆盖：解析为真实目录后采用（外部目录只读绑定），否则回落 sessionDir。 */
 async function resolveCwd(sessionDir: string, override: string | undefined): Promise<string> {
+  let root = sessionDir;
+  try {
+    root = await realpath(sessionDir);
+  } catch {
+    // sessionDir 缺失时保留原路径，后续创建/绑定会显式报错
+  }
   if (override) {
     try {
-      if ((await stat(override)).isDirectory()) return override;
+      const resolved = await realpath(override);
+      if ((await stat(resolved)).isDirectory()) return resolved;
     } catch {
       // 不存在/不可访问：回落 sessionDir
     }
   }
-  return sessionDir;
+  return root;
 }
 
 /**
@@ -204,9 +211,9 @@ function buildBwrapArgs(spec: BwrapSpec): string[] {
   }
   args.push("--ro-bind", spec.venvDir, spec.venvDir);
   args.push("--bind", spec.sessionDir, spec.sessionDir);
-  // meta.cwd 在会话目录之外时额外绑定，否则 bwrap 内不可见
+  // meta.cwd 在会话目录之外时只读绑定：可见可读但不可写，避免聊天沙盒写宿主任意目录
   if (spec.cwd !== spec.sessionDir && !spec.cwd.startsWith(spec.sessionDir + path.sep)) {
-    args.push("--bind", spec.cwd, spec.cwd);
+    args.push("--ro-bind", spec.cwd, spec.cwd);
   }
   args.push("--tmpfs", "/tmp");
   args.push("--chdir", spec.cwd);
@@ -350,7 +357,7 @@ async function runViaCore(
     cwd: sessionDir,
     sandbox: {
       enabled: true,
-      readRoots: [sessionDir, env.dir],
+      readRoots: cwd === sessionDir ? [sessionDir, env.dir] : [sessionDir, env.dir, cwd],
       writeRoots: [sessionDir],
       denyPaths: [],
       network: "allow",

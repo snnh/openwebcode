@@ -211,7 +211,16 @@
 
 .plan-timeline-task-create > .input:first-child { flex: 1 1 180px; min-width: 0; }
 .plan-timeline-task-create select.input { flex: 0 1 150px; min-width: 0; }
-.plan-timeline-weight-input { flex: 0 1 76px; width: 76px; }
+.plan-timeline-weight-input {
+  flex: 0 0 60px;
+  width: 60px;
+  min-width: 60px;
+  min-height: var(--control-h-sm);
+  padding: 4px 6px;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
 
 .plan-timeline-task-editor {
   display: flex;
@@ -832,6 +841,7 @@ html[data-motion="reduced"] .plan-timeline-spinner { animation: none; border-rig
 .plan-timeline-task-priority.priority-p1 { border-color: var(--amber-border); background: var(--amber-bg); color: var(--amber); }
 .plan-timeline-task-priority.priority-p2 { border-color: color-mix(in srgb, var(--accent) 26%, transparent); background: var(--accent-soft); color: var(--accent); }
 @media (hover: none) {
+  .plan-timeline-weight-input { min-height: var(--touch-h); }
   .plan-timeline-head-actions .btn.small,
   .plan-timeline-more > summary { min-height: 40px; min-width: 40px; }
   .plan-timeline-more > summary { width: 40px; }

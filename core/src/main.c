@@ -205,19 +205,17 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
     if (!target && (_setmode(_fileno(stdin),_O_BINARY)==-1 || _setmode(_fileno(stdout),_O_BINARY)==-1)) return 1;
 #endif
+    int exit_code=0;
     while(!rpc.shutting_down) {
         char *body=NULL; size_t length=0; int status=owc_rpc_read(&rpc,&body,&length);
         if(status==0) break;
         /* Malformed frame or an over-long header line (>1023 bytes, see
          * owc_rpc_read): a broken stream cannot be resynchronized safely, and
          * both transports here carry exactly one peer, so "disconnect" means
-         * exiting with 2 - the server observes core exit and respawns it. */
-        if(status<0) { fprintf(stderr,"owc-exec: invalid RPC frame\n"); free(body);
-#ifndef _WIN32
-            owc_platform_exec_terminate_all();
-            owc_pty_terminate_all();
-#endif
-            return 2; }
+         * exiting with 2 - the server observes core exit and respawns it.
+         * Fall through to the shared cleanup (session bind links / AppContainer
+         * grants must not leak just because the peer closed mid-frame). */
+        if(status<0) { fprintf(stderr,"owc-exec: invalid RPC frame\n"); free(body); exit_code=2; break; }
         (void)owc_rpc_dispatch(&rpc,body,length); free(body);
     }
 #ifndef _WIN32
@@ -230,5 +228,5 @@ int main(int argc, char **argv) {
 #ifdef _WIN32
     if (target) (void)WSACleanup();
 #endif
-    return 0;
+    return exit_code;
 }

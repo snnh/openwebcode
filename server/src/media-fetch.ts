@@ -8,6 +8,7 @@ import { fetchFollowingRedirects, readResponseLimited, withTimeout } from "./htt
 import { sniffMedia, type MediaKind } from "./media-sniff.js";
 import { getUserAgent } from "./user-agent.js";
 import { assertPublicHostname, assertSafeWebUrl, type LookupAll } from "./web-tools.js";
+import { safeFetch } from "./net-guard.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 /** 默认字节上限与 core fs.readBase64 一致（20 MiB）：视频上限即读取上限。 */
@@ -33,7 +34,7 @@ export async function fetchMedia(
   options: { timeoutMs?: number; maxBytes?: number; fetchImpl?: typeof fetch; lookupImpl?: LookupAll; signal?: AbortSignal } = {},
 ): Promise<FetchedMedia> {
   const requested = assertSafeWebUrl(value);
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const fetchImpl = options.fetchImpl ?? safeFetch;
   const lookup = options.lookupImpl;
   const signal = withTimeout(options.signal, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   // 每跳复验 SSRF 网关（含起始）：与 webFetch 同口径

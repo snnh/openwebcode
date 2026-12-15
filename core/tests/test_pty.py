@@ -161,6 +161,25 @@ def main():
 
             smoke_shell_roundtrip(proc, "pty", pty_id, "hi-pty-marker")
 
+            if os.name != "nt":
+                # PTY master fd 必须带 FD_CLOEXEC：新开的 pty 子进程 exec 后不得
+                # 继承既有 pty 的 master（否则可绕过 sessionId 归属读写别的终端）。
+                request(proc, 34, "pty.open", {"session": "pty", "cwd": cwd, "cols": 80, "rows": 24, "sandbox": False})
+                response, _ = collect_until_response(proc, 34)
+                assert "result" in response, response
+                probe_id = response["result"]["ptyId"]
+                pty_input(proc, "probe-fds", "pty", probe_id, "ls -l /proc/self/fd; echo probe-fds-end\n")
+                collected = b""
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline and b"probe-fds-end" not in collected:
+                    message, _ = wait_for_notification(proc, "pty.output", lambda p: p.get("ptyId") == probe_id, timeout=15)
+                    collected += base64.b64decode(message["params"]["data"])
+                assert b"probe-fds-end" in collected, collected
+                assert b"ptmx" not in collected, collected
+                request(proc, 35, "pty.close", {"ptyId": probe_id, "sessionId": "pty"})
+                response, _ = collect_until_response(proc, 35)
+                assert response.get("result", {}).get("ok") is True, response
+
             request(proc, 31, "pty.resize", {"ptyId": pty_id, "sessionId": "pty", "cols": 100, "rows": 30})
             response, _ = collect_until_response(proc, 31)
             assert response.get("result", {}).get("ok") is True, response

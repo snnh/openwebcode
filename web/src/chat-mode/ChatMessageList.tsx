@@ -31,6 +31,8 @@ export function ChatMessageList({ sessionId, reloadToken }: {
   /** 工具循环进行中：最近一个 tool_call 的名字（delta/done 时清空）。 */
   const [toolActivity, setToolActivity] = useState<string>();
   const [copiedId, setCopiedId] = useState<string>();
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current); }, []);
   const [following, setFollowing] = useState(true);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -196,7 +198,7 @@ export function ChatMessageList({ sessionId, reloadToken }: {
       if (settlingSessionsRef.current.has(sessionId)) return;
       settlingSessionsRef.current.add(sessionId);
       try {
-        streamBuffer.finish();
+        streamBuffer.finish(sessionId);
         // 历史替换成功后才清理流式层；失败时保留已流出的正文，避免完成后空白。
         if (await loadMessages(true)) streamBuffer.clear(sessionId);
       } finally {
@@ -326,7 +328,8 @@ export function ChatMessageList({ sessionId, reloadToken }: {
     void writeClipboard(text).then((ok) => {
       if (!ok) return;
       setCopiedId(message.id);
-      window.setTimeout(() => setCopiedId((current) => (current === message.id ? undefined : current)), 1500);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedId((current) => (current === message.id ? undefined : current)), 1500);
     });
   }, []);
 

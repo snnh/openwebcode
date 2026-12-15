@@ -3,7 +3,7 @@ import path from "node:path";
 import { writeUtf8Atomically } from "../atomic-file.js";
 import { getUserAgent } from "../user-agent.js";
 import { fetchFollowingRedirects, readJsonLimited, withTimeout } from "../http-utils.js";
-import { assertPublicHostname, assertSafeWebUrl, type LookupAll } from "../net-guard.js";
+import { assertPublicHostname, assertSafeWebUrl, safeFetch, type LookupAll } from "../net-guard.js";
 import { normalizeGeminiBaseURL } from "../providers/gemini-request.js";
 import { lookupModelMetadata, type ModelMetadata } from "./model-metadata.js";
 import {
@@ -323,11 +323,13 @@ export class ModelRegistry {
   /** get(id)（无 provider）的解析缓存：目录层变更时经 invalidateResolved() 清空。 */
   private resolvedById = new Map<string, ModelProfile>();
   private readonly fetchImpl: typeof fetch;
+  private readonly catalogFetchImpl: typeof fetch;
   private readonly timeoutMs: number;
   private readonly syncedSnapshotPath: string;
 
   private constructor(private readonly options: ModelRegistryOptions) {
     this.fetchImpl = options.fetchImpl ?? fetch;
+    this.catalogFetchImpl = options.fetchImpl ?? safeFetch;
     this.timeoutMs = options.timeoutMs ?? 10_000;
     this.syncedSnapshotPath = options.syncedSnapshotPath ?? path.join(path.dirname(options.snapshotPath), "models.synced.json");
   }
@@ -433,7 +435,7 @@ export class ModelRegistry {
       const timeoutMs = typeof opts.timeoutMs === "number" && Number.isFinite(opts.timeoutMs) && opts.timeoutMs > 0
         ? opts.timeoutMs
         : 15_000;
-      const body = await this.fetchRemoteCatalogJson(url, opts.fetchImpl ?? this.fetchImpl, timeoutMs);
+      const body = await this.fetchRemoteCatalogJson(url, opts.fetchImpl ?? this.catalogFetchImpl, timeoutMs);
       const document = normalizeSyncedDocument(body);
       const next = new Map(document.models.map((model) => [modelKey(model.provider, model.id), model]));
 

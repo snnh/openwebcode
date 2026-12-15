@@ -28,6 +28,8 @@ const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
 const MAX_TITLE = 120;
 const MAX_DESCRIPTION = 320;
 const MAX_CONTEXT_CHARS = 2_400;
+/** 进程内视图缓存上限（LRU）；超出只逐出缓存，磁盘 timeline.json 仍是事实源。 */
+const MAX_CACHED_VIEWS = 64;
 
 function emptyView(): TimelineView {
   return { version: 1, trees: [], updatedAt: EMPTY_VIEW_AT };
@@ -312,21 +314,35 @@ export class TimelineService {
     return readTimelineConfig(this.getRawConfig());
   }
 
+  /** 写入/触碰 LRU 缓存；超上限逐出最久未访问条目。 */
+  private remember(sessionId: string, view: TimelineView): void {
+    this.cache.delete(sessionId);
+    this.cache.set(sessionId, view);
+    while (this.cache.size > MAX_CACHED_VIEWS) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest === undefined) break;
+      this.cache.delete(oldest);
+    }
+  }
+
   private async load(sessionId: string): Promise<TimelineView> {
     const cached = this.cache.get(sessionId);
-    if (cached) return structuredClone(cached);
+    if (cached) {
+      this.remember(sessionId, cached);
+      return structuredClone(cached);
+    }
     const raw = await this.sessions.readTimeline(sessionId).catch(() => undefined);
     const view = normalizeView(raw);
     const maxTrees = this.config().maxTrees;
     if (view.trees.length > maxTrees) view.trees = view.trees.slice(-maxTrees);
-    this.cache.set(sessionId, view);
+    this.remember(sessionId, view);
     return structuredClone(view);
   }
 
   private async persist(sessionId: string, view: TimelineView): Promise<void> {
     view.updatedAt = new Date().toISOString();
     await this.sessions.writeTimeline(sessionId, view);
-    this.cache.set(sessionId, structuredClone(view));
+    this.remember(sessionId, structuredClone(view));
     this.publish(sessionId, view);
   }
 

@@ -216,6 +216,17 @@ int owc_pty_open(const owc_pty_options *options,
     }
     child = forkpty(&pty->master, NULL, NULL, &size);
     if (child < 0) { free(bwrap_argv); *system_error = (unsigned long)errno; goto cleanup; }
+    if (child > 0) {
+        pty->child = child;
+        track_child(child);
+        /* Master fd must not leak into any exec'd child: otherwise a sandboxed
+         * command can open /proc/self/fd/<n> and read/write another session's
+         * terminal (pty_owned checks sessionId only on RPC, not on the fd). */
+        if (fcntl(pty->master, F_SETFD, FD_CLOEXEC) < 0) {
+            *system_error = (unsigned long)errno;
+            goto cleanup;
+        }
+    }
     if (child == 0) {
         const char *shell = options->shell;
         const char *name;
@@ -276,8 +287,6 @@ int owc_pty_open(const owc_pty_options *options,
         execlp(shell, name, (char *)NULL);
         _exit(127);
     }
-    pty->child = child;
-    track_child(child);
     free(bwrap_argv);
     bwrap_argv = NULL;
     (void)close(sandbox_pipe[1]); sandbox_pipe[1] = -1;

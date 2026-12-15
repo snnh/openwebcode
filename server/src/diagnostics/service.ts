@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { writeUtf8Atomically } from "../atomic-file.js";
 import { isMissing } from "../fs-utils.js";
@@ -9,7 +9,7 @@ import type { SessionStore } from "../sessions/session-store.js";
 import type { ShellBackend } from "../sessions/types.js";
 import { coreExecShell } from "../agent/shell-detect.js";
 import { decodeProcessOutputChunks } from "../agent/output-decoder.js";
-import { DEFAULT_EXEC_TIMEOUT_MS } from "../exec-timeout.js";
+import { DEFAULT_EXEC_TIMEOUT_MS, MAX_COMMAND_OUTPUT_B64_CHARS } from "../exec-timeout.js";
 import { detectTestCommand } from "./detect.js";
 import { FALLBACK_TAIL_CHARS, fallbackDiagnosticSet, parseTestOutput } from "./parsers.js";
 import type { DiagnosticRun, DiagnosticSet } from "./types.js";
@@ -20,6 +20,8 @@ const MAX_FEEDBACK_FIELD_CHARS = 500;
 /** 连续相同失败签名提示阈值 */
 const REPEATED_SIGNATURE_HINT_THRESHOLD = 2;
 const POLL_INTERVAL_MS = 50;
+/** 每会话保留的诊断记录份数（不含 latest.json）：防止长会话反复 test_runner 撑爆磁盘。 */
+const MAX_DIAGNOSTIC_RECORDS = 20;
 
 /** 失败签名：failures 的 name+file+line 稳定哈希（顺序敏感，消息内容不参与）。 */
 function failureSignature(diagnostics: DiagnosticSet): string {
@@ -61,6 +63,7 @@ function buildAgentFeedback(record: DiagnosticRun): string {
   if (record.repeatedSignatureCount >= REPEATED_SIGNATURE_HINT_THRESHOLD) {
     lines.push(`提示：相同失败已连续出现 ${record.repeatedSignatureCount} 次，可考虑请用户介入（例如确认环境或需求），而不是继续重复同样的修复尝试。`);
   }
+  if (record.outputTruncated) lines.push("Test output exceeded the bridge buffer limit; parsing used the retained tail.");
   lines.push(`Full diagnostics artifact: sessions/${record.sessionId}/diagnostics/${record.runId}.json`);
   return lines.join("\n");
 }
@@ -109,6 +112,18 @@ export class DiagnosticsService {
     const startedAt = new Date().toISOString();
     const jobId = `test-${randomUUID()}`;
     const output: Array<{ stream: "stdout" | "stderr"; data: string; seq: number }> = [];
+    let outputChars = 0;
+    let outputTruncated = false;
+    const pushOutput = (chunks: Array<{ stream: "stdout" | "stderr"; data: string; seq: number }>): void => {
+      for (const chunk of chunks) {
+        output.push(chunk);
+        outputChars += chunk.data.length;
+        while (outputChars > MAX_COMMAND_OUTPUT_B64_CHARS && output.length > 1) {
+          outputChars -= output.shift()!.data.length;
+          outputTruncated = true;
+        }
+      }
+    };
     let afterSeq = 0;
     const cancel = () => { void this.core.cancelJob({ sessionId, jobId }).catch(() => undefined); };
     options.signal?.addEventListener("abort", cancel, { once: true });
@@ -118,16 +133,18 @@ export class DiagnosticsService {
       // 与 bash 工具同一路径：Core job 模型执行，继承会话权限沙盒；软超时共用 execTimeoutMs。
       await this.core.startJob({ sessionId, jobId, kind: "exec", cmd: detected.command, cwd, timeoutMs: this.getExecTimeoutMs(), ...coreExecShell(options.shellBackend ?? "default") });
       for (;;) {
-        const page = await this.core.jobOutput({ sessionId, jobId, afterSeq, limit: 256 });
-        output.push(...page.chunks);
+        const page = await this.core.jobOutput({ sessionId, jobId, afterSeq, limit: 128 });
+        pushOutput(page.chunks);
         afterSeq = page.nextSeq;
+        if (page.truncated) outputTruncated = true;
         const status = await this.core.jobStatus({ sessionId, jobId });
         if (status.state === "running") {
           await new Promise<void>((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
           continue;
         }
-        const tail = await this.core.jobOutput({ sessionId, jobId, afterSeq, limit: 256 });
-        output.push(...tail.chunks);
+        const tail = await this.core.jobOutput({ sessionId, jobId, afterSeq, limit: 128 });
+        pushOutput(tail.chunks);
+        if (tail.truncated) outputTruncated = true;
         if (options.signal?.aborted) options.signal.throwIfAborted();
         if (status.state === "cancelled" || status.state === "timed_out") {
           throw new Error(status.error ?? `Test job ${status.state}`);
@@ -169,6 +186,7 @@ export class DiagnosticsService {
       diagnostics,
       parseFallback,
       ...(outputTail !== undefined ? { outputTail } : {}),
+      ...(outputTruncated ? { outputTruncated: true } : {}),
       signature,
       repeatedSignatureCount,
     };
@@ -212,5 +230,23 @@ export class DiagnosticsService {
       writeUtf8Atomically(path.join(directory, `${record.runId}.json`), serialized),
       writeUtf8Atomically(this.latestPath(record.sessionId), serialized),
     ]);
+    await pruneDiagnosticRecords(directory).catch(() => undefined);
   }
+}
+
+async function pruneDiagnosticRecords(directory: string): Promise<void> {
+  const names = (await readdir(directory)).filter((name) => name.endsWith(".json") && name !== "latest.json");
+  if (names.length <= MAX_DIAGNOSTIC_RECORDS) return;
+  const entries = await Promise.all(names.map(async (name) => {
+    try {
+      return { name, mtimeMs: (await stat(path.join(directory, name))).mtimeMs };
+    } catch {
+      return undefined;
+    }
+  }));
+  const expired = entries
+    .filter((entry): entry is { name: string; mtimeMs: number } => entry !== undefined)
+    .sort((left, right) => left.mtimeMs - right.mtimeMs)
+    .slice(0, names.length - MAX_DIAGNOSTIC_RECORDS);
+  await Promise.all(expired.map((entry) => rm(path.join(directory, entry.name), { force: true }).catch(() => undefined)));
 }

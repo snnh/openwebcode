@@ -3,7 +3,7 @@ import { errorMessage } from "../error-utils.js";
 import type { HookPayload } from "../hooks.js";
 import { activePathMessages, isInjectionMessageId } from "../sessions/session-tree.js";
 import type { SessionStore } from "../sessions/session-store.js";
-import { MessageQueue, type QueueItem } from "./message-queue.js";
+import { MessageQueue, QueueLimitError, type QueueItem } from "./message-queue.js";
 import { ContextManager } from "../context/context-manager.js";
 import { pickSegmentBoundary } from "../context/context-ledger-ops.js";
 import { InteractionCoordinator, type InteractionKind, type InteractionRequest } from "./interaction-coordinator.js";
@@ -58,9 +58,7 @@ export class RunControl {
     if (!this.deps.running.has(sessionId)) throw new SteeringError("Session agent is not running", "not_running");
     if (this.deps.settling.has(sessionId)) throw new SteeringError("Session is settling; retry after it becomes idle", "not_running");
     if (content.length > MAX_STEERING_LENGTH) throw new SteeringError(`Steering message exceeds ${MAX_STEERING_LENGTH} characters`, "too_long");
-    const queuedItems = await this.messageQueue.list(sessionId, "steer");
-    if (queuedItems.filter((item) => item.status === "queued").length >= MAX_STEERING_ITEMS) throw new SteeringError("Steering queue is full", "full");
-    const queued = await this.messageQueue.enqueue(sessionId, "steer", content, requestId);
+    const queued = await this.queueWithLimit(sessionId, "steer", content, requestId, "Steering queue is full");
     const payload = { ...queued.item, position: queued.position, reused: queued.reused };
     this.deps.events.publish({ source: "agent", type: "queue.queued", sessionId, payload });
     this.deps.events.publish({ source: "agent", type: "steering.queued", sessionId, payload });
@@ -70,12 +68,27 @@ export class RunControl {
   async enqueueFollowUp(sessionId: string, content: string, requestId?: string): Promise<{ id: string; position: number; reused: boolean }> {
     if (!this.deps.running.has(sessionId)) throw new SteeringError("Session agent is not running", "not_running");
     if (content.length > MAX_STEERING_LENGTH) throw new SteeringError(`Follow-up message exceeds ${MAX_STEERING_LENGTH} characters`, "too_long");
-    const queuedItems = await this.messageQueue.list(sessionId, "follow_up");
-    if (queuedItems.filter((item) => item.status === "queued").length >= MAX_STEERING_ITEMS) throw new SteeringError("Follow-up queue is full", "full");
-    const queued = await this.messageQueue.enqueue(sessionId, "follow_up", content, requestId);
+    const queued = await this.queueWithLimit(sessionId, "follow_up", content, requestId, "Follow-up queue is full");
     const payload = { ...queued.item, position: queued.position, reused: queued.reused };
     this.deps.events.publish({ source: "agent", type: "queue.queued", sessionId, payload });
     return { id: queued.item.id, position: queued.position, reused: queued.reused };
+  }
+
+  /** 原子入队（上限判定与插入在同一 mutate 临界区，消除先 list 再 enqueue 的并发超限）。 */
+  private async queueWithLimit(
+    sessionId: string,
+    kind: "steer" | "follow_up",
+    content: string,
+    requestId: string | undefined,
+    fullMessage: string,
+    source?: "cron",
+  ): Promise<{ item: QueueItem; position: number; reused: boolean }> {
+    try {
+      return await this.messageQueue.enqueue(sessionId, kind, content, requestId, source, MAX_STEERING_ITEMS);
+    } catch (error) {
+      if (error instanceof QueueLimitError) throw new SteeringError(fullMessage, "full");
+      throw error;
+    }
   }
 
   /**
@@ -86,9 +99,7 @@ export class RunControl {
   async fireCronFollowUp(sessionId: string, content: string): Promise<{ id: string; position: number }> {
     if (content.length > MAX_STEERING_LENGTH) throw new SteeringError(`Cron prompt exceeds ${MAX_STEERING_LENGTH} characters`, "too_long");
     await this.recoverQueue(sessionId);
-    const queuedItems = await this.messageQueue.list(sessionId, "follow_up");
-    if (queuedItems.filter((item) => item.status === "queued").length >= MAX_STEERING_ITEMS) throw new SteeringError("Follow-up queue is full", "full");
-    const queued = await this.messageQueue.enqueue(sessionId, "follow_up", content, undefined, "cron");
+    const queued = await this.queueWithLimit(sessionId, "follow_up", content, undefined, "Follow-up queue is full", "cron");
     const payload = { ...queued.item, position: queued.position, reused: queued.reused };
     this.deps.events.publish({ source: "agent", type: "queue.queued", sessionId, payload });
     // 运行中/settling 由 run 收尾的 startFollowUp 兜底；全空闲时这里立即启动

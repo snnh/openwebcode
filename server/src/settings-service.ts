@@ -613,6 +613,8 @@ function sameSettingValue(left: unknown, right: unknown): boolean {
 export class SettingsService {
   private overrides: Record<string, SettingValue> = {};
   private deps: RuntimeDependencies | undefined;
+  /** effective() 快照缓存：设置不变时热路径复用同一对象，update 提交 overrides 后失效。 */
+  private cachedEffective: ServerConfig | undefined;
 
   private constructor(
     private readonly env: NodeJS.ProcessEnv,
@@ -701,6 +703,7 @@ export class SettingsService {
   }
 
   effective(): ServerConfig {
+    if (this.cachedEffective) return this.cachedEffective;
     const value = (key: string) => this.effectiveValue(FIELD_MAP.get(key)!);
     const exchangeRateUrl = value("exchangeRateUrl");
     const fixedUsdCnyRate = value("fixedUsdCnyRate");
@@ -743,7 +746,7 @@ export class SettingsService {
     const providerStreamIdleMs = value("providerStreamIdleMs");
     // userAgent 允许首尾空白由保存校验把关；此处再归一 trim 一次，防 env 直写携带空白进请求头
     const normalizedUserAgent = typeof userAgent === "string" ? userAgent.trim() : null;
-    return {
+    const config: ServerConfig = {
       host,
       port: value("port") as number,
       ...(listenerSecurity.accessToken ? { accessToken: listenerSecurity.accessToken } : {}),
@@ -859,6 +862,8 @@ export class SettingsService {
         }
         : {}),
     };
+    this.cachedEffective = config;
+    return config;
   }
 
   view(): SettingsView {
@@ -923,6 +928,7 @@ export class SettingsService {
     if (changed.length === 0) return this.view();
     this.validateProxyCombination(next);
     this.overrides = next;
+    this.cachedEffective = undefined;
     await this.persist();
     this.hotApply(changed);
     this.deps?.events.publish({

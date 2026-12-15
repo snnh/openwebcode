@@ -40,6 +40,9 @@ export async function readManifest(directory: string): Promise<ExtensionManifest
     for (const route of raw.routes) {
       if (!route || (route.method !== "GET" && route.method !== "POST" && route.method !== "DELETE")) throw new Error("manifest.routes method must be GET, POST or DELETE");
       if (typeof route.path !== "string" || !route.path.startsWith("/") || route.path.split("/").includes("..")) throw new Error("manifest.routes path must start with / and must not contain .. segments");
+      if (route.timeoutMs !== undefined && (typeof route.timeoutMs !== "number" || !Number.isSafeInteger(route.timeoutMs))) {
+        throw new Error("manifest.routes timeoutMs must be a safe integer");
+      }
     }
   }
   if (raw.configSchema !== undefined && (!raw.configSchema || typeof raw.configSchema !== "object" || Array.isArray(raw.configSchema))) throw new Error("manifest.configSchema must be an object");
@@ -54,7 +57,11 @@ export async function readManifest(directory: string): Promise<ExtensionManifest
     defaultEnabled: false,
     ...(raw.configSchema ? { configSchema: raw.configSchema } : {}),
     ...(raw.toolShaping ? { toolShaping: raw.toolShaping } : {}),
-    ...(raw.routes ? { routes: raw.routes.map((route): ExtensionRoute => ({ method: route.method, path: route.path })) } : {}),
+    ...(raw.routes ? { routes: raw.routes.map((route): ExtensionRoute => ({
+      method: route.method,
+      path: route.path,
+      ...(route.timeoutMs !== undefined ? { timeoutMs: route.timeoutMs } : {}),
+    })) } : {}),
   };
 }
 

@@ -251,7 +251,7 @@ export function BottomPanel({ sessionId, agentState, mobile = false }: BottomPan
       {bottomOpen && (
         <div className="panel-content" style={{ height }}>
           {/* 面板分块加载失败或面板内部抛错只影响面板区，不牵动整个工作台（切标签自动复位） */}
-          <ErrorBoundary label="面板" resetKey={tab}>
+          <ErrorBoundary label={t("面板", "Panel")} resetKey={tab}>
           <Suspense fallback={<div className="panel-loading">{t("加载中…", "Loading…")}</div>}>
           {tab === "context" && <ContextPanel sessionId={sessionId} running={running} />}
           {tab === "timeline" && <CheckpointsPanel sessionId={sessionId} running={running} />}

@@ -165,6 +165,8 @@ class Client implements McpClient {
     try {
       const response = await fetch(config.url, {
         method: "POST",
+        // 不自动跟随重定向：否则 302 可把 config.headers（Bearer 等）带到任意主机。
+        redirect: "manual",
         headers: {
           "content-type": "application/json",
           accept: "application/json, text/event-stream",
@@ -175,6 +177,10 @@ class Client implements McpClient {
         body: JSON.stringify(message),
         signal: withTimeout(undefined, this.timeoutMs),
       });
+      if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new Error(`MCP server ${this.serverName} returned redirect HTTP ${response.status}; configure the final endpoint URL instead`);
+      }
       const sessionHeader = response.headers.get("mcp-session-id");
       if (sessionHeader) this.sessionId = sessionHeader;
       if (message.id === undefined) return; // 通知：202/空响应属正常（会话 id 已在上方捕获）

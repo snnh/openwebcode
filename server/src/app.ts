@@ -108,6 +108,8 @@ export interface ServerDependencies {
   memoryBudget?: { state(): import("./memory-budget.js").MemoryBudgetState };
   /** 慢 WS 客户端背压阈值覆盖（测试用）；缺省用 ws-backpressure 的常量。 */
   wsBackpressureLimits?: Partial<WsBackpressureLimits>;
+  /** /api/events 并发连接上限；缺省 32。 */
+  wsMaxConnections?: number;
   /** 符号索引管理器（0.4.0 Phase 2）；未注入时 /api/workspaces/index/* 与 symbols 路由 501 */
   indexManager?: IndexManager;
   /** 诊断服务（0.4.0 Phase 3a）；未注入时 tests/diagnostics 路由 501 */
@@ -380,6 +382,7 @@ export async function buildServer(dependencies: ServerDependencies): Promise<Fas
   const clients = new Set<{ send(data: string): void; close(code?: number, reason?: string): void; readonly readyState: number; readonly bufferedAmount: number; pendingSends: number; sessionId?: string }>();
   // 慢客户端背压阈值：字节与消息数双上限（0.4.x §5.1），可用依赖覆盖便于测试。
   const wsLimits: WsBackpressureLimits = { ...DEFAULT_WS_BACKPRESSURE_LIMITS, ...dependencies.wsBackpressureLimits };
+  const wsMaxConnections = Math.max(1, dependencies.wsMaxConnections ?? 32);
   let slowClientDisconnects = 0;
   let failedClientSends = 0;  // 已向 core 配置过 sandbox 的会话，避免文件浏览每次重配与 agent 运行竞态
   const configuredSessions = new Set<string>();
@@ -618,23 +621,16 @@ export async function buildServer(dependencies: ServerDependencies): Promise<Fas
       socket.close(1008, "Unauthorized origin or token");
       return;
     }
+    if (clients.size >= wsMaxConnections) {
+      socket.close(1013, "Too many connections");
+      return;
+    }
     const parsedAfter = Number(request.query.after ?? 0);
     const after = Number.isSafeInteger(parsedAfter) && parsedAfter >= 0 ? parsedAfter : 0;
     const sessionId = request.query.sessionId;
+    // 先取回放：replaySerialized 可能同步冲刷挂起的 delta 并发布事件；此时新客户端尚未加入
+    // clients，避免既收到实时 fan-out 又在回放里收到同一条事件造成重复。
     const replay = events.replaySerialized(after, sessionId);
-    if (replay.requiresResync) {
-      socket.send(JSON.stringify({
-        source: "server",
-        type: "resync.required",
-        seq: replay.latestSeq,
-        createdAt: new Date().toISOString(),
-        ...(sessionId ? { sessionId, sessionSeq: replay.latestSeq } : {}),
-        payload: { after, latestSeq: replay.latestSeq },
-      }));
-    } else {
-      // 复用 EventBus 发布时算好的预序列化串，回放不再逐条 JSON.stringify
-      for (const serialized of replay.serialized) socket.send(serialized);
-    }
     const client = {
       get readyState(): number { return socket.readyState; },
       get bufferedAmount(): number { return socket.bufferedAmount; },
@@ -653,9 +649,22 @@ export async function buildServer(dependencies: ServerDependencies): Promise<Fas
       close: (code?: number, reason?: string) => socket.close(code, reason),
       ...(sessionId ? { sessionId } : {}),
     };
+    if (replay.requiresResync) {
+      client.send(JSON.stringify({
+        source: "server",
+        type: "resync.required",
+        seq: replay.latestSeq,
+        createdAt: new Date().toISOString(),
+        ...(sessionId ? { sessionId, sessionSeq: replay.latestSeq } : {}),
+        payload: { after, latestSeq: replay.latestSeq },
+      }));
+    } else {
+      // 复用 EventBus 发布时算好的预序列化串，回放不再逐条 JSON.stringify；同样走 client.send 计入背压
+      for (const serialized of replay.serialized) client.send(serialized);
+    }
     clients.add(client);
-    socket.send(JSON.stringify({ source: "server", type: "connected", seq: replay.latestSeq, createdAt: new Date().toISOString(), ...(sessionId ? { sessionId, sessionSeq: replay.latestSeq } : {}), payload: { latestSeq: replay.latestSeq } }));
     socket.on("close", () => clients.delete(client));
+    client.send(JSON.stringify({ source: "server", type: "connected", seq: replay.latestSeq, createdAt: new Date().toISOString(), ...(sessionId ? { sessionId, sessionSeq: replay.latestSeq } : {}), payload: { latestSeq: replay.latestSeq } }));
   });
 
   registerEvalRoutes(app, ctx);
@@ -675,9 +684,10 @@ export async function buildServer(dependencies: ServerDependencies): Promise<Fas
     return reply.code(404).send({ error: "Not found" });
   });
 
-  app.setErrorHandler((error, _request, reply) => {
+  app.setErrorHandler((error, request, reply) => {
     const normalized = error instanceof Error ? error : new Error(String(error));
     let code = 500;
+    let exposeMessage = true;
     if (normalized instanceof CoreRpcError) {
       if (normalized.code === -32602 || normalized.code === -32600) code = 400;
       else if (normalized.code === -32003) code = 404;
@@ -688,6 +698,21 @@ export async function buildServer(dependencies: ServerDependencies): Promise<Fas
       code = 400;
     } else if ("code" in normalized && normalized.code === "FST_ERR_VALIDATION") {
       code = 400;
+    } else {
+      const statusCode = "statusCode" in normalized && typeof normalized.statusCode === "number"
+        ? normalized.statusCode
+        : undefined;
+      if (statusCode !== undefined && statusCode >= 400 && statusCode < 500) {
+        code = statusCode;
+      } else {
+        // 未知 5xx 可能带宿主绝对路径/内部实现细节：只记日志，响应脱敏。
+        code = statusCode !== undefined && statusCode >= 500 && statusCode < 600 ? statusCode : 500;
+        exposeMessage = false;
+      }
+    }
+    if (!exposeMessage) {
+      request.log.error({ err: normalized }, "Unhandled request error");
+      return reply.code(code).send({ error: "Internal server error" });
     }
     reply.code(code).send({ error: normalized.message });
   });

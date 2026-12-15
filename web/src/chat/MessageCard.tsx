@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState, type ReactElement } from "react";
 import { api } from "../lib/api";
 import { writeClipboard } from "../lib/clipboard";
-import { groupContentBlocks } from "../lib/content-groups";
+import { contentGroupKey, groupContentBlocks } from "../lib/content-groups";
 import { formatToolContent } from "../lib/tool-format";
 import { formatDateTime, formatTime } from "../lib/format";
 import { toolResultOf } from "../lib/shell-messages";
@@ -165,6 +165,7 @@ function MessageCard({ message, turn, toolIndex, liveSubagents, shellCmd }: Mess
   const articleRef = useRef<HTMLElement>(null);
   const [copied, setCopied] = useState(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current); }, []);
   const [lensBusy, setLensBusy] = useState(false);
   const [translation, setTranslation] = useState<string>();
   const [explanation, setExplanation] = useState<{ selection: string; text: string }>();
@@ -309,8 +310,8 @@ function MessageCard({ message, turn, toolIndex, liveSubagents, shellCmd }: Mess
     <article className={`message ${message.role} turn-${turn % 2 === 0 ? "even" : "odd"}`} ref={articleRef} data-message-id={message.id}>
       {message.role !== "user" && metaLabel}
       {groupContentBlocks(content).map((group, index) => group.kind === "tool-group"
-        ? <ToolCallListGroup key={index} calls={groupCallsFromBlocks(group.blocks, toolIndex, running)} />
-        : <ContentBlock key={index} block={group.block} toolIndex={toolIndex} liveSubagents={liveSubagents} />)}
+        ? <ToolCallListGroup key={contentGroupKey(group, index)} calls={groupCallsFromBlocks(group.blocks, toolIndex, running)} />
+        : <ContentBlock key={contentGroupKey(group, index)} block={group.block} toolIndex={toolIndex} liveSubagents={liveSubagents} />)}
       {translation && <details className="content-lens-result" open><summary>{t("译文", "Translation")}</summary><Markdown>{translation}</Markdown></details>}
       {explanation && <details className="content-lens-result" open><summary>{t("解析：", "Explanation: ")}{explanation.selection}</summary><Markdown>{explanation.text}</Markdown></details>}
       {shellCmd !== undefined && (

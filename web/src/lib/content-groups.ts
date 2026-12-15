@@ -45,3 +45,20 @@ export function groupContentBlocks(blocks: MessageContent[]): ContentGroup[] {
   flush();
   return groups;
 }
+
+/** 内容块的稳定 React key：优先使用块自身 id/引用，避免列表结构变化时按 index 串位。 */
+export function contentBlockKey(block: MessageContent, index: number): string {
+  if (block.type === "tool_call" && block.id) return `tool_call:${block.id}`;
+  if (block.type === "tool_result" && block.toolCallId) return `tool_result:${block.toolCallId}`;
+  if (block.type === "image" || block.type === "video" || block.type === "audio") {
+    if (block.ref) return `${block.type}:${block.ref}`;
+    return `${block.type}:${index}`;
+  }
+  if (block.type === "web_search_call" && block.signature) return `web_search:${block.signature}`;
+  return `${block.type}:${index}`;
+}
+
+/** 分组项的稳定 key（tool-group 取首条工具调用 id）。 */
+export function contentGroupKey(group: ContentGroup, index: number): string {
+  return group.kind === "tool-group" ? `tool-group:${group.blocks[0]?.id ?? index}` : contentBlockKey(group.block, index);
+}

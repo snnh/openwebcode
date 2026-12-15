@@ -10,7 +10,7 @@ import type { SessionStore } from "../sessions/session-store.js";
 import type { ShellBackend } from "../sessions/types.js";
 import { coreExecShell } from "../agent/shell-detect.js";
 import { decodeProcessOutputChunks } from "../agent/output-decoder.js";
-import { DEFAULT_EXEC_TIMEOUT_MS } from "../exec-timeout.js";
+import { DEFAULT_EXEC_TIMEOUT_MS, MAX_COMMAND_OUTPUT_B64_CHARS } from "../exec-timeout.js";
 import type {
   GitCommitInput,
   GitCommitResult,
@@ -235,10 +235,22 @@ export class ScmService {
     args: string[],
     cwd: string,
     context: { sessionId: string; shellBackend: ShellBackend; signal?: AbortSignal },
-  ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  ): Promise<{ stdout: string; stderr: string; exitCode: number; truncated?: boolean }> {
     const cmd = ["git", ...args.map(quoteArg)].join(" ");
     const jobId = `git-${randomUUID()}`;
     const output: Array<{ stream: "stdout" | "stderr"; data: string; seq: number }> = [];
+    let outputChars = 0;
+    let outputTruncated = false;
+    const pushOutput = (chunks: Array<{ stream: "stdout" | "stderr"; data: string; seq: number }>): void => {
+      for (const chunk of chunks) {
+        output.push(chunk);
+        outputChars += chunk.data.length;
+        while (outputChars > MAX_COMMAND_OUTPUT_B64_CHARS && output.length > 1) {
+          outputChars -= output.shift()!.data.length;
+          outputTruncated = true;
+        }
+      }
+    };
     let afterSeq = 0;
     const cancel = () => { void this.core.cancelJob({ sessionId: context.sessionId, jobId }).catch(() => undefined); };
     context.signal?.addEventListener("abort", cancel, { once: true });
@@ -246,7 +258,8 @@ export class ScmService {
       await this.core.startJob({ sessionId: context.sessionId, jobId, kind: "exec", cmd, cwd, timeoutMs: this.options.execTimeoutMs?.() ?? DEFAULT_EXEC_TIMEOUT_MS, ...coreExecShell(context.shellBackend) });
       for (;;) {
         const page = await this.core.jobOutput({ sessionId: context.sessionId, jobId, afterSeq, limit: 128 });
-        output.push(...page.chunks);
+        pushOutput(page.chunks);
+        if (page.truncated) outputTruncated = true;
         afterSeq = page.nextSeq;
         const status = await this.core.jobStatus({ sessionId: context.sessionId, jobId });
         if (status.state === "running") {
@@ -254,7 +267,8 @@ export class ScmService {
           continue;
         }
         const tail = await this.core.jobOutput({ sessionId: context.sessionId, jobId, afterSeq, limit: 128 });
-        output.push(...tail.chunks);
+        pushOutput(tail.chunks);
+        if (tail.truncated) outputTruncated = true;
         if (status.state === "cancelled" || status.state === "timed_out") {
           throw new Error(status.error ?? `git job ${status.state}`);
         }
@@ -262,7 +276,7 @@ export class ScmService {
         const decoded = decodeProcessOutputChunks(output);
         const stdout = decoded.filter((chunk) => chunk.stream === "stdout").map((chunk) => chunk.data).join("");
         const stderr = decoded.filter((chunk) => chunk.stream === "stderr").map((chunk) => chunk.data).join("");
-        return { stdout, stderr, exitCode: status.exitCode ?? 1 };
+        return { stdout, stderr, exitCode: status.exitCode ?? 1, ...(outputTruncated ? { truncated: true } : {}) };
       }
     } finally {
       context.signal?.removeEventListener("abort", cancel);
@@ -270,7 +284,7 @@ export class ScmService {
   }
 
   /** 会话级执行封装：默认 Core job 路径带 sessionId/shellBackend；注入 exec 时直连（测试）。 */
-  private async git(sessionId: string, cwd: string, args: string[], context: { shellBackend?: ShellBackend; signal?: AbortSignal } = {}): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+  private async git(sessionId: string, cwd: string, args: string[], context: { shellBackend?: ShellBackend; signal?: AbortSignal } = {}): Promise<{ stdout: string; stderr: string; exitCode: number; truncated?: boolean }> {
     if (this.options.exec) return this.options.exec(args, cwd);
     return this.runGitViaCore(args, cwd, { sessionId, shellBackend: context.shellBackend ?? "default", ...(context.signal ? { signal: context.signal } : {}) });
   }
@@ -300,7 +314,8 @@ export class ScmService {
         }
         throw new Error(`git status failed: ${result.stderr.trim() || `exit ${result.exitCode}`}`);
       }
-      return { isRepo: true, ...parseStatusPorcelainZ(result.stdout) } satisfies GitStatusResult;
+      const parsed = parseStatusPorcelainZ(result.stdout);
+      return { isRepo: true, ...parsed, truncated: parsed.truncated || result.truncated === true } satisfies GitStatusResult;
     });
   }
 
@@ -322,7 +337,7 @@ export class ScmService {
       const full = await this.git(sessionId, cwd, diffArgs, context);
       if (full.exitCode !== 0) throw new Error(`git diff failed: ${full.stderr.trim() || `exit ${full.exitCode}`}`);
       const totalBytes = Buffer.byteLength(full.stdout, "utf8");
-      if (totalBytes <= MAX_INLINE_DIFF_BYTES) {
+      if (!full.truncated && totalBytes <= MAX_INLINE_DIFF_BYTES) {
         return { isRepo: true, stat: stat.stdout, diff: full.stdout, totalBytes, truncated: false } satisfies GitDiffResult;
       }
       // 大 diff：只给 stat + 摘要，完整 diff 落 sessions artifact（read_artifact 可续读）

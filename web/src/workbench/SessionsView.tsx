@@ -560,20 +560,27 @@ export function SessionsView({ sessions, currentId, agentStates: agentStatesProp
     </div>
   );
 
-  const renderGroup = (key: string, header: ReactElement, items: Session[], options: { archived?: boolean; name?: string } = {}): ReactElement => {
+  const renderGroup = (key: string, header: ReactElement, items: Session[], options: { archived?: boolean; name?: string; editing?: boolean } = {}): ReactElement => {
     const isCollapsed = collapsed.has(key);
     return (
       <section className="session-group" data-collapsed={isCollapsed ? "true" : undefined} key={key}>
         <header className="session-group-header">
-          <button
-            type="button"
-            className="session-group-toggle"
-            aria-expanded={!isCollapsed}
-            onClick={() => toggleCollapsed(key)}
-          >
-            <Icon name={isCollapsed ? "chevron-right" : "chevron-down"} size={12} />
-            {header}
-          </button>
+          {options.editing ? (
+            <div className="session-group-toggle session-group-editing">
+              <Icon name={isCollapsed ? "chevron-right" : "chevron-down"} size={12} />
+              {header}
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="session-group-toggle"
+              aria-expanded={!isCollapsed}
+              onClick={() => toggleCollapsed(key)}
+            >
+              <Icon name={isCollapsed ? "chevron-right" : "chevron-down"} size={12} />
+              {header}
+            </button>
+          )}
           {!multiSelect && options.name && (
             <span className="session-group-actions">
               <button
@@ -737,7 +744,11 @@ export function SessionsView({ sessions, currentId, agentStates: agentStatesProp
                 onChange={(event) => setGroupDraft(event.target.value)}
                 onBlur={() => renameGroup(group.name, groupDraft)}
                 onKeyDown={(event) => {
-                  if (event.key === "Enter") renameGroup(group.name, groupDraft);
+                  if (event.key === "Enter") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    renameGroup(group.name, groupDraft);
+                  }
                   if (event.key === "Escape") {
                     event.preventDefault();
                     event.stopPropagation();
@@ -753,7 +764,7 @@ export function SessionsView({ sessions, currentId, agentStates: agentStatesProp
             )}
           </>,
           group.sessions,
-          { name: group.name },
+          { name: group.name, editing: renamingGroup === group.name },
         ))}
 
         {ungrouped.length > 0 && renderGroup(

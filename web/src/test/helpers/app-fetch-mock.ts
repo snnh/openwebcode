@@ -29,6 +29,7 @@ export function installAppFetchMock(options: AppFetchMockOptions = {}): void {
     if (url.endsWith("/api/providers")) return json([session.provider]);
     if (url.endsWith("/api/sandbox/capabilities")) return json({ platform: "win32", appcontainer: true, jobobject: true, off: true, wsb: { available: false, reason: "测试环境" }, bindLink: { available: false, reason: "测试环境" } });
     if (url.includes(`/api/sessions/${session.id}/permissions`)) return json([]);
+    if (url.endsWith(`/api/sessions/${session.id}/subagents`)) return json({ runs: [] });
     if (url.match(new RegExp(`/api/sessions/${session.id}(\\?.*)?$`))) return json(session);
     return json({ error: "not mocked" }, 404);
   });

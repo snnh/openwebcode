@@ -216,6 +216,7 @@ export async function runSubAgent(options: SubAgentOptions): Promise<SubAgentRes
   // 不再每轮整份 JSON 原子重写（长任务原为 O(n²) 字节 I/O）；终态写一份完整快照并删 journal。
   // 读取方（路由）合并 snapshot + journal；截断/半行崩溃记录由合并函数容忍。
   const transcriptDir = path.join(options.contextRoot, "subagents");
+  activeTranscriptsOps.add(transcriptDir, taskId);
   const { snapshotPath, journalPath } = subagentTranscriptPaths(options.contextRoot, taskId);
   let journalReady = false;
   let persistedMessageCount = 0;
@@ -350,13 +351,38 @@ export async function runSubAgent(options: SubAgentOptions): Promise<SubAgentRes
     throw error;
   } finally {
     await finalizeTranscript(finalStatus, finalError);
+    activeTranscriptsOps.delete(transcriptDir, taskId);
     // 转录是运行期视图：终态后只保留最近若干份，防长会话反复委派撑爆 subagents/。
     await pruneSubagentTranscripts(transcriptDir).catch(() => undefined);
   }
 }
 
-/** 每会话保留的子代理转录份数（按 mtime 保留最新；运行中的文件 mtime 最新，不会被删）。 */
+/** 每会话保留的子代理转录份数（按 mtime 保留最新；运行中的任务另有 active 集合兜底保护）。 */
 const SUBAGENT_TRANSCRIPT_LIMIT = 50;
+
+/**
+ * 本进程仍在运行的子代理 taskId（按转录目录分组）。running 阶段只追加 journal、
+ * 不更新 snapshot mtime；若只按 snapshot mtime 淘汰，长跑子代理会被同批完成的兄弟删除。
+ */
+const activeTranscripts = new Map<string, Map<string, number>>();
+const activeTranscriptsOps = {
+  add(directory: string, taskId: string): void {
+    const tasks = activeTranscripts.get(directory) ?? new Map<string, number>();
+    tasks.set(taskId, (tasks.get(taskId) ?? 0) + 1);
+    activeTranscripts.set(directory, tasks);
+  },
+  delete(directory: string, taskId: string): void {
+    const tasks = activeTranscripts.get(directory);
+    if (!tasks) return;
+    const remaining = (tasks.get(taskId) ?? 0) - 1;
+    if (remaining > 0) tasks.set(taskId, remaining);
+    else tasks.delete(taskId);
+    if (tasks.size === 0) activeTranscripts.delete(directory);
+  },
+  has(directory: string, taskId: string): boolean {
+    return activeTranscripts.get(directory)?.has(taskId) === true;
+  },
+};
 
 async function pruneSubagentTranscripts(directory: string): Promise<void> {
   let names: string[];
@@ -375,7 +401,13 @@ async function pruneSubagentTranscripts(directory: string): Promise<void> {
   const entries = await Promise.all(files.map(async (name) => {
     try {
       const info = await stat(path.join(directory, name));
-      return { name, mtimeMs: info.mtimeMs };
+      const journalName = name.replace(/\.json$/, ".journal.jsonl");
+      let mtimeMs = info.mtimeMs;
+      try {
+        const journalInfo = await stat(path.join(directory, journalName));
+        mtimeMs = Math.max(mtimeMs, journalInfo.mtimeMs);
+      } catch { /* 无 journal（尚未产出增量） */ }
+      return { name, mtimeMs };
     } catch {
       return undefined;
     }
@@ -384,10 +416,14 @@ async function pruneSubagentTranscripts(directory: string): Promise<void> {
     .filter((entry): entry is { name: string; mtimeMs: number } => entry !== undefined)
     .sort((left, right) => left.mtimeMs - right.mtimeMs)
     .slice(0, files.length - SUBAGENT_TRANSCRIPT_LIMIT);
-  await Promise.all(expired.flatMap((entry) => [
-    rm(path.join(directory, entry.name), { force: true }).catch(() => undefined),
-    rm(path.join(directory, entry.name.replace(/\.json$/, ".journal.jsonl")), { force: true }).catch(() => undefined),
-  ]));
+  for (const entry of expired) {
+    const taskId = entry.name.replace(/\.json$/, "");
+    if (activeTranscriptsOps.has(directory, taskId)) continue;
+    await Promise.all([
+      rm(path.join(directory, entry.name), { force: true }).catch(() => undefined),
+      rm(path.join(directory, entry.name.replace(/\.json$/, ".journal.jsonl")), { force: true }).catch(() => undefined),
+    ]);
+  }
 }
 
 /** swarm 成员系统提示段：成员表（含分工）+ 自身位置/档位 + 协作引导。 */

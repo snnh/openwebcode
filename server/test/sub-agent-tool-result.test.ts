@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, readdir, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { runSubAgent } from "../src/agent/sub-agent.js";
@@ -182,5 +182,69 @@ describe("子代理工具循环", () => {
     const files = await readdir(directory);
     expect(files).toHaveLength(50);
     expect(files).toContain("task-prune.json");
+  });
+});
+
+describe("子代理转录清理保护运行中任务", () => {
+  it("运行中的旧快照不会被同批完成的子代理 prune 删除", async () => {
+    const root = await tempRoot("owc-subagent-prune-active-");
+    const directory = path.join(root, "subagents");
+    await mkdir(directory, { recursive: true });
+    for (let index = 0; index < 50; index += 1) {
+      const file = path.join(directory, `old-${index}.json`);
+      await writeFile(file, "{}\n", "utf8");
+      await utimes(file, new Date(0), new Date(0));
+    }
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const blockingProvider: Provider = {
+      name: "blocking",
+      async *streamChat() {
+        entered.resolve();
+        await release.promise;
+        yield { type: "text_delta", text: "完成" };
+        yield { type: "done", stopReason: "end_turn" };
+      },
+    };
+    const running = runSubAgent({
+      provider: blockingProvider,
+      model: "test-model",
+      prompt: "长跑任务",
+      toolNames: [],
+      agentKind: "explore",
+      core: makeFakeCore(),
+      sessionId: "session-prune-active",
+      cwd: root,
+      contextRoot: root,
+      signal: new AbortController().signal,
+      taskId: "task-running-active",
+    });
+    await entered.promise;
+    // 模拟长跑：snapshot mtime 被压到最旧（running 阶段只追加 journal，不刷新 snapshot）
+    const runningSnapshot = path.join(directory, "task-running-active.json");
+    await utimes(runningSnapshot, new Date(0), new Date(0));
+    const finisher: Provider = {
+      name: "finisher",
+      async *streamChat() {
+        yield { type: "text_delta", text: "完成" };
+        yield { type: "done", stopReason: "end_turn" };
+      },
+    };
+    await runSubAgent({
+      provider: finisher,
+      model: "test-model",
+      prompt: "短任务",
+      toolNames: [],
+      agentKind: "explore",
+      core: makeFakeCore(),
+      sessionId: "session-prune-active",
+      cwd: root,
+      contextRoot: root,
+      signal: new AbortController().signal,
+      taskId: "task-finisher",
+    });
+    await expect(stat(runningSnapshot)).resolves.toBeDefined();
+    release.resolve();
+    await running;
   });
 });

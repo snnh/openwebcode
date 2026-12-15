@@ -123,6 +123,7 @@ describe("SessionsView 列表与选中", () => {
     renderView([session("a", { title: "甲", group: "前端" }), session("b", { title: "乙", group: "前端" })]);
     fireEvent.click(screen.getByRole("button", { name: "重命名分组 前端" }));
     const rename = screen.getByRole("textbox", { name: "重命名分组" });
+    expect(rename.closest("button")).toBeNull();
     fireEvent.change(rename, { target: { value: "客户端" } }); fireEvent.keyDown(rename, { key: "Enter" });
     await waitFor(() => expect(patch).toHaveBeenCalledWith("a", { group: "客户端" }));
     cleanup();

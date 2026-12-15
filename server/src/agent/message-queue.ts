@@ -5,7 +5,7 @@ import { writeUtf8Atomically } from "../atomic-file.js";
 import { isMissing } from "../fs-utils.js";
 import { serializeByKey } from "../sessions/store-utils.js";
 
-type QueueKind = "steer" | "follow_up";
+export type QueueKind = "steer" | "follow_up";
 /**
  * 队列项生命周期不变量：queued → consuming → applied；consuming 失败时 requeue 回 queued；
  * queued 可被 cancel 成 cancelled。consuming 必须由 apply/requeue 结算，进程重启后没有
@@ -32,6 +32,15 @@ interface QueueDocument {
   items: QueueItem[];
 }
 
+
+/** 队列达到上限：在 mutate 的串行临界区里抛出，避免先查后插的并发超限。 */
+export class QueueLimitError extends Error {
+  constructor(readonly kind: QueueKind, readonly limit: number) {
+    super(`${kind} queue is full (limit ${limit})`);
+    this.name = "QueueLimitError";
+  }
+}
+
 /** 每个会话保留的已结算条目上限：运行队列只展示 queued，历史条目仅用于审计。 */
 const MAX_TERMINAL_ITEMS = 100;
 
@@ -42,7 +51,7 @@ export class MessageQueue {
 
   constructor(private readonly contextRoot: (sessionId: string) => string) {}
 
-  async enqueue(sessionId: string, kind: QueueKind, content: string, requestId?: string, source?: "cron"): Promise<{ item: QueueItem; position: number; reused: boolean }> {
+  async enqueue(sessionId: string, kind: QueueKind, content: string, requestId?: string, source?: "cron", maxQueued?: number): Promise<{ item: QueueItem; position: number; reused: boolean }> {
     return this.mutate(sessionId, (items) => {
       // 幂等复用只匹配仍在队列里（queued/consuming）的项：已 cancelled/applied 的终结项
       // 不能再复用，否则接口返回 200 但没有任何条目入队，消息被静默丢弃。
@@ -52,6 +61,9 @@ export class MessageQueue {
       if (existing) {
         const queuedIndex = items.filter((entry) => entry.kind === kind && entry.status === "queued").findIndex((entry) => entry.id === existing.id);
         return { item: clone(existing), position: Math.max(1, queuedIndex + 1), reused: true };
+      }
+      if (maxQueued !== undefined && items.filter((entry) => entry.kind === kind && entry.status === "queued").length >= maxQueued) {
+        throw new QueueLimitError(kind, maxQueued);
       }
       const now = new Date().toISOString();
       const item: QueueItem = { id: randomUUID(), sessionId, kind, content, status: "queued", createdAt: now, updatedAt: now, ...(requestId ? { requestId } : {}), ...(source ? { source } : {}) };

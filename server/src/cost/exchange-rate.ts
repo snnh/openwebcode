@@ -3,7 +3,7 @@ import path from "node:path";
 import { writeUtf8Atomically } from "../atomic-file.js";
 import { isMissing } from "../fs-utils.js";
 import { fetchFollowingRedirects, readJsonLimited, withTimeout } from "../http-utils.js";
-import { assertPublicHostname, assertSafeWebUrl, type LookupAll } from "../net-guard.js";
+import { assertPublicHostname, assertSafeWebUrl, safeFetch, type LookupAll } from "../net-guard.js";
 import { getUserAgent } from "../user-agent.js";
 
 const RATE_SCALE = 1_000_000n;
@@ -37,7 +37,7 @@ export class HttpExchangeRateProvider implements ExchangeRateProvider {
   private readonly lookupImpl: LookupAll | undefined;
 
   constructor(private readonly url: string, options: { fetchImpl?: typeof fetch; lookupImpl?: LookupAll } = {}) {
-    this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.fetchImpl = options.fetchImpl ?? safeFetch;
     this.lookupImpl = options.lookupImpl;
   }
 

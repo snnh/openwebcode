@@ -14,7 +14,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import type { CoreClientLike, IndexExtractEntry, IndexExtractSummary, IndexExtractSymbol, IndexScanEntry, IndexScanSummary } from "../core-client.js";
+import type { CoreClientLike, FsStatManyResult, IndexExtractEntry, IndexExtractSummary, IndexExtractSymbol, IndexScanEntry, IndexScanSummary } from "../core-client.js";
 import type { EventBus } from "../events/event-bus.js";
 import { diffManifest } from "./manifest.js";
 import {
@@ -117,12 +117,35 @@ const SEARCH_LIMIT_DEFAULT = 50;
 const SEARCH_LIMIT_MAX = 200;
 /** watch 定向刷新的脏路径上限：超出即降级全量重建（批量检出/构建产物风暴防护）。 */
 const MAX_WATCH_DIRTY_PATHS = 2_000;
+/** 与 core rpc.c 的 fs.watch.poll / fs.statMany 上限对齐，避免 -32602 让 watch 持续失败。 */
+const MAX_CORE_WATCH_EVENTS = 128;
+const MAX_CORE_STAT_PATHS = 128;
+const MAX_CORE_STAT_TOTAL_BYTES = 256 * 1024;
 
 /** watch 脏路径的排除判定：与 core index.scan 的 DEFAULT_EXCLUDES 同族（任一路径段命中即排除；支持尾部 * 通配）。 */
 function isExcludedPath(relativePath: string): boolean {
   return relativePath.split("/").some((segment) =>
     DEFAULT_EXCLUDES.some((pattern) =>
       pattern.endsWith("*") ? segment.startsWith(pattern.slice(0, -1)) : segment === pattern));
+}
+
+/** 按 core fs.statMany 的条数/总字节预算切片，避免批量脏路径一次请求被 -32602 拒绝。 */
+function chunkStatPaths(paths: string[]): string[][] {
+  const chunks: string[][] = [];
+  let current: string[] = [];
+  let bytes = 0;
+  for (const p of paths) {
+    const size = Buffer.byteLength(p, "utf8");
+    if (current.length >= MAX_CORE_STAT_PATHS || (current.length > 0 && bytes + size > MAX_CORE_STAT_TOTAL_BYTES)) {
+      chunks.push(current);
+      current = [];
+      bytes = 0;
+    }
+    current.push(p);
+    bytes += size;
+  }
+  if (current.length > 0) chunks.push(current);
+  return chunks;
 }
 
 interface WorkspaceState {
@@ -141,6 +164,8 @@ interface WorkspaceState {
   /** 开出该监听的会话 id（core 的 fs.watch.cancel 要求归属会话一致） */
   watchSessionId?: string | undefined;
   watchTimer?: NodeJS.Timeout | undefined;
+  /** core 繁忙时 pollWatch 可能慢于轮询间隔：重入保护避免 RPC 在 stdio 队列叠加。 */
+  watchPolling?: boolean | undefined;
   refreshTimer?: NodeJS.Timeout | undefined;
   /** watch 事件累积的脏相对路径（undefined = 未累积）；超限/溢出时转 watchOverflow 走全量重建。 */
   watchDirty?: Set<string> | undefined;
@@ -685,9 +710,10 @@ export class IndexManager {
   }
 
   private async pollWatch(ws: WorkspaceState, sessionId: string): Promise<void> {
-    if (ws.watchId === undefined) return;
+    if (ws.watchId === undefined || ws.watchPolling) return;
+    ws.watchPolling = true;
     try {
-      const result = await this.core.pollWatch({ sessionId, watchId: ws.watchId, limit: 500 });
+      const result = await this.core.pollWatch({ sessionId, watchId: ws.watchId, limit: MAX_CORE_WATCH_EVENTS });
       if (result.events.length === 0 && !result.overflow) return;
       // 累积脏路径供定向增量刷新；溢出（事件丢失）或脏集超限则降级为全量重建
       if (result.overflow) {
@@ -706,12 +732,18 @@ export class IndexManager {
       }
       this.markStale(ws, "watch", sessionId);
     } catch {
-      // watch 中途失败（core 重启等）：转降级模式
+      // watch 中途失败（core 重启等）：转降级模式，并释放 core 侧 watch 槽位（否则重复 ensureWatch 会耗尽 maxWatches）
+      const watchId = ws.watchId;
       if (ws.watchTimer) clearInterval(ws.watchTimer);
       ws.watchTimer = undefined;
       ws.watchId = undefined;
       ws.watchMode = "fallback";
+      if (watchId !== undefined) {
+        void Promise.resolve().then(() => this.core.cancelWatch?.({ sessionId, watchId })).catch(() => undefined);
+      }
       this.publish(sessionId, ws);
+    } finally {
+      ws.watchPolling = false;
     }
   }
 
@@ -741,6 +773,16 @@ export class IndexManager {
     await this.rebuild(sessionId, ws.cwd);
   }
 
+  /** 分批 stat：core fs.statMany 单次最多 128 条、总路径字节 ≤256KiB。 */
+  private async statFilesBatched(sessionId: string, paths: string[]): Promise<FsStatManyResult> {
+    const entries: FsStatManyResult["entries"] = [];
+    for (const chunk of chunkStatPaths(paths)) {
+      const result = await this.core.statFiles({ sessionId, paths: chunk });
+      entries.push(...result.entries);
+    }
+    return { entries };
+  }
+
   /**
    * watch 定向增量刷新：只对事件涉及的路径 stat + 符号重提取，不再全盘 walk。
    * 文件系统仍是真相：stat 缺失/非文件视为删除；size+modifiedMs 任一变化视为修改
@@ -764,7 +806,7 @@ export class IndexManager {
       return;
     }
     try {
-      const stat = await this.core.statFiles({ sessionId, paths: relevant });
+      const stat = await this.statFilesBatched(sessionId, relevant);
       const byPath = new Map(stat.entries.map((entry) => [entry.path, entry]));
       const deleted: string[] = [];
       const upsert: IndexScanEntry[] = [];
@@ -884,7 +926,7 @@ export class IndexManager {
       index += 1;
     }
     try {
-      const result = await this.core.statFiles({ sessionId, paths: sample });
+      const result = await this.statFilesBatched(sessionId, sample);
       const byPath = new Map(result.entries.map((entry) => [entry.path, entry]));
       for (const filePath of sample) {
         const current = byPath.get(filePath);

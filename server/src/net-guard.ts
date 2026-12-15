@@ -6,8 +6,10 @@
  * 从 web-tools.ts 抽出：同步类入口（settings 里的远程目录 URL）也要同一套策略，
  * 不该为了一个 20 行检查把 web_fetch 的整条 provider 依赖拖进来。
  */
+import { lookup as dnsLookupCallback } from "node:dns";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { fetch as undiciFetch, getGlobalDispatcher, interceptors, type Dispatcher } from "undici";
 
 function parseIpv4(hostname: string): [number, number, number, number] | undefined {
   const octets = hostname.split(".").map(Number);
@@ -135,3 +137,64 @@ export async function assertPublicHostname(url: URL, lookup: LookupAll = default
   }
 }
 
+/** 把已解析地址按与字面量相同的块表校验；混入任何非公网地址都整体拒绝。 */
+function isBlockedAddress(address: string): boolean {
+  const kind = isIP(address);
+  return (kind === 4 && blockedIpv4(address)) || (kind === 6 && blockedIpv6(address));
+}
+
+/**
+ * DNS 固定（连接层校验）后的出站 fetch：undici dns 拦截器缓存校验通过的解析结果，
+ * 并让实际 TCP 连接使用该结果，消除「校验后再次解析」的 DNS 重绑定 TOCTOU。
+ * 默认全局 dispatcher（出站代理）与此 agent 二选一：需要 SSRF 保护的公开 URL 用本函数，
+ * 用户显式配置的本机/局域网服务仍走 globalThis.fetch。
+ */
+const dnsGuard = interceptors.dns({
+  lookup(origin, options, callback) {
+    const hostname = origin.hostname.replace(/^\[|\]$/g, "").toLowerCase().replace(/\.$/, "");
+    const literal = isIP(hostname);
+    if (literal) {
+      if (isBlockedAddress(hostname)) {
+        callback(Object.assign(new Error("Local or private network URLs are not allowed"), { code: "EACCES" }), []);
+        return;
+      }
+      callback(null, [{ address: hostname, family: literal as 4 | 6, ttl: 60_000 }]);
+      return;
+    }
+    dnsLookupCallback(hostname, { all: true, family: options.family ?? 0, order: "ipv4first" }, (error, addresses) => {
+      if (error) {
+        callback(error, []);
+        return;
+      }
+      const records = addresses.map((entry) => ({
+        address: entry.address,
+        family: entry.family as 4 | 6,
+        ttl: 60_000,
+      }));
+      if (records.length === 0 || records.some((entry) => isBlockedAddress(entry.address))) {
+        callback(Object.assign(new Error("Local or private network URLs are not allowed"), { code: "EACCES" }), []);
+        return;
+      }
+      callback(null, records);
+    });
+  },
+});
+
+// 按当前全局 dispatcher（含出站代理与热切换）缓存已组合 DNS 拦截器的包装器，
+// 既保留代理路由，又让 TCP 连接使用校验通过的解析结果。
+const guardedDispatchers = new WeakMap<Dispatcher, Dispatcher>();
+function safeDispatcher(): Dispatcher {
+  const base = getGlobalDispatcher();
+  let guarded = guardedDispatchers.get(base);
+  if (!guarded) {
+    guarded = base.compose(dnsGuard);
+    guardedDispatchers.set(base, guarded);
+  }
+  return guarded;
+}
+
+/** 带 SSRF DNS 固定校验的 fetch；调用方仍应先做 assertSafeWebUrl（字面量层）。 */
+export const safeFetch = ((input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+  const requestInit = { ...(init ?? {}), dispatcher: safeDispatcher() } as unknown as Parameters<typeof undiciFetch>[1];
+  return undiciFetch(input as unknown as Parameters<typeof undiciFetch>[0], requestInit) as unknown as Promise<Response>;
+}) as typeof fetch;

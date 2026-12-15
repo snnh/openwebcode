@@ -4,6 +4,7 @@ import { lstat, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises
 import path from "node:path";
 import type { CoreClientLike } from "../core-client.js";
 import { errorMessage } from "../error-utils.js";
+import { minimalChildEnv } from "../mcp/client.js";
 import { collectJobJsonLines } from "../rpc/job-collect.js";
 import { readCheckpoints, truncateLines, writeCheckpoints, type Checkpoint, type SnapshotBackend } from "./backend.js";
 import { captureDenyFiles, denyPathInsideWorkspace, restoreDenyFiles } from "./deny-preserve.js";
@@ -301,20 +302,31 @@ export class GitShadowSnapshots implements SnapshotBackend {
     commit = false,
     options: { input?: string; maxStdoutBytes?: number } = {},
   ): Promise<string> {
-    const command = args[0] === "init" || args[0] === "--version" ? args : ["--git-dir", this.gitDir, "--work-tree", this.workspace, ...args];
+    // 影子仓库操作固定禁用的仓库可控钩子/监控：只信任影子仓库自身配置，
+    // 全局/系统 git 配置与 work-tree 的 .git 配置都不能影响自动快照。
+    const safetyConfig = ["-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false", "-c", `core.hooksPath=${path.join(this.gitDir, "no-hooks")}`];
+    const command = args[0] === "init" || args[0] === "--version" ? args : ["--git-dir", this.gitDir, "--work-tree", this.workspace, ...safetyConfig, ...args];
     return new Promise((resolve, reject) => {
       const child = spawn("git", command, {
         cwd: this.workspace,
         windowsHide: true,
-        env: commit
-          ? {
-              ...process.env,
-              GIT_AUTHOR_NAME: "OpenWebCode",
-              GIT_AUTHOR_EMAIL: "openwebcode@localhost",
-              GIT_COMMITTER_NAME: "OpenWebCode",
-              GIT_COMMITTER_EMAIL: "openwebcode@localhost",
-            }
-          : process.env,
+        env: {
+          ...minimalChildEnv(),
+          // 最小环境：不继承 server 的 token/API key；同时屏蔽全局/系统 git 配置，
+          // 防止用户的 fsmonitor/filter/credential 配置被仓库内容利用执行任意程序。
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: process.platform === "win32" ? "NUL" : "/dev/null",
+          GIT_TERMINAL_PROMPT: "0",
+          GIT_ASKPASS: "",
+          ...(commit
+            ? {
+                GIT_AUTHOR_NAME: "OpenWebCode",
+                GIT_AUTHOR_EMAIL: "openwebcode@localhost",
+                GIT_COMMITTER_NAME: "OpenWebCode",
+                GIT_COMMITTER_EMAIL: "openwebcode@localhost",
+              }
+            : {}),
+        },
       });
       const stdout: Buffer[] = [];
       const stderr: Buffer[] = [];

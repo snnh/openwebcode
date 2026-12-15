@@ -7,7 +7,7 @@ import { AnimatePresence } from "motion/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import type { SessionDetail } from "../lib/contracts";
-import { qk, useModelsQuery, useProvidersQuery, useServerSettingsQuery, useSessionQuery, useSessionsQuery, useUpdateCheckQuery } from "./queries";
+import { qk, useModelsQuery, useProvidersQuery, useServerSettingsQuery, useSessionQuery, useSessionsQuery, useUpdateCheckQuery, useSubagentRunsQuery } from "./queries";
 import { useStore } from "./store";
 import { ui, uiStore } from "./ui-store";
 import { router, useRoute } from "./router";
@@ -107,6 +107,26 @@ export function App(): ReactElement {
   const terminalTabs = useTerminalTabs();
   // 编辑器/diff 的 plan 只读门禁需要当前会话 agentMode（与 ChatView 共享同一查询缓存，不额外发请求）
   const currentDetail = useSessionQuery(sessionId);
+  // 子代理运行快照水合：刷新/重连/resync 后恢复运行中条目并补建主区标签（不抢焦点）
+  const subagentRunsQuery = useSubagentRunsQuery(sessionId);
+  const openSubagentTabFromStarted = subagentTabs.openFromStarted;
+  useEffect(() => {
+    if (!sessionId || !subagentRunsQuery.data) return;
+    const runs = subagentRunsQuery.data.runs;
+    live.hydrateSubagentRuns(sessionId, runs);
+    for (const run of runs) {
+      if (run.status !== "running") continue;
+      openSubagentTabFromStarted(sessionId, {
+        toolCallId: run.toolCallId,
+        taskId: run.taskId,
+        prompt: run.prompt,
+        ...(run.agent ? { agent: run.agent } : {}),
+        ...(run.role ? { role: run.role } : {}),
+        ...(run.model ? { model: run.model } : {}),
+        ...(run.swarm ? { swarm: run.swarm } : {}),
+      });
+    }
+  }, [sessionId, subagentRunsQuery.data, openSubagentTabFromStarted]);
   // 主区辅助视图（编辑器分栏 / diff / 代码浮层，三者互斥）
   const aux = useAuxViews();
   // EditorPane/DiffPane 的 actionsRef 形状为 { current }：包一层指向 aux-views 的动作面单例
@@ -303,13 +323,15 @@ export function App(): ReactElement {
     }
     sessionMeta.removeSession(id);
     live.removeSession(id);
+    queryClient.removeQueries({ queryKey: qk.subagentRuns(id) });
     subagentTabs.removeSession(id);
     terminalTabs.removeSession(id);
     chatMode.removeSession(id);
     clearComposerState(id);
     streamBuffer.discard(id);
     clearOlderMessages(id);
-  }, [subagentTabs, terminalTabs]);
+  }, [queryClient, subagentTabs, terminalTabs]);
+  const dismissNotice = useCallback((): void => ui.setNotice(undefined), []);
   const deletedSessionHandlerRef = useRef<(id: string) => void>(() => undefined);
 
   // WS 事件流 + 路由接线（t 经 ref 取最新，语言切换后通知文案跟随）
@@ -522,7 +544,7 @@ export function App(): ReactElement {
         onConfirm={confirmDelete}
       />
       <AnimatePresence>
-        {notice && <Toast key="notice" notice={notice} onDismiss={() => ui.setNotice(undefined)} />}
+        {notice && <Toast key="notice" notice={notice} onDismiss={dismissNotice} />}
       </AnimatePresence>
       {/* 只读代码浮层（Quick Open 打开；与编辑器/diff 互斥由 aux-views 保证） */}
       {aux.codeOverlay && sessionId && (

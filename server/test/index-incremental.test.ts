@@ -8,6 +8,7 @@ import { tempRoot } from "./helpers/temp-roots.js";
 /** 索引编排的假 core：文件表/符号表内存模拟，job 输出一次性回吐 JSONL。 */
 class FakeCore {
   scanCalls = 0;
+  statCalls = 0;
   files = new Map<string, { size: number; modifiedMs: number }>();
   symbols = new Map<string, IndexExtractSymbol[]>();
   watchEvents: Array<{ path: string; kind: string }> = [];
@@ -34,16 +35,22 @@ class FakeCore {
     return { chunks: [{ seq: 1, stream: "stdout", data: Buffer.from(data, "utf8").toString("base64") }], nextSeq: 2, truncated: false };
   }
 
-  /** overflow 是一次性信号（core 上报后自清）：持续上报会让去抖永久滑动；events 取出即清空。 */
-  async pollWatch(): Promise<unknown> {
+  /** overflow 是一次性信号（core 上报后自清）：持续上报会让去抖永久滑动；events 按 core limit 分批取出。 */
+  async pollWatch({ limit = 128 }: { limit?: number } = {}): Promise<unknown> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 128) throw new Error("fs.watch.poll limit must be an integer from 1 to 128");
     const overflow = this.overflow;
     this.overflow = false;
-    const events = this.watchEvents;
-    this.watchEvents = [];
+    const events = this.watchEvents.slice(0, limit);
+    this.watchEvents = this.watchEvents.slice(events.length);
     return { events, overflow };
   }
 
+  async cancelWatch(): Promise<unknown> { return { ok: true }; }
+
   async statFiles({ paths }: { paths: string[] }): Promise<unknown> {
+    this.statCalls += 1;
+    const bytes = paths.reduce((sum, p) => sum + Buffer.byteLength(p, "utf8"), 0);
+    if (paths.length < 1 || paths.length > 128 || bytes > 256 * 1024) throw new Error("fs.statMany paths exceed core budget");
     return { entries: paths.filter((p) => this.files.has(p)).map((p) => ({ path: p, type: "file", ...this.files.get(p)! })) };
   }
 }
@@ -80,6 +87,26 @@ describe("IndexManager watch 定向增量刷新（P7）", () => {
       await vi.waitFor(async () => expect(await manager.status("s1", cwd)).toMatchObject({ status: "fresh", files: 1 }), { timeout: 3_000 });
       expect(core.scanCalls).toBe(1);
       expect(await manager.searchSymbols(cwd, "alpha")).toHaveLength(0);
+    } finally { manager.stop(); }
+  }, 20_000);
+
+  it("watch 批量事件超过 128 条时分批 stat（遵守 core 上限）并全部更新", async () => {
+    const seed: Array<[string, IndexExtractSymbol[]]> = Array.from({ length: 140 }, (_, index) => [`f${index}.ts`, [symbol(`old${index}`)]]);
+    const { cwd, core, manager } = await fixture(seed);
+    try {
+      await manager.rebuild("s1", cwd);
+      await vi.waitFor(() => expect(core.scanCalls).toBe(1), { timeout: 3_000 });
+      for (let index = 0; index < 140; index += 1) {
+        core.files.set(`f${index}.ts`, { size: 20, modifiedMs: 2000 });
+        core.symbols.set(`f${index}.ts`, [symbol(`new${index}`)]);
+        core.watchEvents.push({ path: `f${index}.ts`, kind: "changed" });
+      }
+      await vi.waitFor(async () => {
+        expect((await manager.searchSymbols(cwd, "new139")).some((hit) => hit.name === "new139" && hit.path === "f139.ts")).toBe(true);
+        expect((await manager.searchSymbols(cwd, "new0")).some((hit) => hit.name === "new0" && hit.path === "f0.ts")).toBe(true);
+      }, { timeout: 5_000 });
+      expect(core.scanCalls).toBe(1);
+      expect(core.statCalls).toBeGreaterThanOrEqual(2);
     } finally { manager.stop(); }
   }, 20_000);
 

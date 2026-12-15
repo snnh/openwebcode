@@ -54,3 +54,28 @@ describe("子代理运行生命周期（新批次清旧批 / clear 清空）", (
     expect(liveStore.get().syntheses.s1).toBeUndefined();
   });
 });
+
+describe("hydrateSubagentRuns 水合", () => {
+  it("补齐缺失运行、终态优先于 running、字段取更完整值，并跳过隐藏条目", () => {
+    liveStore.set({
+      subagents: { s1: { t1: run("t1", "call-1", "running", { turns: 1, toolsUsed: ["read"] }) } },
+      hiddenSubagents: { s1: { t2: true } },
+      spawnedThisRun: {},
+    });
+    live.hydrateSubagentRuns("s1", [
+      run("t1", "call-1", "done", { turns: 2, toolsUsed: ["read", "grep"], agent: "explore" }),
+      run("t2", "call-2", "running"),
+      run("t3", "call-3", "running", { model: "cheap-model", swarm: { index: 1, total: 2 } }),
+      run("t4", "call-4", "failed", { error: "boom" }),
+    ]);
+    let state = liveStore.get().subagents.s1!;
+    expect(state.t1).toMatchObject({ status: "done", turns: 2, toolsUsed: ["read", "grep"], agent: "explore" });
+    expect(state.t2).toBeUndefined();
+    expect(state.t3).toMatchObject({ status: "running", model: "cheap-model", swarm: { index: 1, total: 2 } });
+    expect(state.t4).toMatchObject({ status: "failed", error: "boom" });
+    // 服务端滞后的 running 快照不得把客户端已收到的终态回退；turns 取较大值
+    live.hydrateSubagentRuns("s1", [run("t4", "call-4", "running", { turns: 9 })]);
+    state = liveStore.get().subagents.s1!;
+    expect(state.t4).toMatchObject({ status: "failed", turns: 9, error: "boom" });
+  });
+});

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { Icon } from "../components/Icon";
@@ -13,7 +13,7 @@ import { qk, useContextViewQuery, useExtensionsQuery, useModelsQuery, useServerS
 import { ui } from "../app/ui-store";
 import { live } from "../app/live-store";
 import { useI18n } from "../i18n";
-import { messageSummary } from "./context-entry-summary";
+import { buildMessageSummaries } from "./context-entry-summary";
 import { ContextSaverSections } from "./ContextSaverSections";
 
 /** 按段 token 归因（§4.4）：展示本次上下文构建各段占用与构建耗时。 */
@@ -357,13 +357,27 @@ export function ContextPanel({ sessionId, running }: {
   const watermark = useStore(sessionStore, (state) => (sessionId ? state.watermarks[sessionId] : undefined));
   const latestUsage = useStore(sessionStore, (state) => (sessionId ? state.usages[sessionId] : undefined));
   const previousUsage = useStore(sessionStore, (state) => (sessionId ? state.previousUsages[sessionId] : undefined));
+  const messageSummaries = useMemo(
+    () => buildMessageSummaries(session.data?.messages, t),
+    [session.data?.messages, t],
+  );
 
   if (!sessionId) return <div className="inspector-body"><div className="panel-state"><span className="panel-state-icon"><Icon name="layers" size={18} /></span><p className="panel-state-title">{t("选择会话以查看上下文", "Select a session to view context")}</p><p className="panel-state-desc">{t("打开一个会话后，这里会显示窗口水位、token 用量与成本明细。", "Open a session to see window usage, token counts, and cost details.")}</p></div></div>;
   if (context.isPending) return <div className="inspector-body"><div className="panel-state" role="status"><span className="panel-state-loading"><span className="panel-state-spinner" aria-hidden />{t("加载中…", "Loading…")}</span></div></div>;
-  if (context.isError || !context.data) return <div className="inspector-body"><div className="panel-state"><span className="panel-state-icon"><Icon name="layers" size={18} /></span><p className="panel-state-title">{t("暂无用量数据", "No usage data available")}</p></div></div>;
+  if (context.isError) return (
+    <div className="inspector-body">
+      <div className="panel-state" role="alert">
+        <span className="panel-state-icon"><Icon name="layers" size={18} /></span>
+        <p className="panel-state-title">{t("上下文数据加载失败", "Could not load context data")}</p>
+        <p className="panel-state-desc">{context.error instanceof Error ? context.error.message : ""}</p>
+        <button type="button" className="btn small" onClick={() => void context.refetch()}>{t("重试", "Retry")}</button>
+      </div>
+    </div>
+  );
+  if (!context.data) return <div className="inspector-body"><div className="panel-state"><span className="panel-state-icon"><Icon name="layers" size={18} /></span><p className="panel-state-title">{t("暂无用量数据", "No usage data available")}</p></div></div>;
 
   const detail = session.data;
-  const summarize = (messageId: string): string => messageSummary(detail?.messages, messageId, t);
+  const summarize = (messageId: string): string => messageSummaries.get(messageId) ?? messageId;
   const { usage, cost } = context.data.ledger;
   const model = models.data?.find((item) => item.id === detail?.model && item.provider === detail?.provider);
   // 实时水位优先；默认时由 REST stats + 模型档案播种（窗口未知则只展示 tokens，不显示百分比）
@@ -414,7 +428,7 @@ export function ContextPanel({ sessionId, running }: {
       {context.data.stats && <SegmentStats stats={context.data.stats} />}
       <CompactionSection sessionId={sessionId} running={running} context={context.data} />
       <BudgetSection sessionId={sessionId} running={running} context={context.data} />
-      {saverEnabled && <ContextSaverSections sessionId={sessionId} running={running} context={context.data} messages={detail?.messages} />}
+      {saverEnabled && <ContextSaverSections sessionId={sessionId} running={running} context={context.data} messages={detail?.messages} messageSummaries={messageSummaries} />}
     </div>
   );
 }

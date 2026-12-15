@@ -2,13 +2,15 @@
  * 子代理内部消息流：把 subagent 转录按主对话的阅读形态渲染成
  * 「任务 → 子代理正文/思考 → 工具调用 → 工具结果 → …」。
  *
- * 转录由 server 在每轮 provider 调用结束、每批工具结束后原子重写；
- * 运行中按固定间隔拉取，终态自动停止，因此刷新页面/重连后也能从转录恢复。
+ * 转录由 server 在每轮 provider 调用结束、每批工具结束后重写；
+ * 运行中由 subagent.progress 事件实时失效重取，并以 5s 间隔兜底（事件缺失/断连），
+ * 终态自动停止，因此刷新页面/重连后也能从转录恢复。
  */
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { writeClipboard } from "../lib/clipboard";
+import { contentBlockKey } from "../lib/content-groups";
 import type { ChatMessage, LiveSubagentRun, MessageContent } from "../lib/contracts";
 import { formatTime } from "../lib/format";
 import { summarizeToolInput } from "../lib/tool-format";
@@ -129,14 +131,14 @@ function ThreadMessage({ message, agent }: { message: ChatMessage; agent: string
   return (
     <article className={`message ${message.role} subagent-thread-message`} data-role={message.role}>
       {message.role !== "user" && meta}
-      {message.content.map((block, index) => <ThreadBlock key={index} block={block} />)}
+      {message.content.map((block, index) => <ThreadBlock key={contentBlockKey(block, index)} block={block} />)}
       {message.role === "user" && meta}
     </article>
   );
 }
 
 /**
- * 运行中的子代理消息流：初次打开即读转录，运行中每 1.2s 刷新；
+ * 运行中的子代理消息流：初次打开即读转录，运行中由进度事件触发刷新（5s 轮询兜底）；
  * 用户向上翻阅时暂停自动跟随，回到底部后恢复。
  */
 export function SubagentThread({ sessionId, run }: { sessionId: string; run: LiveSubagentRun }): ReactElement {
@@ -144,13 +146,15 @@ export function SubagentThread({ sessionId, run }: { sessionId: string; run: Liv
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const [copied, setCopied] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current); }, []);
   const transcript = useQuery({
     queryKey: ["subagent-transcript", sessionId, run.taskId],
     queryFn: () => api.subagentTranscript(sessionId, run.taskId),
     retry: false,
     staleTime: 0,
     gcTime: 60_000,
-    refetchInterval: run.status === "running" ? 1_200 : false,
+    refetchInterval: run.status === "running" ? 5_000 : false,
   });
   const messages = transcript.data?.messages ?? [];
   const shownMessages = messages.length > THREAD_MESSAGE_DISPLAY_LIMIT
@@ -205,7 +209,8 @@ export function SubagentThread({ sessionId, run }: { sessionId: string; run: Liv
     void writeClipboard(conclusion).then((ok) => {
       if (!ok) return;
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1_500);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 1_500);
     });
   };
 

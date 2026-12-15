@@ -7,6 +7,7 @@ import { useI18n } from "../i18n";
 import { Markdown } from "../components/Markdown";
 import { Icon } from "../components/Icon";
 import { ThinkingBlock } from "../chat/MessageCard";
+import { contentBlockKey } from "../lib/content-groups";
 import type { MessageContent } from "./types";
 
 /**
@@ -30,19 +31,19 @@ export function ChatBlocks({ content, resolveImageRef }: {
   for (let index = 0; index < content.length; index += 1) {
     const block = content[index]!;
     if (block.type === "text") {
-      if (block.text) items.push(<Markdown key={index}>{block.text}</Markdown>);
+      if (block.text) items.push(<Markdown key={contentBlockKey(block, index)}>{block.text}</Markdown>);
       continue;
     }
     if (block.type === "thinking") {
       // 思考过程：默认折叠；文本为空（redacted 密文等）时折叠态无内容可看，直接跳过
-      if (block.text) items.push(<ThinkingBlock key={index} text={block.text} />);
+      if (block.text) items.push(<ThinkingBlock key={contentBlockKey(block, index)} text={block.text} />);
       continue;
     }
     if (block.type === "image") {
       // 内联块用 data: URI；ref 块经调用方路由取字节
       items.push(
         <ChatImage
-          key={index}
+          key={contentBlockKey(block, index)}
           data={block.data}
           mediaType={block.mediaType}
           refSrc={block.ref ? resolveImageRef(block.ref) : undefined}
@@ -57,7 +58,7 @@ export function ChatBlocks({ content, resolveImageRef }: {
       );
       items.push(
         <ToolBlock
-          key={index}
+          key={contentBlockKey(block, index)}
           name={block.name ?? "tool"}
           input={block.input}
           result={result?.content}
@@ -72,14 +73,14 @@ export function ChatBlocks({ content, resolveImageRef }: {
         (candidate) => candidate.type === "tool_call" && candidate.id === block.toolCallId,
       );
       if (!paired) {
-        items.push(<ToolBlock key={index} name="tool" result={block.content} isError={block.isError} />);
+        items.push(<ToolBlock key={contentBlockKey(block, index)} name="tool" result={block.content} isError={block.isError} />);
       }
       continue;
     }
     if (block.type === "web_search_call") {
       // 服务端联网搜索：小标签展示状态
       items.push(
-        <span key={index} className="chat-web-search-tag">
+        <span key={contentBlockKey(block, index)} className="chat-web-search-tag">
           {block.status ? `${t("联网搜索", "Web search")} · ${block.status}` : t("联网搜索", "Web search")}
         </span>,
       );

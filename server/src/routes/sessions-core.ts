@@ -394,6 +394,11 @@ export function registerSessionCoreRoutes(app: FastifyInstance, ctx: RouteContex
     } catch {
       // 纯缓存释放失败不阻断归档
     }
+    try {
+      dependencies.timeline?.forget(session.id);
+    } catch {
+      // 纯缓存释放失败不阻断归档
+    }
     void dependencies.indexManager?.release(session.cwd).catch(() => undefined);
   }
   /**

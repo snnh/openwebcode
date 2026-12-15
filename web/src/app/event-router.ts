@@ -73,6 +73,8 @@ export interface EventRouter {
   route(event: AppEvent): void;
   /** 会话删除后清理完成检测残留 */
   forgetSession(sessionId: string): void;
+  /** 应用装配卸载：取消所有挂起的合并重取并兑现等待者，避免定时器/闭包泄漏 */
+  dispose(): void;
 }
 
 /**
@@ -110,6 +112,7 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
       queryClient.invalidateQueries({ queryKey: ["todos", targetId] });
       queryClient.invalidateQueries({ queryKey: ["timeline-state", targetId] });
       queryClient.invalidateQueries({ queryKey: ["tasks", targetId] });
+      if (targetId) queryClient.invalidateQueries({ queryKey: qk.subagentRuns(targetId) });
       queryClient.invalidateQueries({ queryKey: ["diagnostics", targetId] });
       queryClient.invalidateQueries({ queryKey: ["scm-status", targetId] });
       queryClient.invalidateQueries({ queryKey: ["scm-worktrees", targetId] });
@@ -216,6 +219,10 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
     }
     // 子代理生命周期跨会话跟踪：驱动消息轨道实时卡片与子代理面板（终态保留）
     deps.applySubagentEvent(event);
+    // 子代理每轮/每批工具结束后已追加转录：立即失效该会话的活动转录查询（打开中的标签页实时刷新）
+    if (event.sessionId && (event.type === "subagent.progress" || event.type === "subagent.finished")) {
+      queryClient.invalidateQueries({ queryKey: ["subagent-transcript", event.sessionId], refetchType: "active" });
+    }
     if (event.type === "run.accepted" && event.sessionId) {
       sessionMeta.clearRunFailure(event.sessionId);
     }
@@ -280,6 +287,7 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
     // 运行与标签条（跨会话生效——清空语义与「当前会话」无关），对话里的工具卡仍可回看
     if (event.type === "context.cleared" && event.sessionId) {
       deps.clearSubagentRuns(event.sessionId);
+      queryClient.invalidateQueries({ queryKey: qk.subagentRuns(event.sessionId) });
       if (event.sessionId === currentId) {
         deps.notify(t("上下文已清空（历史保留，子代理列表已清空）", "Context cleared (history retained, subagents cleared)"));
       }
@@ -417,6 +425,10 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
     if (event.type === "task.started") {
       queryClient.invalidateQueries({ queryKey: ["tasks", event.sessionId ?? currentId] });
     }
+    if (event.sessionId && (event.type === "run.completed" || event.type === "run.failed" || event.type === "run.aborted" || event.type === "run.budget_paused")) {
+      // run 终态对账服务端子代理索引：即便漏收 subagent.finished，也能把残留 running 收敛为终态
+      queryClient.invalidateQueries({ queryKey: qk.subagentRuns(event.sessionId) });
+    }
     const refreshDetail = ["agent.state", "tool.end", "agent.error", "session.config_updated", "subagent.finished"].includes(event.type);
     const refreshContext = ["context.usage", "context.budget_updated", "context.restored", "context.evicted", "context.compacted", "context.cleared"].includes(event.type);
     // 账本被改动（压缩/清空/驱逐/恢复）的事件：会话静止期不会再发新 context.watermark，
@@ -460,6 +472,14 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
         pendingRefetches.delete(sessionId);
         for (const waiter of pending.waiters) waiter();
       }
+    },
+    dispose() {
+      for (const pending of pendingRefetches.values()) {
+        clearTimeout(pending.timer);
+        for (const waiter of pending.waiters) waiter();
+      }
+      pendingRefetches.clear();
+      for (const key of Object.keys(lastStates)) delete lastStates[key];
     },
   };
 }

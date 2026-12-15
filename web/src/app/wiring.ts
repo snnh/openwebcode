@@ -77,7 +77,7 @@ export function createAppWiring(options: AppWiringOptions): AppWiring {
     },
     options.socketEnv ?? {},
   );
-  return { router, close: () => socket.close() };
+  return { router, close: () => { socket.close(); router.dispose(); } };
 }
 
 interface UseAppWiringResult {

@@ -75,6 +75,42 @@ function capRecord<T>(record: Record<string, T>, cap: number): Record<string, T>
   return Object.fromEntries(keys.slice(keys.length - cap).map((key) => [key, record[key]!]));
 }
 
+/** 合并实时条目与服务端快照：终态优先，字段取更完整/更新的一方。 */
+function mergeHydratedRun(current: LiveSubagentRun, incoming: LiveSubagentRun): LiveSubagentRun {
+  const status = current.status !== "running" ? current.status : incoming.status;
+  const turns = Math.max(current.turns, incoming.turns);
+  const toolsUsed = incoming.toolsUsed.length > current.toolsUsed.length ? incoming.toolsUsed : current.toolsUsed;
+  const prompt = current.prompt || incoming.prompt;
+  const agent = current.agent ?? incoming.agent;
+  const role = current.role ?? incoming.role;
+  const model = current.model ?? incoming.model;
+  const swarm = current.swarm ?? incoming.swarm;
+  const error = current.error ?? incoming.error;
+  const changed = status !== current.status
+    || turns !== current.turns
+    || toolsUsed !== current.toolsUsed
+    || prompt !== current.prompt
+    || agent !== current.agent
+    || role !== current.role
+    || model !== current.model
+    || swarm !== current.swarm
+    || error !== current.error;
+  if (!changed) return current;
+  return {
+    taskId: current.taskId,
+    toolCallId: current.toolCallId,
+    prompt,
+    ...(agent ? { agent } : {}),
+    ...(role ? { role } : {}),
+    ...(model ? { model } : {}),
+    ...(swarm ? { swarm } : {}),
+    status,
+    turns,
+    toolsUsed,
+    ...(error ? { error } : {}),
+  };
+}
+
 export const live = {
   /** subagent.started/progress/finished 维护条目（终态保留，供子代理面板会话级历史） */
   applySubagentEvent(event: AppEvent, onStarted?: (sessionId: string, payload: SubagentStartedEvent) => void): void {
@@ -183,6 +219,40 @@ export const live = {
         },
       }));
     }
+  },
+
+  /**
+   * 把服务端子代理运行快照合并进 live-store（页面刷新/重连/WS resync 后的水合）：
+   * - 保留已有实时条目，只补缺失的运行；
+   * - 同一 taskId：终态优先于 running（服务端可能已知客户端漏掉的完成事件），
+   *   turns/toolsUsed 取更完整的一份，缺失的 agent/role/model/swarm/prompt 由快照补齐；
+   * - 已被 /clear 或新批次隐藏的 taskId/toolCallId 不重新引入。
+   */
+  hydrateSubagentRuns(sessionId: string, runs: readonly LiveSubagentRun[]): void {
+    if (runs.length === 0) return;
+    liveStore.set((previous) => {
+      const existing = previous.subagents[sessionId] ?? {};
+      const hidden = previous.hiddenSubagents[sessionId];
+      let next = existing;
+      let changed = false;
+      for (const incoming of runs) {
+        if (!incoming || typeof incoming.taskId !== "string" || !incoming.taskId || typeof incoming.toolCallId !== "string" || !incoming.toolCallId) continue;
+        if (hidden?.[incoming.taskId] || hidden?.[incoming.toolCallId]) continue;
+        const current = next[incoming.taskId];
+        if (!current) {
+          next = { ...next, [incoming.taskId]: incoming };
+          changed = true;
+          continue;
+        }
+        const merged = mergeHydratedRun(current, incoming);
+        if (merged !== current) {
+          next = { ...next, [incoming.taskId]: merged };
+          changed = true;
+        }
+      }
+      if (!changed) return {};
+      return { subagents: { ...previous.subagents, [sessionId]: capLiveSubagentRuns(next) } };
+    });
   },
 
   /** agent.state / tool.start / tool.end 维护会话实时活动 */

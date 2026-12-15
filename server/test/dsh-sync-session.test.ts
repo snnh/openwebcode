@@ -18,6 +18,7 @@ import { describe, expect, it } from "vitest";
 import { decodeDshSessionFile, scanDshSessions } from "../src/extensions/dsh-sync-dsh.js";
 import { convertDshSession, type ConversionCounts, type ConversionReport } from "../src/extensions/dsh-sync-session.js";
 import { ExtensionManager } from "../src/extensions/extension-manager.js";
+import { readManifest } from "../src/extensions/manifest.js";
 import { OFFICIAL_EXTENSIONS } from "../src/extensions/official.js";
 import type { ExtensionManifest } from "../src/extensions/types.js";
 import { ContextManager } from "../src/context/context-manager.js";
@@ -821,6 +822,21 @@ describe("readManifest 允许新权限（第三方扩展）", () => {
     const manager = new ExtensionManager(root, undefined, {});
     const discovered = await (manager as unknown as { discoverThirdParty(): Promise<ExtensionManifest[]> }).discoverThirdParty();
     expect(discovered.map((manifest) => manifest.id)).toEqual(["third-party"]);
+  });
+
+  it("routes timeoutMs 透传并校验为安全整数", async () => {
+    const root = await tempRoot("dsh-sync-manifest-timeout-");
+    await writeFile(path.join(root, "manifest.json"), JSON.stringify({
+      id: "third-party", name: "第三方", version: "0.0.1", description: "route timeout", apiVersion: "1",
+      permissions: ["http:route"], routes: [{ method: "GET", path: "/slow", timeoutMs: 60_000 }],
+    }), "utf8");
+    const manifest = await readManifest(root);
+    expect(manifest.routes?.[0]?.timeoutMs).toBe(60_000);
+    await writeFile(path.join(root, "manifest.json"), JSON.stringify({
+      id: "third-party", name: "第三方", version: "0.0.1", description: "bad timeout", apiVersion: "1",
+      permissions: ["http:route"], routes: [{ method: "GET", path: "/slow", timeoutMs: "60000" }],
+    }), "utf8");
+    await expect(readManifest(root)).rejects.toThrow(/timeoutMs/);
   });
 
   it("自称 official 的第三方 manifest 被拒绝（不污染 builtIn/status）", async () => {

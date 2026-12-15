@@ -58,8 +58,8 @@ export interface StreamBuffer {
   queueToolCallDelta(sessionId: string, id: string, name: string | undefined, text: string): void;
   /** 按平滑预算提交一帧（积压未放完会自动续帧） */
   flush(): void;
-  /** 取消挂起的合批帧并立即全量提交（卸载/断线/run 结束前调用，避免丢尾部 token） */
-  finish(): void;
+  /** 取消挂起的合批帧并立即全量提交（传入 sessionId 时只冲刷该会话；缺省冲刷全部） */
+  finish(sessionId?: string): void;
   /** run 结束且历史消息重新拉取后 / stream_reset 时，清空该会话的临时流（含未放出积压） */
   clear(sessionId: string): void;
   /** 会话删除时丢弃其已提交状态与未提交缓冲 */
@@ -86,12 +86,19 @@ export function createStreamBuffer(env: StreamBufferEnv = {}): StreamBuffer {
     for (const listener of listeners) listener();
   };
 
+  const hasUnreleased = (session: { blocks: PendingBlock[] }): boolean =>
+    session.blocks.some((block) => (block.kind === "tool" ? !block.committed || block.parts.length > 0 : block.backlog.length > 0));
+
   /** 提交一帧：先在 pending 模型上计算本帧放出量，再合并进提交区；text/thinking 有积压时自动续帧 */
-  const flushFrame = (releaseAll: boolean): void => {
+  const flushFrame = (releaseAll: boolean, onlySessionId?: string): void => {
     flushHandle = undefined;
     let needMore = false;
     let touched = false;
     for (const [sessionId, session] of Object.entries(pending)) {
+      if (onlySessionId !== undefined && sessionId !== onlySessionId) {
+        if (hasUnreleased(session)) needMore = true;
+        continue;
+      }
       let current = committed.get(sessionId);
       for (const block of session.blocks) {
         let chunk = "";
@@ -180,13 +187,17 @@ export function createStreamBuffer(env: StreamBufferEnv = {}): StreamBuffer {
       cancelScheduled();
       flushFrame(false);
     },
-    finish() {
+    finish(sessionId?: string) {
       cancelScheduled();
-      flushFrame(true);
+      flushFrame(true, sessionId);
     },
     clear(sessionId) {
+      const hadPending = sessionId in pending;
+      const hadCommitted = (committed.get(sessionId)?.length ?? 0) > 0;
+      if (!hadPending && !hadCommitted) return;
       delete pending[sessionId];
-      committed.set(sessionId, []);
+      committed.delete(sessionId);
+      if (!Object.keys(pending).length) cancelScheduled();
       notify();
     },
     discard(sessionId) {

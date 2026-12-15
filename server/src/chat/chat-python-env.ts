@@ -2,6 +2,26 @@ import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
+import { minimalChildEnv } from "../mcp/client.js";
+
+
+/** 单个包规格的保守白名单：名称/可选 extras/单一版本约束；拒绝任意 flag、URL、路径与 shell 元字符。 */
+const PYTHON_LIBRARY_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(?:\[[A-Za-z0-9._,-]{1,128}\])?(?:(?:==|>=|<=|~=|!=|<|>)[A-Za-z0-9.*+!_-]{1,32})?$/;
+const MAX_CHAT_PYTHON_LIBRARIES = 64;
+
+/** 校验 chat.json 的 pythonLibraries：只允许明确的包名/版本约束，防止进入 uv pip install 参数位。 */
+export function validatePythonLibraries(value: unknown): string[] {
+  if (!Array.isArray(value)) throw new Error("pythonLibraries must be an array of package specifiers");
+  if (value.length > MAX_CHAT_PYTHON_LIBRARIES) throw new Error(`pythonLibraries supports at most ${MAX_CHAT_PYTHON_LIBRARIES} entries`);
+  const result: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") throw new Error("pythonLibraries entries must be strings");
+    const spec = item.trim();
+    if (!spec || !PYTHON_LIBRARY_PATTERN.test(spec)) throw new Error(`Invalid Python library specifier: ${spec.slice(0, 80)}`);
+    result.push(spec);
+  }
+  return result;
+}
 
 /**
  * 聊天模式 Python 环境：uv 管理的独立 venv（默认 <dataDir>/chat-python-env）。
@@ -39,7 +59,7 @@ export class ChatPythonEnv {
     const python = this.pythonPath();
     // venv 复用：解释器存在且可运行则跳过 uv venv/pip install；损坏则整体重建
     if (await this.isUsable(python)) return;
-    const libraries = typeof this.libraries === "function" ? await this.libraries() : this.libraries;
+    const libraries = validatePythonLibraries(typeof this.libraries === "function" ? await this.libraries() : this.libraries);
     await rm(this.venvPath, { recursive: true, force: true });
     await mkdir(this.venvPath, { recursive: true });
     await this.run("uv", ["venv", this.venvPath, "--python", "3.12"]);
@@ -69,7 +89,7 @@ export class ChatPythonEnv {
 
   private run(cmd: string, args: string[]): Promise<void> {
     return new Promise((resolve, reject) => {
-      const proc = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+      const proc = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], env: minimalChildEnv() });
       let stderr = "";
       proc.stderr.on("data", (chunk: Buffer) => {
         stderr += chunk.toString();

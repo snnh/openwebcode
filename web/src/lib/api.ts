@@ -1,4 +1,4 @@
-import type { AgentListResponse, AgentRun, BackgroundTaskInfo, CatalogSyncStatus, Checkpoint, CompletePathResponse, ContextView, CostReport, ExtensionInfo, FileEntry, ManagedWorkspaceCapability, MessageAttachment, MessagesPage, ModelProfile, PendingPermission, PermissionMode, PresetDetail, PresetSummary, PricingDocument, ProviderConcurrencyStats, ProviderConnectionTestResult, ProviderProfilesView, SandboxCapabilities, SandboxMode, SandboxNetwork, Session, SessionDetail, SessionSandboxStatus, SettingsView, SettingValue, SkillInfo, SnapshotCapabilityInfo, StartSubagentResponse, SubagentTranscript, SyncResult, TimelineAction, TimelineActionResponse, TimelineView, TodoItem, WebCapability } from "./contracts";
+import type { AgentListResponse, AgentRun, BackgroundTaskInfo, CatalogSyncStatus, Checkpoint, CompletePathResponse, ContextView, CostReport, ExtensionInfo, FileEntry, ManagedWorkspaceCapability, MessageAttachment, MessagesPage, ModelProfile, PendingPermission, PermissionMode, PresetDetail, PresetSummary, PricingDocument, ProviderConcurrencyStats, ProviderConnectionTestResult, ProviderProfilesView, SandboxCapabilities, SandboxMode, SandboxNetwork, Session, SessionDetail, SessionSandboxStatus, SettingsView, SettingValue, SkillInfo, SnapshotCapabilityInfo, StartSubagentResponse, SubagentTranscript, LiveSubagentRun, SyncResult, TimelineAction, TimelineActionResponse, TimelineView, TodoItem, WebCapability } from "./contracts";
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string, readonly code?: string) {
@@ -273,6 +273,8 @@ export const api = {
   tasks: (id: string) => request<BackgroundTaskInfo[]>(`/api/sessions/${id}/tasks`),
   task: (id: string, taskId: string) => request<BackgroundTaskInfo>(`/api/sessions/${id}/tasks/${taskId}`),
   subagentTranscript: (id: string, taskId: string) => request<SubagentTranscript>(`/api/sessions/${id}/subagents/${taskId}`),
+  /** 会话最近的子代理运行快照（运行中 + 最近终态；刷新/重连/WS resync 后水合 live-store） */
+  subagentRuns: (id: string) => request<{ runs: LiveSubagentRun[] }>(`/api/sessions/${id}/subagents`),
   agents: () => request<AgentListResponse>("/api/agents"),
   // 手动启动子代理：202 返回 { taskId, toolCallId }；400=非法 prompt/agent，429=超出并发
   startSubagent: (id: string, body: { prompt: string; agent?: string }) =>

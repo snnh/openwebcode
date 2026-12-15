@@ -3,14 +3,13 @@
  * 上下文条目管理（恢复/固定/再逐出/原文）。仅当扩展启用时由 ContextPanel 渲染；
  * 对应 server 端点在扩展关闭时返回 409，此处不渲染即不会触达。
  */
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import type { ChatMessage, ContextView } from "../lib/contracts";
 import { ui } from "../app/ui-store";
 import { qk } from "../app/queries";
 import { useI18n } from "../i18n";
-import { messageSummary } from "./context-entry-summary";
 
 const STATE_LABELS: Record<string, [string, string]> = { full: ["保留", "Retained"], evicted: ["已逐出", "Evicted"], restored: ["已恢复", "Restored"] };
 
@@ -142,21 +141,31 @@ function SelectionSection({ sessionId, running, selection }: { sessionId: string
 }
 
 /** 上下文条目：驱逐/恢复/固定/再逐出与 artifact 原文查看。 */
-function EntriesSection({ sessionId, running, context, messages }: {
+function EntriesSection({ sessionId, running, context, messages, messageSummaries }: {
   sessionId: string;
   running: boolean;
   context: ContextView;
   messages: ChatMessage[] | undefined;
+  messageSummaries: ReadonlyMap<string, string>;
 }): ReactElement {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const [artifact, setArtifact] = useState<{ id: string; content: string }>();
   const { entries } = context.ledger;
-  const summarize = (messageId: string): string => messageSummary(messages, messageId, t);
+  const summarize = (messageId: string): string => messageSummaries.get(messageId) ?? messageId;
+  const entryIds = useMemo(() => new Set(entries.map((entry) => entry.messageId)), [entries]);
+  const retainedTools = useMemo(
+    () => messages?.filter((message) => message.role === "tool" && !entryIds.has(message.id)) ?? [],
+    [messages, entryIds],
+  );
+  const hasToolMessages = useMemo(
+    () => messages?.some((message) => message.role === "tool") ?? false,
+    [messages],
+  );
   return (
     <>
       <h2>{t("上下文条目", "Context entries")}</h2>
-      {entries.length === 0 && !messages?.some((message) => message.role === "tool") && <p className="muted-empty panel-empty">{t("暂无条目。", "No entries.")}</p>}
+      {entries.length === 0 && !hasToolMessages && <p className="muted-empty panel-empty">{t("暂无条目。", "No entries.")}</p>}
       {entries.map((entry) => (
         <div className="context-entry" key={`${entry.messageId}-${entry.artifactId}`}>
           <span className={`entry-state entry-${entry.state}`}>{STATE_LABELS[entry.state] ? t(...STATE_LABELS[entry.state]!) : entry.state}</span>
@@ -199,7 +208,7 @@ function EntriesSection({ sessionId, running, context, messages }: {
           }}>{t("原文", "Original")}</button>
         </div>
       ))}
-      {messages?.filter((message) => message.role === "tool" && !entries.some((entry) => entry.messageId === message.id)).map((message) => (
+      {retainedTools.map((message) => (
         <div className="context-entry" key={message.id}>
           <span className="entry-state">{t("保留", "Retained")}</span>
           <span className="entry-summary" title={message.id}>{summarize(message.id)}</span>
@@ -222,17 +231,18 @@ function EntriesSection({ sessionId, running, context, messages }: {
 }
 
 /** context-saver 扩展段落汇总：驱逐策略 + 选择性上下文 + 上下文条目。 */
-export function ContextSaverSections({ sessionId, running, context, messages }: {
+export function ContextSaverSections({ sessionId, running, context, messages, messageSummaries }: {
   sessionId: string;
   running: boolean;
   context: ContextView;
   messages: ChatMessage[] | undefined;
+  messageSummaries: ReadonlyMap<string, string>;
 }): ReactElement {
   return (
     <>
       <EvictionPolicySection sessionId={sessionId} running={running} policy={context.ledger.policy} />
       <SelectionSection sessionId={sessionId} running={running} selection={context.selection ?? { pins: [], excludes: [] }} />
-      <EntriesSection sessionId={sessionId} running={running} context={context} messages={messages} />
+      <EntriesSection sessionId={sessionId} running={running} context={context} messages={messages} messageSummaries={messageSummaries} />
     </>
   );
 }

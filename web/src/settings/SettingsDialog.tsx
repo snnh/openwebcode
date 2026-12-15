@@ -250,7 +250,10 @@ export function SettingsDialog(): ReactElement | null {
                 value={navQuery}
                 onChange={(event) => setNavQuery(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === "Escape") setNavQuery("");
+                  if (event.key !== "Escape") return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setNavQuery("");
                 }}
                 placeholder={t("搜索设置", "Search settings")}
                 aria-label={t("搜索设置", "Search settings")}

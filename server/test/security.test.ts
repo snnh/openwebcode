@@ -31,7 +31,7 @@ function connectWebSocket(url: string, headers: Record<string, string>): Promise
 }
 
 /** 无托管/无扩展的最小 app（可选注入 auth/remoteAccess 覆盖）。 */
-async function securityApp(overrides: Partial<Pick<Parameters<typeof buildServer>[0], "auth" | "remoteAccess" | "totp">> = {}) {
+async function securityApp(overrides: Partial<Pick<Parameters<typeof buildServer>[0], "auth" | "remoteAccess" | "totp" | "wsMaxConnections">> = {}) {
   const root = await tempRoot("owc-security-");
   const sessions = new SessionStore(path.join(root, "sessions"));
   await sessions.initialize();
@@ -53,6 +53,24 @@ async function listen(app: FastifyInstance): Promise<{ url: string; origin: stri
 }
 
 describe("remote listener security", () => {
+  it("WS /api/events 并发连接超过上限时以 1013 拒绝", async () => {
+    const { app } = await securityApp({ wsMaxConnections: 1 });
+    let first: WebSocket | undefined;
+    let second: WebSocket | undefined;
+    try {
+      const { url, origin } = await listen(app);
+      const connected = await connectWebSocket(url, { origin });
+      first = connected.socket;
+      expect(connected.connected).toMatchObject({ type: "connected" });
+      const rejected = await connectWebSocket(url, { origin });
+      second = rejected.socket;
+      expect(rejected.closeCode).toBe(1013);
+    } finally {
+      first?.close();
+      second?.close();
+      await app.close();
+    }
+  });
   it("loopback 判定只接受完整 127/8 字面量，域名前缀不能伪装", () => {
     for (const host of ["127.0.0.1", "127.1.2.3", "localhost", "::1", "[::1]"]) expect(isLoopbackHost(host), host).toBe(true);
     for (const host of ["127.0.0.1.evil.example", "127.0.0.999", "127.0.0", "localhost.evil.example", "::ffff:127.0.0.1"]) {
@@ -258,7 +276,7 @@ describe("/api/remote-access", () => {
     const generated = await remoteAccessApp("generated", true);
     try {
       expect((await generated.app.inject({ method: "GET", url: "/api/remote-access" })).statusCode).toBe(401);
-      const info = await generated.app.inject({ method: "GET", url: "/api/remote-access", headers: { authorization: `Bearer ${generated.token}` } }); expect(info.json()).toEqual({
+      const info = await generated.app.inject({ method: "GET", url: "/api/remote-access", headers: { authorization: `Bearer ${generated.token}` } }); expect(info.headers["cache-control"]).toBe("no-store"); expect(info.json()).toEqual({
         host: "0.0.0.0",
         port: 3000,
         authEnabled: true,
@@ -267,7 +285,7 @@ describe("/api/remote-access", () => {
         urls: [`http://192.168.1.5:3000/?token=${generated.token}`],
       });
       const regenerated = await generated.app.inject({ method: "POST", url: "/api/remote-access/regenerate-token", headers: { authorization: `Bearer ${generated.token}` } });
-      expect(regenerated.statusCode).toBe(200); expect(generated.regenerateCalls()).toBe(1); expect(regenerated.json().urls).toEqual([`http://192.168.1.5:3000/?token=${generated.nextToken}`]);
+      expect(regenerated.statusCode).toBe(200); expect(regenerated.headers["cache-control"]).toBe("no-store"); expect(generated.regenerateCalls()).toBe(1); expect(regenerated.json().urls).toEqual([`http://192.168.1.5:3000/?token=${generated.nextToken}`]);
       expect(regenerated.json().note).toContain("失效");
       expect((await generated.app.inject({ method: "GET", url: "/api/remote-access", headers: { authorization: `Bearer ${generated.token}` } })).statusCode).toBe(401);
       expect((await generated.app.inject({ method: "GET", url: "/api/remote-access", headers: { authorization: `Bearer ${generated.nextToken}` } })).statusCode).toBe(200);
@@ -430,6 +448,54 @@ describe("API 响应压缩", () => {
       const big = await app.inject({ method: "GET", url: `/api/sessions/${session.id}`, headers: { "accept-encoding": "br" } }); expect(big.headers["content-encoding"]).toBe("br");
       expect(big.headers["vary"]).toBe("accept-encoding"); expect(JSON.parse(brotliDecompressSync(big.rawPayload).toString("utf8")).messages.length).toBe(1);
       const small = await app.inject({ method: "GET", url: "/api/sessions", headers: { "accept-encoding": "br" } }); expect(small.headers["content-encoding"]).toBeUndefined(); // 低于阈值不压
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe("错误响应与 TOTP 登录限流键", () => {
+  it("未知 500 错误响应脱敏，保留 4xx 显式状态与消息", async () => {
+    const { app } = await securityApp();
+    app.get("/api/test-boom", async () => { throw new Error("secret /home/admin/.ssh/key"); });
+    app.get("/api/test-conflict", async () => { throw Object.assign(new Error("State changed"), { statusCode: 409 }); });
+    try {
+      const boom = await app.inject({ method: "GET", url: "/api/test-boom" });
+      expect(boom.statusCode).toBe(500);
+      expect(boom.json()).toEqual({ error: "Internal server error" });
+      const conflict = await app.inject({ method: "GET", url: "/api/test-conflict" });
+      expect(conflict.statusCode).toBe(409);
+      expect(conflict.json()).toEqual({ error: "State changed" });
+    } finally {
+      await app.close();
+    }
+  });
+
+  it("TOTP 登录限流键取本机反代 XFF 最后一跳，伪造首跳不改变键", async () => {
+    const failures: string[] = [];
+    const totp = {
+      enabled: () => true,
+      loginLockedSeconds: () => 0,
+      recordLoginFailure: (key: string) => { failures.push(key); },
+      recordLoginSuccess: () => undefined,
+      verifyLogin: async () => false,
+      issueTicket: () => "ticket",
+      validateTicket: () => false,
+      revokeTicket: () => undefined,
+    } as unknown as TotpAuthService;
+    const { app } = await securityApp({ totp });
+    try {
+      const first = await app.inject({
+        method: "POST", url: "/api/auth/login", payload: { code: "000000" },
+        headers: { "x-forwarded-for": "1.1.1.1, 203.0.113.9" },
+      });
+      const second = await app.inject({
+        method: "POST", url: "/api/auth/login", payload: { code: "000000" },
+        headers: { "x-forwarded-for": "2.2.2.2, 203.0.113.9" },
+      });
+      expect(first.statusCode).toBe(401);
+      expect(second.statusCode).toBe(401);
+      expect(failures).toEqual(["203.0.113.9", "203.0.113.9"]);
     } finally {
       await app.close();
     }

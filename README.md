@@ -18,15 +18,16 @@
   </p>
 </div>
 
-把 OpenWebCode 装在存放代码的电脑或服务器上，接入你选择的模型，就能让 Agent 在真实仓库里定位问题、修改文件并运行测试。**任务在服务端执行，关闭浏览器不会中断 Agent 任务。** 只要服务仍在运行，你就能重新打开会话查看结果；配置[远程访问](./help/usage.md#远程访问与局域网)后，还能用手机跟进进度、审批操作。
+把 OpenWebCode 装在存放代码的电脑或服务器上，接入你选择的模型，就能让 Agent 在真实仓库里定位问题、修改文件并运行测试。
 
-想先看方案？用 `plan` 只读调研。准备动手时，再批准执行、查看 Git 差异。如果改动不合适，可以只恢复文件，保留对话继续尝试。
+**任务在服务端执行，关闭浏览器不会中断 Agent 任务。** 只要服务仍在运行，你就能重新打开会话查看结果；配置[远程访问](./help/usage.md#远程访问与局域网)后，还能用手机跟进进度、审批操作。
+
 
 ## 快速开始
 
-已有服务？直接跳到[第一个任务](#第一个任务)。新安装请选择以下一种方式。Windows x64、Linux x64 / arm64 发行包和 Docker 镜像已内置 Node.js。另需准备一个可用的模型接口，建议选支持工具调用的模型。
+已有服务？直接跳到[第一个任务](#第一个任务)。新安装请选择以下一种方式。Windows x64、Linux x64 / arm64 发行包和 Docker 镜像已内置 Node.js。
 
-下文介绍主分支功能，可能包含尚未发布的改动。发行版差异见[更新日志](./CHANGELOG.md)。
+下文介绍主分支功能，发行版差异见[更新日志](./CHANGELOG.md)。
 
 ### Windows 10 / 11 · x64
 
@@ -38,7 +39,7 @@
 
 预编译包需要 glibc ≥ 2.38；龙芯 `loongarch64` 还需系统安装 Node.js ≥ 24.22.1。默认沙盒需要 `bubblewrap` 和可用的非特权用户命名空间。
 
-以普通用户运行[在线安装脚本](./packaging/install-online.sh)，自动选择架构并安装最新稳定版：
+运行[在线安装脚本](./packaging/install-online.sh)，自动选择架构并安装最新稳定版：
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/snnh/openwebcode/main/packaging/install-online.sh | bash
@@ -78,8 +79,8 @@ docker logs -f openwebcode
 ### 第一个任务
 
 1. **接入模型**：打开 **设置 → 模型目录 → 添加模型服务商**，选择接口类型，填写 Base URL 和所需的 API Key。测试连接，启用并保存服务商，再刷新列表或手动添加模型。
-2. **选择仓库**：点击侧栏 **+**，选择服务端上的项目目录、模型和默认沙盒。若希望每次写入前都确认，权限选 `ask`。
-3. **先读再改**：在输入框切换到 `plan`，试试下面的任务。收到方案后，核对文件路径和测试命令，再决定是否批准执行。
+2. **选择仓库**：点击侧栏 **+**，选择服务端上的项目目录、模型和默认沙盒。
+3. **先读再改**：建议先让模型规划出一个方案。收到方案后，核对文件路径和测试命令，再决定是否批准执行。
 
 > 找到这个项目的测试入口，选一个缺少边界测试的函数。列出函数位置、建议的测试用例和运行命令，先不要改文件。
 
@@ -90,8 +91,7 @@ docker logs -f openwebcode
 | 想做什么 | 在工作台里怎么做 |
 |---|---|
 | 定位问题、验证修复 | 搜索文件和符号，在持久 Shell 中运行构建与测试。通过 Problems 面板定位失败，在源代码管理面板审查差异、暂存和提交。 |
-| 尝试不同方案 | `code` 直接执行，`plan` 先调研再审批，`goal` 按目标自评并自动续跑。也可从历史消息分叉，分别尝试两种实现。 |
-| 跟进长任务 | 让子代理并行调研，或开启 Swarm 协作。用时间线（实验性）查看任务、阻塞项和进度，留言补充要求，导出任务树或用快速模型生成报告。 |
+| 跟进长任务 | 让子代理并行调研，或开启 Swarm 协作。用时间线查看任务、阻塞项和进度，留言补充要求，导出任务树或用快速模型生成报告。 |
 | 切换模型 | 运行中切换模型，下一轮生效。可配置最多 3 个备选模型，另指定快速模型处理摘要、标题等任务。 |
 | 控制上下文和花费 | 查看 Token 分布、缓存命中和 USD/CNY 费用估算。长日志按需取回，接近窗口上限时自动压缩上下文。 |
 | 保存和复用结果 | 分组、归档会话，导出 HTML、Markdown 或 JSONL。可选的 [Chat 模式](./help/usage.md#chat-模式)有独立的会话和权限状态。 |
@@ -129,7 +129,7 @@ docker logs -f openwebcode
 > [!WARNING]
 > **本机会话默认不启用沙盒，远程终端始终在沙盒外以服务端账户运行。** 远程终端与输入框的 `!` 命令不同，启用它需要 TOTP 和明确的回环或局域网监听地址。非回环监听需要访问令牌；远程使用请限制访问范围，配置 HTTPS 反向代理，并考虑开启 TOTP。参阅[远程访问](./help/usage.md#远程访问与局域网)和[远程终端](./help/usage.md#远程终端)。
 
-**自托管不等于离线。** 会话保存在服务端，发送给外部模型的上下文可能包含源码和工具输出。离线模式不会阻止模型、联网工具或 MCP 发起请求。API Key 明文保存在数据目录的 `provider-profiles.json`，请保护好该目录和备份。
+**自托管不等于离线。** 会话保存在服务端，发送给外部模型的上下文可能包含源码和工具输出。
 
 ## 快照与托管工作区
 
@@ -255,7 +255,7 @@ OpenWebCode 是个人维护的开源项目。如果它为你节省了时间，�
 
 - 感谢 **DeepSeek、Kimi-K3、Qwen** 在本项目开发过程中的辅助。
 - 感谢社区群友提供的宝贵灵感与反馈。
-- 默认的**标准**预设由 OpenWebCode 自行维护，并感谢 **dsh**（DeepSeek Harness）提供的灵感；经典模式的提示词基线段落改编自 [pi-agent](https://github.com/earendil-works/pi)（MIT）。内置拟态预设包含改编自 Kimi Code、DeepSeek Harness、OpenAI Codex、ZCode 与 Pi 的提示词，版权和许可证见[第三方声明](./server/src/extensions/agent-presets/THIRD_PARTY_NOTICES.md)。
+- 默认的**标准**预设由 OpenWebCode 自行维护，同时感谢 **dsh**（DeepSeek Harness）提供的灵感；经典模式的提示词基线段落改编自 [pi-agent](https://github.com/earendil-works/pi)（MIT）。内置拟态预设包含改编自 Kimi Code、DeepSeek Harness、OpenAI Codex、ZCode 与 Pi 的提示词，版权和许可证见[第三方声明](./server/src/extensions/agent-presets/THIRD_PARTY_NOTICES.md)。
 - 感谢 [@Shyliuli](https://github.com/Shyliuli) 协助完成龙芯（loongarch64）版本适配与测试。
 
 ## 许可证

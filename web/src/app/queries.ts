@@ -39,6 +39,7 @@ export const qk = {
   permissions: (id: string) => ["permissions", id] as const,
   checkpoints: (id: string) => ["checkpoints", id] as const,
   tasks: (id: string) => ["tasks", id] as const,
+  subagentRuns: (id: string) => ["subagent-runs", id] as const,
   timeline: (id: string) => ["timeline", id] as const,
   timelineState: (id: string) => ["timeline-state", id] as const,
   diagnostics: (id: string) => ["diagnostics", id] as const,
@@ -67,6 +68,16 @@ export function useSessionQuery(id: string | undefined, limit = 100) {
     queryFn: () => api.session(id!, limit),
     enabled: Boolean(id),
     staleTime: SESSION_STALE_MS,
+  });
+}
+
+/** 子代理运行快照：页面刷新/重连后水合 live-store 与自动补建运行中标签 */
+export function useSubagentRunsQuery(id: string | undefined) {
+  return useQuery({
+    queryKey: qk.subagentRuns(id ?? ""),
+    queryFn: () => api.subagentRuns(id!),
+    enabled: Boolean(id),
+    staleTime: 0,
   });
 }
 

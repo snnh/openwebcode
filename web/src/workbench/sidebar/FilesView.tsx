@@ -59,7 +59,7 @@ function DirChildren({ sessionId, path, depth, selectedFile, onSelect }: {
   if (files.isError) return (
     <p className="panel-error tree-note" role="alert" style={indent}>
       {t("无法读取目录", "Could not read directory")}
-      {files.error instanceof ApiError ? `：${files.error.message}` : ""}
+      {files.error instanceof ApiError ? t(`：${files.error.message}`, `: ${files.error.message}`) : ""}
     </p>
   );
   if (files.data.entries.length === 0) return <p className="muted-empty tree-note" style={indent}>{t("（空目录）", "(Empty directory)")}</p>;

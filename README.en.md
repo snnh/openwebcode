@@ -18,15 +18,15 @@
   </p>
 </div>
 
-Install OpenWebCode on the machine that holds your code, connect a model, and ask the agent to track down a bug, edit files, and run tests in your repository. **Closing the browser doesn't stop a running agent task.** As long as the server is running, you can reopen the session to check the results. Set up [remote access](./help/usage.md#远程访问与局域网) to follow progress and approve actions from your phone.
+Install OpenWebCode on the machine that holds your code, connect a model, and ask the agent to track down a bug, edit files, and run tests in your repository.
 
-Want to see the approach first? Start in `plan` mode for a read-only investigation. Approve the plan when you're ready, then review the Git diff. If the fix doesn't work, restore just the files and keep the conversation for the next attempt.
+**Closing the browser doesn't stop a running agent task.** As long as the server is running, you can reopen the session to check the results. Set up [remote access](./help/usage.md#远程访问与局域网) to follow progress and approve actions from your phone.
 
 ## Quick start
 
-Already running a server? Skip to [your first task](#your-first-task). Otherwise, choose one installation method. The Windows x64 and Linux x64 / arm64 packages and the Docker image include Node.js. You'll also need a model endpoint, preferably one that supports tool calls.
+Already running a server? Skip to [your first task](#your-first-task). Otherwise, choose one installation method. The Windows x64 and Linux x64 / arm64 packages and the Docker image include Node.js.
 
-This guide covers the main branch, including features that may not be in the latest release. See the [changelog](./CHANGELOG.md) for version details.
+This guide covers the main branch. See the [changelog](./CHANGELOG.md) for version details.
 
 ### Windows 10 / 11 · x64
 
@@ -38,7 +38,7 @@ This guide covers the main branch, including features that may not be in the lat
 
 Prebuilt packages require glibc ≥ 2.38. On `loongarch64`, install Node.js ≥ 24.22.1 separately. The default sandbox requires `bubblewrap` and support for unprivileged user namespaces.
 
-Run the [online installer](./packaging/install-online.sh) as a regular user. It selects the latest stable release for your architecture:
+Run the [online installer](./packaging/install-online.sh). It selects the latest stable release for your architecture:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/snnh/openwebcode/main/packaging/install-online.sh | bash
@@ -78,8 +78,8 @@ If the host restricts user namespaces or mount operations, `bubblewrap` refuses 
 ### Your first task
 
 1. **Connect a model.** Open **Settings → Models → Add model provider**. Choose the API type, enter the base URL and any required API key, and test the connection. Enable and save the provider, then refresh the list or add a model manually.
-2. **Choose a repository.** Click **+** in the sidebar, select a project directory on the server and a model, and keep the default sandbox. Choose `ask` if you want to approve each write.
-3. **Investigate before editing.** Switch to `plan` in the composer and try the prompt below. Check the paths and test commands in the plan before approving it.
+2. **Choose a repository.** Click **+** in the sidebar, select a project directory on the server and a model, and keep the default sandbox.
+3. **Investigate before editing.** Consider asking the model to plan an approach first. Once you receive a plan, check the paths and test commands before approving it.
 
 > Find out how this project runs tests. Pick a function that lacks an edge-case test. Show me its location, the test cases you'd add, and the command to run them. Don't edit files yet.
 
@@ -90,8 +90,7 @@ Can't connect or see any models? Check the [provider FAQ](./help/faq.md#模型�
 | Task | How it works |
 |---|---|
 | Diagnose and verify a fix | Search files and symbols, build and test in a persistent shell, inspect failures in Problems, then review diffs, stage files, and commit in Source Control. |
-| Explore alternatives | Use `code` for direct execution, `plan` for approval before edits, or `goal` to keep working toward a target. Fork a conversation to try two implementations. |
-| Track long tasks | Delegate parallel research to sub-agents or enable Swarm. Use Timeline (experimental) to check progress and blockers, leave comments, export the task tree, or generate reports with a fast model. |
+| Track long tasks | Delegate parallel research to sub-agents or enable Swarm. Use Timeline to check progress and blockers, leave comments, export the task tree, or generate reports with a fast model. |
 | Switch models | Change models for the next turn without interrupting a request. Configure up to three fallbacks and a separate fast model for summaries and titles. |
 | Manage context and costs | Inspect token usage, cache hits, and estimated costs in USD or CNY. Retrieve long logs on demand and compact context automatically near the window limit. |
 | Reuse results | Group or archive sessions and export HTML, Markdown, or JSONL. Optional [Chat mode](./help/usage.md#chat-模式) keeps its own sessions and permissions. |
@@ -129,7 +128,7 @@ Text sent during a run joins the next turn without interrupting the current oper
 > [!WARNING]
 > **Local sessions start without a sandbox by default. The remote terminal always runs outside the sandbox as the server account.** Unlike `!` in the composer, the remote terminal requires TOTP and a specific loopback or LAN address. Off-loopback listeners require an access token. Restrict remote access, put an HTTPS reverse proxy in front of the server, and consider enabling TOTP. See [remote access](./help/usage.md#远程访问与局域网) and [remote terminal](./help/usage.md#远程终端).
 
-**Self-hosted doesn't mean offline.** Sessions live on your server, but context sent to external models may include source code and tool output. Offline mode doesn't block model, web tool, or MCP requests. API keys are stored in plaintext in `provider-profiles.json`. Protect the data directory and its backups.
+**Self-hosted doesn't mean offline.** Sessions live on your server, but context sent to external models may include source code and tool output.
 
 ## Snapshots and managed workspaces
 
@@ -255,7 +254,7 @@ OpenWebCode is maintained by one developer. If it saves you time, consider [supp
 
 - Thanks to **DeepSeek, Kimi-K3, and Qwen** for assisting during development.
 - Thanks to community members for their valuable inspiration and feedback.
-- The default **standard** preset is maintained by OpenWebCode, with inspiration from **dsh** (DeepSeek Harness). The classic prompt baseline is adapted from [pi-agent](https://github.com/earendil-works/pi) (MIT). Mimicry presets include prompt text adapted from Kimi Code, DeepSeek Harness, OpenAI Codex, ZCode, and Pi; see the [third-party notices](./server/src/extensions/agent-presets/THIRD_PARTY_NOTICES.md) for copyright and license details.
+- The default **standard** preset is maintained by OpenWebCode, with thanks to **dsh** (DeepSeek Harness) for the inspiration. The classic prompt baseline is adapted from [pi-agent](https://github.com/earendil-works/pi) (MIT). Mimicry presets include prompt text adapted from Kimi Code, DeepSeek Harness, OpenAI Codex, ZCode, and Pi; see the [third-party notices](./server/src/extensions/agent-presets/THIRD_PARTY_NOTICES.md) for copyright and license details.
 - Thanks to [@Shyliuli](https://github.com/Shyliuli) for helping adapt and test the Loongson (loongarch64) build.
 
 ## License

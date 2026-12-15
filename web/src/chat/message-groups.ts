@@ -234,7 +234,9 @@ export function insertProducedFiles(items: RenderItem[], messages: ChatMessage[]
       if (seen.has(file.path)) continue;
       seen.add(file.path);
       seenByTurn.set(turn, seen);
-      filesByTurn.set(turn, [...(filesByTurn.get(turn) ?? []), file]);
+      const files = filesByTurn.get(turn) ?? [];
+      files.push(file);
+      filesByTurn.set(turn, files);
     }
   }
   if (filesByTurn.size === 0) return items;

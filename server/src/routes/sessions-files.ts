@@ -436,6 +436,12 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
     return task;
   });
 
+  // 子代理运行快照（页面刷新/重连/WS resync 后水合前端 live-store；含运行中与最近终态）
+  app.get<{ Params: { id: string } }>("/api/sessions/:id/subagents", async (request, reply) => {
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    return { runs: agent.listSubagentRuns(request.params.id) };
+  });
+
   // 手动启动子代理（WebUI 发起）：校验与并发登记同步完成，运行 detachment，
   // 生命周期经与 subagent 相同的 subagent.started/progress/finished 事件跟踪（started 带 manual: true）。
   app.post<{ Params: { id: string }; Body: { prompt?: string; agent?: string } }>("/api/sessions/:id/subagents", async (request, reply) => {

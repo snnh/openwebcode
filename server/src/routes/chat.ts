@@ -4,11 +4,13 @@ import type { ServerResponse } from "node:http";
 import path from "node:path";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { errorMessage } from "../error-utils.js";
+import { trustedClientIp } from "../client-ip.js";
 import { timingSafeHashEqual } from "../auth-totp.js";
 import { hashSharePassword, verifySharePassword } from "../chat/share-password.js";
 import type { MessageContent } from "../sessions/types.js";
 import type { ChatAssistant, ChatConfig, ChatImageInput, ChatRunner, ChatSessionMeta, ChatShare } from "../chat/index.js";
 import { CHAT_IMAGE_MAX_BYTES, CHAT_INLINE_IMAGE_MAX_BYTES, extForMediaType, mediaTypeForFile, resolveSessionPath } from "../chat/index.js";
+import { validatePythonLibraries } from "../chat/chat-python-env.js";
 import { readBufferInsideRoot, writeFileInsideRoot } from "../fs-utils.js";
 import { CHAT_IMAGE_BODY_LIMIT } from "./route-context.js";
 import type { RouteContext } from "./route-context.js";
@@ -57,6 +59,9 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
   }
   const chatStreamClients = new Map<string, Set<ChatStreamClient>>();
   const MAX_CHAT_STREAM_QUEUE_BYTES = 2 * 1024 * 1024;
+  const MAX_CHAT_STREAM_CLIENTS_PER_SESSION = 8;
+  const MAX_CHAT_STREAM_CLIENTS_TOTAL = 64;
+  let chatStreamClientTotal = 0;
   const closeChatStreamClient = (client: ChatStreamClient): void => {
     if (client.closed) return;
     client.closed = true;
@@ -543,6 +548,10 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
     if (!chatSessions || !chatRunner) return reply.code(503).send(chatUnavailable());
     const sessionId = request.params.id;
     if (!(await chatSessions.get(sessionId))) return reply.code(404).send({ error: "Session not found" });
+    if ((chatStreamClients.get(sessionId)?.size ?? 0) >= MAX_CHAT_STREAM_CLIENTS_PER_SESSION
+        || chatStreamClientTotal >= MAX_CHAT_STREAM_CLIENTS_TOTAL) {
+      return reply.code(429).send({ error: "Too many active chat streams" });
+    }
     reply.hijack();
     reply.raw.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
@@ -557,13 +566,14 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
     }
     const client: ChatStreamClient = { response: reply.raw, queue: [], queuedBytes: 0, draining: false, closed: false };
     clients.add(client);
+    chatStreamClientTotal += 1;
     const keepAlive = setInterval(() => writeChatStreamFrame(client, ": keepalive\n\n"), 15_000);
     request.raw.on("close", () => {
       clearInterval(keepAlive);
       client.closed = true;
       client.queue = [];
       client.queuedBytes = 0;
-      clients.delete(client);
+      if (clients.delete(client)) chatStreamClientTotal = Math.max(0, chatStreamClientTotal - 1);
       if (clients.size === 0) chatStreamClients.delete(sessionId);
     });
   });
@@ -729,8 +739,17 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
 
   app.put<{ Body: ChatConfig }>("/api/chat/config", async (request, reply) => {
     if (!chatConfig) return reply.code(503).send(chatUnavailable());
-    if (!request.body || typeof request.body !== "object") return reply.code(400).send({ error: "config body is required" });
-    await chatConfig.save(request.body);
+    const raw: unknown = request.body;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return reply.code(400).send({ error: "config body is required" });
+    const next: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+    if ("pythonLibraries" in next) {
+      try {
+        next.pythonLibraries = validatePythonLibraries(next.pythonLibraries);
+      } catch (error) {
+        return reply.code(400).send({ error: errorMessage(error) });
+      }
+    }
+    await chatConfig.save(next as ChatConfig);
     return chatConfig.get();
   });
 
@@ -797,7 +816,7 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
     if (!chatSessions) return reply.code(503).send(chatUnavailable());
     const shareId = request.params.shareId;
     if (!/^[0-9a-f]{8}(?:[0-9a-f]{16})?$/.test(shareId)) return reply.code(400).send({ error: "Invalid share ID" });
-    const ip = request.socket.remoteAddress ?? "unknown";
+    const ip = trustedClientIp(request);
     sweepShareVerifyAttempts(Date.now());
     const lockedSeconds = shareVerifyLockedSeconds(ip);
     if (lockedSeconds > 0) return reply.code(429).send({ error: `Too many attempts, try again in ${lockedSeconds}s` });

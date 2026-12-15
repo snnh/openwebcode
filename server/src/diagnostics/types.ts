@@ -42,6 +42,8 @@ export interface DiagnosticRun {
   parseFallback: boolean;
   /** 解析失败回退时保留的输出原文尾部（有界，不丢数据）。 */
   outputTail?: string;
+  /** 输出超过桥接缓冲上限（或 core ring 溢出）时为 true；解析基于保留的尾部。 */
+  outputTruncated?: boolean;
   /** failures 的 name+file+line 稳定哈希；用于连续相同失败检测。 */
   signature: string;
   /** 同一签名的连续出现次数（≥2 时回授 agent 的摘要附提示）。 */

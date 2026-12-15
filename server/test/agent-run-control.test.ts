@@ -124,3 +124,19 @@ describe("RunControl ask_user 等待竞态", () => {
     expect((control as unknown as { interactionWaiters: Map<string, unknown> }).interactionWaiters.size).toBe(0);
   });
 });
+
+describe("RunControl 队列上限原子性", () => {
+  it("并发 enqueueSteering 不会突破 16 条上限", async () => {
+    const { session, running, control } = await makeControl("owc-queue-limit-");
+    running.set(session.id, new AbortController());
+    const outcomes = await Promise.allSettled(
+      Array.from({ length: 24 }, (_, index) => control.enqueueSteering(session.id, `消息 ${index}`)),
+    );
+    const fulfilled = outcomes.filter((outcome) => outcome.status === "fulfilled");
+    const rejected = outcomes.filter((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected");
+    expect(fulfilled).toHaveLength(16);
+    expect(rejected).toHaveLength(8);
+    for (const outcome of rejected) expect(outcome.reason).toMatchObject({ code: "full" });
+    expect((await control.listSteering(session.id))).toHaveLength(16);
+  });
+});
