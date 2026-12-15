@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactElement } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import type { ContextTokenUsage, ContextUsage, ContextView } from "../lib/contracts";
-import { cacheHitRate, cacheRateTone, cacheTone, estimateReusablePrefixTokens, formatCacheTitle, formatPrefixReuseTitle, prefixReuseRate, prefixReuseTone } from "../lib/cache-stats";
+import { cacheHitRate, cacheTone, estimateReusablePrefixTokens, formatCacheTitle, formatPrefixReuseTitle, prefixReuseRate, prefixReuseTone } from "../lib/cache-stats";
 import { deriveWindowInfo, windowLevel, windowUtilization, compactionThresholdPercent, type ContextWindowInfo } from "../lib/context-window";
 import { formatCurrency, formatDateTime, formatTokens, formatTokensShort, microToDecimal } from "../lib/format";
 import { compactionModeNameText } from "../lib/compaction";

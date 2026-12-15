@@ -189,3 +189,33 @@ describe("TimelinePanel", () => {
     expect((await screen.findAllByText("Imported")).length).toBeGreaterThan(0);
   });
 });
+
+
+describe("TimelinePanel 讨论徽标与已解决评论", () => {
+  it("徽标只统计整体讨论未解决数；已解决评论可重新打开", async () => {
+    const view: TimelineView = {
+      version: 1,
+      activeTreeId: "tree-1",
+      trees: [tree([task("leaf", { title: "Leaf", status: "active" })])],
+      annotations: [
+        { id: "overall-open", treeId: "tree-1", taskId: null, body: "整体未解决", author: "user", createdAt: now, resolved: false },
+        { id: "overall-done", treeId: "tree-1", taskId: null, body: "整体已解决", author: "user", createdAt: now, resolved: true },
+        { id: "task-open", treeId: "tree-1", taskId: "leaf", body: "任务级未解决", author: "user", createdAt: now, resolved: false },
+      ],
+      updatedAt: now,
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const json = (body: unknown): Response => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      if (url.endsWith("/timeline-state")) return json(view);
+      return json({ error: "not mocked" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const { container } = renderWithClient(<TimelinePanel sessionId="s1" running={false} />);
+    await screen.findByText("Leaf");
+    const heading = container.querySelector(".plan-timeline-discussion h3");
+    expect(heading?.textContent).toBe("讨论1");
+    expect(screen.getByRole("button", { name: "重新打开" })).toBeInTheDocument();
+    expect(screen.getByText("整体已解决")).toBeInTheDocument();
+  });
+});
