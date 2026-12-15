@@ -75,7 +75,7 @@ export function TimelineChip({ tree, decimals = 2, onOpen }: {
       <div className="timeline-chip-panel">
         <div className="timeline-chip-head">
           <b>{tree.title}</b>
-          <span className="timeline-chip-percent">{percent}%</span>
+          <span className="timeline-chip-percent">{percent}</span>
         </div>
         <div className="plan-timeline-legend timeline-chip-legend">
           <span><i className="timeline-seg-done" />{t("已完成", "Done")}</span>

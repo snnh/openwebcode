@@ -1,11 +1,13 @@
 /* Timeline：任务树、加权进度条与面板。 */
 
+.timeline-chip { padding-top: 0; padding-bottom: 0; }
 .timeline-chip summary { gap: 6px; }
+@media (hover: none) { .timeline-chip summary { min-height: 40px; } }
 .timeline-chip-label { font-size: var(--text-xs); color: var(--text-2); white-space: nowrap; }
 .timeline-chip summary:hover .timeline-chip-label,
 .timeline-chip[open] .timeline-chip-label { color: var(--text); }
 .timeline-chip-bar {
-  display: inline-flex;
+  display: flex;
   width: 56px;
   height: 4px;
   flex: none;
@@ -16,7 +18,7 @@
 .timeline-chip-bar > i { display: block; height: 100%; min-width: 0; }
 .timeline-chip-panel {
   position: absolute;
-  right: 0;
+  right: 8px;
   top: calc(100% + 4px);
   z-index: var(--z-panel);
   width: min(320px, calc(100vw - 24px));
@@ -42,7 +44,6 @@
 .timeline-chip-empty, .timeline-chip-more { margin: 0; font-size: var(--text-xs); color: var(--text-3); }
 .timeline-chip-open { justify-self: end; }
 
-.timeline-chip-bar,
 .plan-timeline-bar {
   display: flex;
   width: 100%;
@@ -52,7 +53,6 @@
   background: var(--surface-inset);
 }
 
-.timeline-chip-bar > i,
 .plan-timeline-bar > i {
   display: block;
   height: 100%;

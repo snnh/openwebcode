@@ -396,7 +396,7 @@
   }
   /* 弹层窄屏收边：min-width 不再顶出视口（弹层锚定触发按钮，形态接近底栏弹层） */
   .composer-popup { max-width: calc(100vw - 32px); }
-  .composer-menu .popover-menu { max-width: calc(100vw - 24px); }
+  .composer-menu .popover-menu { max-width: calc(100vw - 24px); max-height: 72vh; }
   /* 窄屏隐藏配置计数徽章（功能入口保留，视觉降噪） */
   .composer-menu-badge { display: none; }
 }
