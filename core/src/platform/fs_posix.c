@@ -67,7 +67,7 @@ owc_fs_error owc_fs_platform_write(const char *root,const char *path,const unsig
     if(have_existing){
         /* Preserve permissions/ownership when replacing an existing regular file
          * (the temporary inode starts as 0600 and would otherwise drop exec bits). */
-        (void)fchown(fd,existing.st_uid,existing.st_gid);
+        if(fchown(fd,existing.st_uid,existing.st_gid)!=0){/* best-effort: non-root cannot change owner; keep temp inode owner */}
         if(fchmod(fd,existing.st_mode & 0777)!=0){e=err();goto done;}
     }
     while(done<length){
