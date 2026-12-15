@@ -242,7 +242,31 @@ end:
 }
 static void info(const BY_HANDLE_FILE_INFORMATION*i,owc_fs_stat_result*r){ULARGE_INTEGER z,t;z.HighPart=i->nFileSizeHigh;z.LowPart=i->nFileSizeLow;t.HighPart=i->ftLastWriteTime.dwHighDateTime;t.LowPart=i->ftLastWriteTime.dwLowDateTime;r->type=(i->dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)?OWC_FS_TYPE_DIRECTORY:OWC_FS_TYPE_FILE;r->size=z.QuadPart;r->modified_ms=(long long)(t.QuadPart/10000ULL-11644473600000ULL);}
 owc_fs_error owc_fs_platform_stat(const char*root,const char*path,owc_fs_stat_result*r){HANDLE h;BY_HANDLE_FILE_INFORMATION i;owc_fs_error e=checked_open(root,path,0,OPEN_EXISTING,&h,NULL);if(e)return e;if(!GetFileInformationByHandle(h,&i)){CloseHandle(h);return winerr();}if((i.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)&&!is_configured_root_path(path)){/* checked_open already admitted configured bind links; mirror that verdict here from the handle's resolved path. */wchar_t resolved[32768];DWORD rn=GetFinalPathNameByHandleW(h,resolved,32768,FILE_NAME_NORMALIZED);int admitted=0;if(rn>0&&rn<32768){const wchar_t *bare=resolved;if(wcsncmp(resolved,L"\\\\?\\",4)==0)bare=resolved+4;admitted=bind_link_backing_match(resolved)||bind_link_virt_match(bare);}if(!admitted){CloseHandle(h);return OWC_FS_OUTSIDE_ROOT;}}info(&i,r);CloseHandle(h);return OWC_FS_OK;}
-owc_fs_error owc_fs_platform_list(const char*root,const char*path,owc_fs_list_result*r){HANDLE h,find;wchar_t*p,*pattern;WIN32_FIND_DATAW d;owc_fs_error e=checked_open(root,path,0,OPEN_EXISTING,&h,&p);if(e)return e;CloseHandle(h);pattern=(wchar_t*)malloc((wcslen(p)+3)*sizeof(*pattern));if(!pattern){free(p);return OWC_FS_NO_MEMORY;}wcscpy(pattern,p);wcscat(pattern,L"\\*");find=FindFirstFileW(pattern,&d);free(pattern);free(p);if(find==INVALID_HANDLE_VALUE)return winerr();do{owc_fs_entry*q;if(!wcscmp(d.cFileName,L".")||!wcscmp(d.cFileName,L"..")||(d.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT))continue;if(r->count>=OWC_FS_MAX_LIST_ENTRIES){r->truncated=1;break;}q=(owc_fs_entry*)realloc(r->entries,(r->count+1)*sizeof(*q));if(!q){FindClose(find);owc_fs_list_free(r);return OWC_FS_NO_MEMORY;}r->entries=q;r->entries[r->count].name=utf8(d.cFileName);if(!r->entries[r->count].name){FindClose(find);owc_fs_list_free(r);return OWC_FS_INVALID_UTF8;}r->entries[r->count].type=(d.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)?OWC_FS_TYPE_DIRECTORY:OWC_FS_TYPE_FILE;r->entries[r->count].size=((unsigned long long)d.nFileSizeHigh<<32)|d.nFileSizeLow;r->count++;}while(FindNextFileW(find,&d));FindClose(find);return OWC_FS_OK;}
+owc_fs_error owc_fs_platform_list(const char*root,const char*path,owc_fs_list_result*r){
+    HANDLE h,find;wchar_t*p,*pattern;WIN32_FIND_DATAW d;owc_fs_error e;size_t capacity=0;
+    e=checked_open(root,path,0,OPEN_EXISTING,&h,&p);if(e)return e;CloseHandle(h);
+    pattern=(wchar_t*)malloc((wcslen(p)+3)*sizeof(*pattern));if(!pattern){free(p);return OWC_FS_NO_MEMORY;}
+    wcscpy(pattern,p);wcscat(pattern,L"\\*");find=FindFirstFileW(pattern,&d);free(pattern);free(p);
+    if(find==INVALID_HANDLE_VALUE)return winerr();
+    do{
+        owc_fs_entry*q;
+        if(!wcscmp(d.cFileName,L".")||!wcscmp(d.cFileName,L"..")||(d.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT))continue;
+        if(r->count>=OWC_FS_MAX_LIST_ENTRIES){r->truncated=1;break;}
+        if(r->count==capacity){
+            size_t next=capacity?capacity*2:16;
+            if(next>OWC_FS_MAX_LIST_ENTRIES)next=OWC_FS_MAX_LIST_ENTRIES;
+            q=(owc_fs_entry*)realloc(r->entries,next*sizeof(*q));
+            if(!q){FindClose(find);owc_fs_list_free(r);return OWC_FS_NO_MEMORY;}
+            r->entries=q;capacity=next;
+        }
+        r->entries[r->count].name=utf8(d.cFileName);
+        if(!r->entries[r->count].name){FindClose(find);owc_fs_list_free(r);return OWC_FS_INVALID_UTF8;}
+        r->entries[r->count].type=(d.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)?OWC_FS_TYPE_DIRECTORY:OWC_FS_TYPE_FILE;
+        r->entries[r->count].size=((unsigned long long)d.nFileSizeHigh<<32)|d.nFileSizeLow;
+        r->count++;
+    }while(FindNextFileW(find,&d));
+    FindClose(find);return OWC_FS_OK;
+}
 
 /* ReadDirectoryChangesW with an overlapped completion event: a pending
  * directory read accumulates FILE_NOTIFY_INFORMATION records into the fixed

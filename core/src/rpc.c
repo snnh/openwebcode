@@ -183,16 +183,22 @@ int owc_rpc_read(owc_rpc *rpc, char **body, size_t *length) {
     (*body)[content_length]='\0'; *length=content_length; return 1;
 }
 
-static char *base64_encode(const unsigned char *data, size_t length) {
+static size_t base64_encode_into(const unsigned char *data, size_t length, char *out) {
     static const char table[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    size_t i,o=0,out_length=4*((length+2)/3); char *out=(char *)malloc(out_length+1);
-    if(!out) return NULL;
+    size_t i,o=0;
     for(i=0;i<length;i+=3) {
         unsigned value=(unsigned)data[i]<<16;
         value |= i+1<length?(unsigned)data[i+1]<<8:0; value |= i+2<length?data[i+2]:0;
         out[o++]=table[value>>18&63]; out[o++]=table[value>>12&63]; out[o++]=i+1<length?table[value>>6&63]:'='; out[o++]=i+2<length?table[value&63]:'=';
     }
-    out[o]='\0'; return out;
+    return o;
+}
+
+static char *base64_encode(const unsigned char *data, size_t length) {
+    size_t out_length=4*((length+2)/3); char *out=(char *)malloc(out_length+1);
+    if(!out) return NULL;
+    (void)base64_encode_into(data,length,out);
+    out[out_length]='\0'; return out;
 }
 
 /* JSON-RPC 2.0 requires an id that is neither a string nor a number to be
@@ -2229,7 +2235,7 @@ static int handle_fs(owc_rpc *rpc,const owc_json *id,const char *method,const ow
     if(!allowed_keys(p,sp,2))return reply_error(rpc,id,-32602,"operation contains unknown fields");
     if(!strcmp(method,"fs.stat")){owc_fs_stat_result r;e=owc_fs_stat(cwd,path,&r);if(e)return reply_error(rpc,id,fs_code(e),owc_fs_error_message(e));b=(char*)malloc(256);if(!b)return reply_error(rpc,id,-32000,"out of memory");snprintf(b,256,"{\"type\":\"%s\",\"size\":%llu,\"modifiedMs\":%lld}",type_name(r.type),r.size,r.modified_ms);i=reply_result(rpc,id,b);free(b);return (int)i;}
     if(!strcmp(method,"fs.hash")){char digest[65];size_t size=0;e=owc_fs_hash(cwd,path,digest,&size);if(e)return reply_error(rpc,id,fs_code(e),owc_fs_error_message(e));b=(char*)malloc(128);if(!b)return reply_error(rpc,id,-32000,"out of memory");snprintf(b,128,"{\"sha256\":\"%s\",\"size\":%zu}",digest,size);i=reply_result(rpc,id,b);free(b);return (int)i;}
-    if(!strcmp(method,"fs.readBase64")){owc_fs_binary_result r;char *encoded;size_t n;e=owc_fs_read_binary(cwd,path,&r);if(e)return reply_error(rpc,id,fs_code(e),owc_fs_error_message(e));encoded=base64_encode(r.data,r.size);if(!encoded){owc_fs_binary_free(&r);return reply_error(rpc,id,-32000,"out of memory");}n=(size_t)snprintf(NULL,0,"{\"base64\":\"%s\",\"size\":%zu,\"truncated\":%s}",encoded,r.size,r.truncated?"true":"false");b=(char*)malloc(n+1);if(b)snprintf(b,n+1,"{\"base64\":\"%s\",\"size\":%zu,\"truncated\":%s}",encoded,r.size,r.truncated?"true":"false");free(encoded);owc_fs_binary_free(&r);if(!b)return reply_error(rpc,id,-32000,"out of memory");i=reply_result(rpc,id,b);free(b);return (int)i;}
+    if(!strcmp(method,"fs.readBase64")){owc_fs_binary_result r;size_t encoded_length,prefix_length=11;char suffix[96];int suffix_length;e=owc_fs_read_binary(cwd,path,&r);if(e)return reply_error(rpc,id,fs_code(e),owc_fs_error_message(e));encoded_length=4*((r.size+2)/3);suffix_length=snprintf(suffix,sizeof(suffix),"\",\"size\":%zu,\"truncated\":%s}",r.size,r.truncated?"true":"false");if(suffix_length<0||(size_t)suffix_length>=sizeof(suffix)){owc_fs_binary_free(&r);return reply_error(rpc,id,-32000,"out of memory");}b=(char*)malloc(prefix_length+encoded_length+(size_t)suffix_length+1);if(!b){owc_fs_binary_free(&r);return reply_error(rpc,id,-32000,"out of memory");}(void)memcpy(b,"{\"base64\":\"",prefix_length);(void)base64_encode_into(r.data,r.size,b+prefix_length);(void)memcpy(b+prefix_length+encoded_length,suffix,(size_t)suffix_length+1);owc_fs_binary_free(&r);i=reply_result(rpc,id,b);free(b);return (int)i;}
     {owc_fs_list_result r;e=owc_fs_list(cwd,path,&r);if(e)return reply_error(rpc,id,fs_code(e),owc_fs_error_message(e));b=(char*)malloc(13+32);if(!b){owc_fs_list_free(&r);return reply_error(rpc,id,-32000,"out of memory");}strcpy(b,"{\"entries\":[");for(i=0;i<r.count;i++){char*q=owc_json_escape_string(r.entries[i].name);if(!q){free(b);owc_fs_list_free(&r);return reply_error(rpc,id,-32000,"out of memory");}if(!json_appendf(&b,"%s{\"name\":%s,\"type\":\"%s\",\"size\":%llu}",i?",":"",q,type_name(r.entries[i].type),r.entries[i].size)){free(q);free(b);owc_fs_list_free(&r);return reply_error(rpc,id,-32000,"out of memory");}free(q);}if(!json_appendf(&b,"],\"truncated\":%s}",r.truncated?"true":"false")){free(b);owc_fs_list_free(&r);return reply_error(rpc,id,-32000,"out of memory");}owc_fs_list_free(&r);i=reply_result(rpc,id,b);free(b);return (int)i;}
 }
 

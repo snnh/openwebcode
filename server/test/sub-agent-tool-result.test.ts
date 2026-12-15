@@ -1,8 +1,9 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, readdir, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { runSubAgent } from "../src/agent/sub-agent.js";
+import { mergeSubagentTranscript, subagentTranscriptPaths } from "../src/agent/subagent-transcript.js";
 import type { Provider } from "../src/providers/provider.js";
 import { makeFakeCore } from "./helpers/fake-core.js";
 import { tempRoot } from "./helpers/temp-roots.js";
@@ -134,8 +135,11 @@ describe("子代理工具循环", () => {
       signal: new AbortController().signal,
       taskId: "task-live",
       onProgress: () => {
-        // persistTranscript 在 onProgress 前完成原子替换，回调里可直接读快照
-        snapshots.push(JSON.parse(readFileSync(path.join(root, "subagents", "task-live.json"), "utf8")));
+        // 运行期转录 = 基快照 + 增量 journal；测试同步读取并合并验证实时可见性
+        const { snapshotPath, journalPath } = subagentTranscriptPaths(root, "task-live");
+        const snapshotRaw = readFileSync(snapshotPath, "utf8");
+        const journalRaw = existsSync(journalPath) ? readFileSync(journalPath, "utf8") : undefined;
+        snapshots.push(mergeSubagentTranscript(snapshotRaw, journalRaw) as typeof snapshots[number]);
       },
     });
     const running = snapshots.find((snapshot) => snapshot.status === "running");

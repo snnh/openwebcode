@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readdir, rm, stat } from "node:fs/promises";
+import { appendFile, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { writeUtf8Atomically } from "../atomic-file.js";
 import type { CoreClientLike } from "../core-client.js";
@@ -36,6 +36,7 @@ import {
 } from "./swarm-board.js";
 import { resolveShell, type ResolvedShell } from "./shell-detect.js";
 import { normalizeBuiltinToolInput } from "./tool-alias.js";
+import { subagentTranscriptPaths } from "./subagent-transcript.js";
 
 /**
  * 子代理允许使用的只读工具全集（构造上只读；subagent 不在其中，子代理不可再派生）。
@@ -210,38 +211,74 @@ export async function runSubAgent(options: SubAgentOptions): Promise<SubAgentRes
   const toolsUsed: string[] = [];
   let turns = 0;
   let conclusion = "";
-  // 转录边跑边写：子代理标签页以会话流形式实时展示内部消息。写入走原子替换，
-  // 避免轮询方读到半截 JSON；失败只告警，绝不影响子代理本身。
-  const transcriptPath = path.join(options.contextRoot, "subagents", `${taskId}.json`);
+  // 转录边跑边写：子代理标签页以会话流形式实时展示内部消息。
+  // 性能：running 阶段只做「初始一次快照 + 每轮少量增量 journal 追加」（O(n) 总写入），
+  // 不再每轮整份 JSON 原子重写（长任务原为 O(n²) 字节 I/O）；终态写一份完整快照并删 journal。
+  // 读取方（路由）合并 snapshot + journal；截断/半行崩溃记录由合并函数容忍。
+  const transcriptDir = path.join(options.contextRoot, "subagents");
+  const { snapshotPath, journalPath } = subagentTranscriptPaths(options.contextRoot, taskId);
+  let journalReady = false;
+  let persistedMessageCount = 0;
+  let lastMetaFingerprint = "";
   let finalStatus: "done" | "failed" = "done";
   let finalError: string | undefined;
-  const persistTranscript = async (status: "running" | "done" | "failed", error?: string): Promise<void> => {
+  const transcriptPayload = (status: "running" | "done" | "failed", error: string | undefined, now: string): Record<string, unknown> => ({
+    id: taskId,
+    prompt: options.prompt,
+    ...(options.agent ? { agent: options.agent } : {}),
+    startedAt,
+    updatedAt: now,
+    ...(status === "running" ? {} : { finishedAt: now }),
+    status,
+    ...(error ? { error: error.slice(0, 4_000) } : {}),
+    turns,
+    toolsUsed: [...toolsUsed],
+    conclusion,
+    messages,
+  });
+  const persistSnapshot = async (status: "running" | "done" | "failed", error?: string): Promise<boolean> => {
     const now = new Date().toISOString();
     try {
-      await ensureDirWithMode(path.dirname(transcriptPath), 0o700);
-      await writeUtf8Atomically(
-        transcriptPath,
-        `${JSON.stringify({
-          id: taskId,
-          prompt: options.prompt,
-          ...(options.agent ? { agent: options.agent } : {}),
-          startedAt,
-          updatedAt: now,
-          ...(status === "running" ? {} : { finishedAt: now }),
-          status,
-          ...(error ? { error: error.slice(0, 4_000) } : {}),
-          turns,
-          toolsUsed: [...toolsUsed],
-          conclusion,
-          messages,
-        })}\n`,
-        { mode: 0o600 },
-      );
+      await ensureDirWithMode(transcriptDir, 0o700);
+      await writeUtf8Atomically(snapshotPath, `${JSON.stringify(transcriptPayload(status, error, now))}\n`, { mode: 0o600 });
+      return true;
     } catch (writeError) {
       process.stderr.write(`[sub-agent] 转录写入失败：${writeError instanceof Error ? writeError.message : String(writeError)}\n`);
+      return false;
     }
   };
-  await persistTranscript("running");
+  const persistDelta = async (): Promise<void> => {
+    const metaFingerprint = JSON.stringify([turns, toolsUsed, conclusion]);
+    const appendMessages = messages.slice(persistedMessageCount);
+    if (appendMessages.length === 0 && metaFingerprint === lastMetaFingerprint) return;
+    try {
+      if (!journalReady) {
+        await ensureDirWithMode(transcriptDir, 0o700);
+        journalReady = true;
+      }
+      const now = new Date().toISOString();
+      const delta = {
+        updatedAt: now,
+        turns,
+        toolsUsed: [...toolsUsed],
+        conclusion,
+        ...(appendMessages.length > 0 ? { appendMessages } : {}),
+      };
+      await appendFile(journalPath, `${JSON.stringify(delta)}\n`, { encoding: "utf8", mode: 0o600 });
+      persistedMessageCount = messages.length;
+      lastMetaFingerprint = metaFingerprint;
+    } catch (writeError) {
+      process.stderr.write(`[sub-agent] 转录追加失败：${writeError instanceof Error ? writeError.message : String(writeError)}\n`);
+    }
+  };
+  const finalizeTranscript = async (status: "done" | "failed", error?: string): Promise<void> => {
+    const written = await persistSnapshot(status, error);
+    if (written) await rm(journalPath, { force: true }).catch(() => undefined);
+  };
+  await rm(journalPath, { force: true }).catch(() => undefined);
+  await persistSnapshot("running");
+  persistedMessageCount = messages.length;
+  lastMetaFingerprint = JSON.stringify([turns, toolsUsed, conclusion]);
   try {
     let finished = false;
     let lastText = "";
@@ -274,7 +311,7 @@ export async function runSubAgent(options: SubAgentOptions): Promise<SubAgentRes
       for (const usage of accumulator.usages) await options.onUsage?.(usage);
       if (assistantContent.length > 0) messages.push(subMessage("assistant", assistantContent));
       lastText = accumulator.text || lastText;
-      await persistTranscript("running");
+      await persistDelta();
       options.onProgress?.({ turns, toolsUsed: [...toolsUsed] });
       const toolCalls = assistantContent.filter((block) => block.type === "tool_call");
       // 兼容 provider 可能给出非 tool_use 的 stop reason 但已产生 tool_call：与主循环一致，
@@ -291,7 +328,7 @@ export async function runSubAgent(options: SubAgentOptions): Promise<SubAgentRes
         results.push({ type: "tool_result", toolCallId: call.id, content: outcome.content, isError: outcome.isError });
       }
       messages.push(subMessage("tool", results));
-      await persistTranscript("running");
+      await persistDelta();
       options.onProgress?.({ turns, toolsUsed: [...toolsUsed] });
     }
     conclusion = finished
@@ -312,9 +349,9 @@ export async function runSubAgent(options: SubAgentOptions): Promise<SubAgentRes
     }
     throw error;
   } finally {
-    await persistTranscript(finalStatus, finalError);
+    await finalizeTranscript(finalStatus, finalError);
     // 转录是运行期视图：终态后只保留最近若干份，防长会话反复委派撑爆 subagents/。
-    await pruneSubagentTranscripts(path.dirname(transcriptPath)).catch(() => undefined);
+    await pruneSubagentTranscripts(transcriptDir).catch(() => undefined);
   }
 }
 
@@ -329,6 +366,11 @@ async function pruneSubagentTranscripts(directory: string): Promise<void> {
     return;
   }
   const files = names.filter((name) => name.endsWith(".json"));
+  const snapshots = new Set(files);
+  // 快照已不存在的孤儿 journal（如崩溃/手工清理后残留）一并清掉
+  const orphanJournals = names.filter((name) => name.endsWith(".journal.jsonl") &&
+    !snapshots.has(name.replace(/\.journal\.jsonl$/, ".json")));
+  await Promise.all(orphanJournals.map((name) => rm(path.join(directory, name), { force: true }).catch(() => undefined)));
   if (files.length <= SUBAGENT_TRANSCRIPT_LIMIT) return;
   const entries = await Promise.all(files.map(async (name) => {
     try {
@@ -342,7 +384,10 @@ async function pruneSubagentTranscripts(directory: string): Promise<void> {
     .filter((entry): entry is { name: string; mtimeMs: number } => entry !== undefined)
     .sort((left, right) => left.mtimeMs - right.mtimeMs)
     .slice(0, files.length - SUBAGENT_TRANSCRIPT_LIMIT);
-  await Promise.all(expired.map((entry) => rm(path.join(directory, entry.name), { force: true }).catch(() => undefined)));
+  await Promise.all(expired.flatMap((entry) => [
+    rm(path.join(directory, entry.name), { force: true }).catch(() => undefined),
+    rm(path.join(directory, entry.name.replace(/\.json$/, ".journal.jsonl")), { force: true }).catch(() => undefined),
+  ]));
 }
 
 /** swarm 成员系统提示段：成员表（含分工）+ 自身位置/档位 + 协作引导。 */

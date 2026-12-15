@@ -226,6 +226,10 @@ export async function* readSseData(body: ReadableStream<Uint8Array>, options?: S
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  /** 已消费/已搜索到的块内下标：事件逐个切片只前进游标，不反复拷贝整个 buffer。 */
+  let consumed = 0;
+  let searchStart = 0;
+  const boundary = /\r?\n\r?\n/g;
   // 计时只在产出 data 事件时重置：代理/网关的心跳注释（": ping"）会持续喂字节，
   // 按字节或按 chunk 计时都会被心跳无限续命，半开连接永远暴露不出来
   let idleDeadline = Date.now() + idleTimeoutMs;
@@ -249,11 +253,14 @@ export async function* readSseData(body: ReadableStream<Uint8Array>, options?: S
     while (true) {
       const { done, value } = await read();
       buffer += decoder.decode(value, { stream: !done });
+      // 从上次搜索位置继续找事件边界（分隔符最长 4 字节，跨 chunk 时保留尾部重扫）
       while (true) {
-        const match = /\r?\n\r?\n/.exec(buffer);
+        boundary.lastIndex = Math.max(consumed, searchStart);
+        const match = boundary.exec(buffer);
         if (!match || match.index === undefined) break;
-        const event = buffer.slice(0, match.index).replace(/\r/g, "");
-        buffer = buffer.slice(match.index + match[0].length);
+        const event = buffer.slice(consumed, match.index).replace(/\r/g, "");
+        consumed = match.index + match[0].length;
+        searchStart = consumed;
         const data = sseEventData(event);
         if (data) {
           idleDeadline = Date.now() + idleTimeoutMs;
@@ -263,17 +270,28 @@ export async function* readSseData(body: ReadableStream<Uint8Array>, options?: S
       if (done) {
         // 流末尾残留 buffer 可能无空行终止（端点提前关连接）：按最后一个事件再解析一次，
         // 否则收尾事件（如 [DONE]）被静默丢弃，成功响应会因此判失败
-        const data = sseEventData(buffer.replace(/\r/g, ""));
+        const data = sseEventData(buffer.slice(consumed).replace(/\r/g, ""));
         if (data) yield data;
         break;
       }
-      // 单事件字节上限：buffer 持续增长却等不到事件边界，判确定性协议错误（不可重试）
-      if (Buffer.byteLength(buffer, "utf8") > MAX_SSE_EVENT_BYTES) {
+      // 单事件字节上限：先按 UTF-16 长度做零成本上界判断（UTF-8 字节数 ≤ 3×length），
+      // 仅当长度落入可能超限的区间时才计算真实字节数。
+      const remainingLength = buffer.length - consumed;
+      if (remainingLength > MAX_SSE_EVENT_BYTES ||
+          (remainingLength > MAX_SSE_EVENT_BYTES / 3 && Buffer.byteLength(buffer.slice(consumed), "utf8") > MAX_SSE_EVENT_BYTES)) {
         throw new ProviderError(
           "stream_interrupted",
           `SSE event exceeded ${MAX_SSE_EVENT_BYTES} bytes without an event boundary`,
           false,
         );
+      }
+      // 下一轮从末尾回退最多 3 个字符，覆盖被 chunk 切开的 \r\n\r\n 分隔符
+      searchStart = Math.max(consumed, buffer.length - 3);
+      // 及时丢弃已消费前缀，避免大量事件后 buffer 长期持有旧内容；单事件很大时不会触发
+      if (consumed > 64 * 1024) {
+        buffer = buffer.slice(consumed);
+        searchStart = Math.max(0, searchStart - consumed);
+        consumed = 0;
       }
     }
   } finally {
@@ -282,7 +300,6 @@ export async function* readSseData(body: ReadableStream<Uint8Array>, options?: S
     reader.releaseLock();
   }
 }
-
 /** 从一个 SSE 事件块（已去 \r）中提取 data 载荷：多行 data: 按 SSE 规范以 \n 拼接。 */
 function sseEventData(event: string): string {
   return event
@@ -307,8 +324,20 @@ function toOpenAIMessages(system: string, messages: ChatMessage[], providerName?
   // 结果未落盘、压缩边界裁掉 assistant 留结果。先收集 tool_result 映射，tool_call 发出后
   // 立即内联对应 tool 消息（缺失补占位），tool 角色消息不再单独输出（游离结果丢弃）。
   const outputs = collectToolOutputs(messages);
-  const fallbackOutputs = [...outputs.entries()];
+  // 候补输出池用游标顺序扫描（O(输出数) 均摊）：旧实现对每个 tool_call 线性 find，
+  // 长会话工具调用密集时是 O(N×M)。consumedOutputIds 仍可被精确 call id 提前标记，
+  // 游标遇到已消费 id 会跳过，语义与旧 find 完全一致。
+  const fallbackIds = [...outputs.keys()];
+  let fallbackCursor = 0;
   const consumedOutputIds = new Set<string>();
+  const nextFallbackOutput = (): [string, string] | undefined => {
+    while (fallbackCursor < fallbackIds.length) {
+      const id = fallbackIds[fallbackCursor]!;
+      if (consumedOutputIds.has(id)) { fallbackCursor += 1; continue; }
+      return [id, outputs.get(id)!];
+    }
+    return undefined;
+  };
   const toolMedia = collectToolMedia(messages);
   const result: Array<Record<string, unknown>> = [{ role: "system", content: system }];
   const emitted = new Set<string>();
@@ -349,7 +378,7 @@ function toOpenAIMessages(system: string, messages: ChatMessage[], providerName?
         .filter((block): block is ToolCallContent => {
           if (block.type !== "tool_call" || emitted.has(block.id)) return false;
           if (outputs.has(block.id)) return true;
-          return fallbackOutputs.some(([id]) => !consumedOutputIds.has(id));
+          return nextFallbackOutput() !== undefined;
         })
         .map((block) => ({
           id: block.id,
@@ -380,9 +409,7 @@ function toOpenAIMessages(system: string, messages: ChatMessage[], providerName?
       const batchMedia: ToolMediaItem[] = [];
       for (const call of toolCalls) {
         const exactOutput = outputs.get(call.id);
-        const fallbackOutput = exactOutput === undefined
-          ? fallbackOutputs.find(([id]) => !consumedOutputIds.has(id))
-          : undefined;
+        const fallbackOutput = exactOutput === undefined ? nextFallbackOutput() : undefined;
         consumedOutputIds.add(exactOutput !== undefined ? call.id : (fallbackOutput?.[0] ?? call.id));
         result.push({
           role: "tool",

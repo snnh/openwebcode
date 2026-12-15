@@ -25,6 +25,11 @@
 - **有界输出与限流**：filtered-proxy 启动阶段 stdout 限制 256 KiB 并处理 core ring 截断；search job stdout 限制 8 MiB；分享口令失败表增加 TTL/容量上限；聊天图片读取前检查 10 MiB 上限。
 - **依赖与前端加固**：升级 `ws` 8.23.2、`glob` 14.0.9、`dompurify` 3.5.1（生产 `npm audit` 清零）；CSP 增加 `worker-src`、`object-src`、`base-uri`、`form-action`；补充高亮 HTML 转义回归测试；SSE 完成刷新合并并发请求，消息比较避免对整段 base64 做 JSON 序列化。
 
+### 性能与内存
+
+- **服务端热路径**：OpenAI 兼容 tool_call 配对从 O(N×M) 线性查找改为游标顺序扫描；SSE 解析按游标推进事件边界并避免逐 chunk 全量字节测量/重切；子代理转录改为「基快照 + 运行期增量 journal 追加」，终态写完整快照并清理 journal，长任务转录写入由 O(n²) 降为 O(n)（路由透明合并，兼容截断半行）；公开分享查找增加 shareId→会话索引，不再每个请求全盘读取 chat meta。
+- **core 执行器**：`fs.readBase64` 直接写入最终 JSON 缓冲区（省去 base64 中间串与二次 `snprintf` 复制）；Windows 目录列表 realloc 改为倍增扩容（与 POSIX 对齐）。
+
 ### 工程
 
 - **开发/沙盒 Node 基线**：仓库根新增 `.nvmrc`（Node 24.24.0）。项目最低支持版本仍为 24.22.1，`engines`、CI 与安装器不变；nvm/fnm 用户在仓库根执行 `nvm use` / `fnm use` 即可使用 24.24.0。文档补充推荐 uv 0.13.15（宿主命令，仅记录、不做硬校验）。

@@ -1,10 +1,9 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import { defaultSandboxPolicy } from "../sessions/default-sandbox.js";
 import { ContextManager } from "../context/context-manager.js";
 import { SubAgentLaunchError } from "../agent/agent-runner.js";
+import { readSubagentTranscript } from "../agent/subagent-transcript.js";
 import { errorMessage } from "../error-utils.js";
 import { resolveActiveLeafId } from "../sessions/session-tree.js";
 import { checkpointSummary } from "../snapshots/backend.js";
@@ -469,17 +468,13 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(request.params.taskId)) {
       return reply.code(400).send({ error: "taskId must be a uuid" });
     }
-    const transcriptPath = path.join(sessions.contextRoot(request.params.id), "subagents", `${request.params.taskId}.json`);
-    let raw: string;
+    let transcript: Record<string, unknown> | undefined;
     try {
-      raw = await readFile(transcriptPath, "utf8");
-    } catch {
-      return reply.code(404).send({ error: "Subagent transcript not found" });
-    }
-    try {
-      return JSON.parse(raw) as unknown;
+      transcript = await readSubagentTranscript(sessions.contextRoot(request.params.id), request.params.taskId);
     } catch {
       return reply.code(500).send({ error: "Subagent transcript is corrupted" });
     }
+    if (!transcript) return reply.code(404).send({ error: "Subagent transcript not found" });
+    return transcript;
   });
 }

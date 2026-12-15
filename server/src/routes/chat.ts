@@ -27,6 +27,24 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
   const chatRunner = dependencies.chatRunner;
   const chatAssistants = dependencies.chatAssistants;
   const chatUnavailable = () => ({ error: "Chat mode not available" });
+  /** shareId → 会话 id 的小索引：避免每个公开分享请求都 chatSessions.list() 全盘读 meta。 */
+  const shareSessionIds = new Map<string, string>();
+  const findSharedSession = async (shareId: string): Promise<ChatSessionMeta | undefined> => {
+    if (!chatSessions) return undefined;
+    const cachedId = shareSessionIds.get(shareId);
+    if (cachedId) {
+      const cached = await chatSessions.get(cachedId);
+      if (cached?.share?.id === shareId) return cached;
+      shareSessionIds.delete(shareId);
+    }
+    const sessions = await chatSessions.list();
+    let found: ChatSessionMeta | undefined;
+    for (const entry of sessions) {
+      if (entry.share?.id) shareSessionIds.set(entry.share.id, entry.id);
+      if (entry.share?.id === shareId) found = entry;
+    }
+    return found;
+  };
   // chat SSE：每会话一组活跃 text/event-stream 连接，runner 文本增量/工具事件经此广播。
   // 每个客户端带一个有界发送队列：慢客户端 write=false 时先排队，超过上限直接断开，
   // 避免 Node 的 ServerResponse 内部缓冲无界增长拖垮进程。
@@ -658,12 +676,15 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
       ...(password ? { passwordHash: await hashSharePassword(password) } : {}),
     };
     const updated = await chatSessions.updateMeta(request.params.id, { share });
+    shareSessionIds.set(share.id, request.params.id);
     return reply.code(201).send(publicMeta(updated).share);
   });
 
   app.delete<{ Params: { id: string } }>("/api/chat/sessions/:id/share", async (request, reply) => {
     if (!chatSessions) return reply.code(503).send(chatUnavailable());
-    if (!(await chatSessions.get(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    const meta = await chatSessions.get(request.params.id);
+    if (!meta) return reply.code(404).send({ error: "Session not found" });
+    if (meta.share) shareSessionIds.delete(meta.share.id);
     await chatSessions.updateMeta(request.params.id, { share: undefined });
     return reply.code(204).send();
   });
@@ -780,7 +801,7 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
     sweepShareVerifyAttempts(Date.now());
     const lockedSeconds = shareVerifyLockedSeconds(ip);
     if (lockedSeconds > 0) return reply.code(429).send({ error: `Too many attempts, try again in ${lockedSeconds}s` });
-    const session = (await chatSessions.list()).find((entry) => entry.share?.id === shareId);
+    const session = await findSharedSession(shareId);
     if (!session?.share) return reply.code(404).send({ error: "Share not found" });
     if (session.share.passwordHash) {
       const password = request.body?.password;
@@ -813,7 +834,7 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
     if (!chatSessions) return reply.code(503).send(chatUnavailable());
     const shareId = request.params.shareId;
     if (!/^[0-9a-f]{8}(?:[0-9a-f]{16})?$/.test(shareId)) return reply.code(400).send({ error: "Invalid share ID" });
-    const session = (await chatSessions.list()).find((entry) => entry.share?.id === shareId);
+    const session = await findSharedSession(shareId);
     if (!session?.share) return reply.code(404).send({ error: "Share not found" });
     // 密码保护：校验 verify 颁发的 token（HMAC-SHA256(secret, shareId:passwordHash)）
     if (session.share.passwordHash) {
@@ -833,7 +854,7 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
     if (!chatSessions) return reply.code(503).send(chatUnavailable());
     const shareId = request.params.shareId;
     if (!/^[0-9a-f]{8}(?:[0-9a-f]{16})?$/.test(shareId)) return reply.code(400).send({ error: "Invalid share ID" });
-    const session = (await chatSessions.list()).find((entry) => entry.share?.id === shareId);
+    const session = await findSharedSession(shareId);
     if (!session?.share) return reply.code(404).send({ error: "Share not found" });
     if (session.share.passwordHash) {
       const token = request.query.token;
