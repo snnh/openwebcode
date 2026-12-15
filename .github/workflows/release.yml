@@ -560,6 +560,7 @@ jobs:
           INPUT_TAG: ${{ inputs.tag }}
           REF_NAME: ${{ github.ref_name }}
           INPUT_BOOTSTRAP: ${{ inputs.bootstrap_benchmark_baseline }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           TSX=server/node_modules/.bin/tsx
@@ -610,8 +611,6 @@ jobs:
           if [ "$REGRESSION" -eq 1 ]; then
             echo "::warning::性能回归超过 15% 阈值（已降级为警告，不阻断发布）"
           fi
-        env:
-          GH_TOKEN: ${{ github.token }}
       - name: Prepare benchmark release assets
         shell: bash
         run: |
