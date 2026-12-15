@@ -232,7 +232,7 @@
 .popover-group-name { flex: 1; text-align: left; }
 .popover-group-count { color: var(--text-3); font-weight: var(--fw-400); }
 /* 思考开关行与程度滑块（模型弹层底部固定区） */
-.popover-thinking-row { display: flex; align-items: center; justify-content: space-between; padding: 0 8px; }
+.popover-thinking-row { display: flex; align-items: center; justify-content: space-between; padding: 0 8px; cursor: pointer; }
 .popover-thinking-row .popover-section-label { margin: 2px 0 4px; }
 .thinking-slider { padding: 0 8px 6px; }
 .thinking-slider.disabled { opacity: 0.5; }
@@ -416,6 +416,18 @@
   .composer-attach.icon-btn { width: 44px; height: 44px; }
   .composer-send { width: 44px; height: 44px; }
   .composer-menu-btn { min-height: 40px; }
+  /* 弹层内表单控件触控目标：模型项/分组/开关/下拉/思考档位均 ≥40px 命中区 */
+  .popover-menu .popover-item { min-height: 40px; align-items: center; }
+  .popover-menu .popover-group-header { min-height: 40px; }
+  .popover-menu .popover-select-row,
+  .popover-menu .popover-check-row,
+  .popover-menu .popover-thinking-row { min-height: 44px; }
+  .popover-menu .popover-select-row .input { height: 40px; font-size: var(--text-s); }
+  .popover-menu .toggle-switch { min-width: 44px; min-height: 44px; align-items: center; justify-content: center; }
+  .popover-menu .popover-thinking { padding-bottom: 4px; }
+  .popover-menu .thinking-slider-row { flex-wrap: wrap; row-gap: 4px; }
+  .popover-menu .thinking-cells { order: 3; flex: 1 0 100%; gap: 4px; }
+  .popover-menu .thinking-cell { height: 32px; }
 }
 
 .composer-model-cycle {
@@ -429,3 +441,4 @@
 .popover-select-row .input { width: 132px; height: 26px; padding: 0 6px; font-size: var(--text-xs); }
 .popover-check-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .popover-check-row .popover-section-label { margin: 0; }
+.popover-inline-note { margin: 2px 8px 6px; font-size: var(--text-2xs); color: var(--text-3); line-height: 1.4; }

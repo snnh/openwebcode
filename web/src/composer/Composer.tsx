@@ -651,11 +651,13 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
     : supportedThinking.includes("adaptive") && !supportedThinking.includes("enabled")
       ? "mode:adaptive"
       : "mode:enabled";
-  const thinkingBadge: [string, string] = !thinkingOn
-    ? THINKING_LABEL.disabled!
-    : currentEffort
-      ? (EFFORT_LABEL[currentEffort] ?? [currentEffort, currentEffort])
-      : THINKING_LABEL.enabled!;
+  const thinkingBadge: [string, string] = persistentReasoning
+    ? ["24h", "24h"]
+    : !thinkingOn
+      ? THINKING_LABEL.disabled!
+      : currentEffort
+        ? (EFFORT_LABEL[currentEffort] ?? [currentEffort, currentEffort])
+        : THINKING_LABEL.enabled!;
   const selectionUnavailable = session.provider !== "" && !selectableModels.some((item) => item.provider === session.provider && item.id === session.model);
 
   /**
@@ -715,6 +717,7 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
    * （热切不打断在途请求，主循环下一 turn 现读会话 thinking/effort）。
    */
   const selectThinking = (choice: string): void => {
+    if (persistentReasoning) return;
     applyThinkingChoice(choice);
     if (running) flashModelHint(t("已更新思考档", "Thinking updated"));
   };

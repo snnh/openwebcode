@@ -19,6 +19,7 @@ import { deriveRestoredCompactions, mergeCompactionMarkers } from "../lib/compac
 import { auxViews } from "../workbench/aux-views";
 import { layout } from "../workbench/layout";
 import { TimelineProgressStrip } from "./TimelineProgressStrip";
+import { configErrorMessage } from "../lib/config-error";
 import { activeTimelineTree } from "../lib/timeline";
 import { ui } from "../app/ui-store";
 import { chatBridge } from "../app/chat-bridge";
@@ -461,7 +462,7 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
     .catch((error: unknown) => {
       // 在途 shell 命令冲突（409 SHELL_PENDING）：不提示，原样上抛，由调用方确认后以 force 重发
       if (error instanceof Error && (error as { code?: string }).code === "SHELL_PENDING") throw error;
-      notify(error instanceof Error ? error.message : t("模式切换失败", "Mode change failed"), "error");
+      notify(configErrorMessage(error, t), "error");
     }), [sessionId, queryClient, notify, t]);
 
   const chatActions = useMemo<ChatActions>(() => ({

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement, type ReactNode } from "react";
 import type { ModelCapabilities, ModelProfile, PermissionMode } from "../lib/contracts";
 import { Icon } from "../components/Icon";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -12,18 +12,37 @@ import { shortModelName } from "../lib/model-name";
  * 数据链路：选择统一经 onConfig 走 PUT /api/sessions/:id/config。
  */
 
-/** 通用弹层：透明遮罩点击 / Esc 关闭；菜单以触发按钮（父容器 .composer-menu）为锚 fixed 定位并 clamp 进视口。 */
-function Popover({ open, onClose, children }: { open: boolean; onClose(): void; children: ReactNode }): ReactElement | null {
+/** 通用弹层：透明遮罩点击 / Esc 关闭；以触发按钮（父容器 .composer-menu）为锚 fixed 定位并 clamp 进视口。
+ *  role=dialog 用于含表单控件的模型配置弹层（打开聚焦、Esc 还焦触发按钮）；role=menu 用于纯选项菜单。 */
+function Popover({ open, onClose, children, role = "menu", label, onContentKeyDown }: {
+  open: boolean;
+  onClose(): void;
+  children: ReactNode;
+  role?: "menu" | "dialog";
+  label?: string;
+  onContentKeyDown?: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
+}): ReactElement | null {
   const menuRef = useRef<HTMLDivElement>(null);
   // null = 尚未测量，首帧不可见（CSS visibility:hidden），测量后 fixed 定位
   const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
+  // onClose 常由调用方内联生成；放 ref 避免每次父组件重渲染都重装监听/重测位置。
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const focusedRef = useRef(false);
 
   useEffect(() => {
     if (!open) {
       setPosition(null);
-      return;
+      focusedRef.current = false;
+      return undefined;
     }
-    const onKey = (event: KeyboardEvent): void => { if (event.key === "Escape") onClose(); };
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onCloseRef.current();
+    };
     document.addEventListener("keydown", onKey);
     const update = (): void => {
       const menu = menuRef.current;
@@ -47,23 +66,43 @@ function Popover({ open, onClose, children }: { open: boolean; onClose(): void; 
     const raf = requestAnimationFrame(update);
     window.addEventListener("resize", update);
     window.visualViewport?.addEventListener("resize", update);
+    // 内容高度变化（供应商分组展开/收起、能力徽章加载）后重新贴边，避免弹层被视口裁切
+    const observer = typeof ResizeObserver === "function" && menuRef.current ? new ResizeObserver(() => update()) : undefined;
+    if (observer && menuRef.current) observer.observe(menuRef.current);
     return () => {
       document.removeEventListener("keydown", onKey);
       cancelAnimationFrame(raf);
       window.removeEventListener("resize", update);
       window.visualViewport?.removeEventListener("resize", update);
+      observer?.disconnect();
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     };
-  }, [open, onClose]);
+  }, [open]);
+
+  // 测量完成后把焦点移入 dialog（当前选中模型项优先），延迟到 anchored 定位生效后避免焦点落到 visibility:hidden 元素。
+  useEffect(() => {
+    if (!open || role !== "dialog" || !position || focusedRef.current) return;
+    const menu = menuRef.current;
+    if (!menu) return;
+    const target = menu.querySelector<HTMLElement>("[data-autofocus]")
+      ?? menu.querySelector<HTMLElement>('button:not([disabled]), select:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+    if (target) {
+      target.focus({ preventScroll: true });
+      focusedRef.current = true;
+    }
+  }, [open, role, position]);
 
   if (!open) return null;
   return (
     <>
-      <div className="popover-overlay" aria-hidden onClick={onClose} />
+      <div className="popover-overlay" aria-hidden onClick={() => onCloseRef.current()} />
       <div
         ref={menuRef}
         className={`popover-menu${position ? " popover-menu-anchored" : ""}`}
-        role="menu"
+        role={role}
+        {...(label ? { "aria-label": label } : {})}
         style={position ? { left: position.left, top: position.top } : undefined}
+        onKeyDown={onContentKeyDown}
       >
         {children}
       </div>
@@ -71,18 +110,20 @@ function Popover({ open, onClose, children }: { open: boolean; onClose(): void; 
   );
 }
 
-/** 带勾选列的菜单项（menuitemradio）：当前值 selected + check 图标。 */
-function MenuOption({ selected, label, description, onSelect }: {
+/** 带勾选列的选项：dialog 内为普通按钮（aria-pressed），menu 内为 menuitemradio。 */
+function MenuOption({ selected, label, description, onSelect, inDialog = false }: {
   selected: boolean;
   label: string;
   description?: string;
   onSelect(): void;
+  inDialog?: boolean;
 }): ReactElement {
   return (
     <button
       type="button"
-      role="menuitemradio"
-      aria-checked={selected}
+      {...(inDialog
+        ? { "aria-pressed": selected, ...(selected ? { "data-autofocus": "" } : {}) }
+        : { role: "menuitemradio", "aria-checked": selected })}
       className={`popover-item${selected ? " selected" : ""}`}
       onClick={onSelect}
     >
@@ -128,7 +169,7 @@ export function PermissionModeMenu({ value, disabled = false, onChange }: {
       >
         {t(...current.label)}
       </button>
-      <Popover open={open} onClose={() => setOpen(false)}>
+      <Popover open={open} onClose={() => setOpen(false)} label={t("权限模式", "Permission mode")}>
         {PERMISSION_OPTIONS.map((option) => (
           <MenuOption
             key={option.value}
@@ -224,7 +265,7 @@ export function AgentModeMenu({ agentMode, swarmEnabled, disabled, onConfig }: {
         {t("模式", "Mode")}
         {activeBadges ? <span className="pill small accent composer-menu-badge">{activeBadges}</span> : null}
       </button>
-      <Popover open={open} onClose={() => setOpen(false)}>
+      <Popover open={open} onClose={() => setOpen(false)} label={t("模式", "Mode")}>
         <ModeToggle
           icon="edit"
           label={t("计划", "Plan")}
@@ -314,8 +355,26 @@ export function ModelMenu({ current, selectableModels, selectionUnavailable, eff
   // 滑块端点 0 只在 thinkingOn=false 或未选 effort 时生效
   const currentIndex = currentEffort ? effortLevels.indexOf(currentEffort) : -1;
   const sliderIndex = thinkingOn && currentIndex >= 0 ? currentIndex + 1 : 0;
-  const sliderDisabled = !thinkingControlSupported || !thinkingOn;
-  const currentLevelText = !thinkingOn ? t(...THINKING_LABEL.disabled!) : t(...stops[sliderIndex]!);
+  const sliderDisabled = !thinkingControlSupported || !thinkingOn || persistentReasoning;
+  const currentLevelText = persistentReasoning
+    ? t("24h 持续", "24h persistent")
+    : !thinkingOn ? t(...THINKING_LABEL.disabled!) : t(...stops[sliderIndex]!);
+  const lockNoteId = "model-thinking-lock-note";
+  const onDialogKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("select, input, textarea")) return;
+    const options = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(".popover-scroll .popover-item:not(.disabled)")];
+    if (options.length === 0) return;
+    const index = options.indexOf(document.activeElement as HTMLButtonElement);
+    let next: number;
+    if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = options.length - 1;
+    else if (event.key === "ArrowDown") next = index < 0 ? 0 : (index + 1) % options.length;
+    else next = index < 0 ? options.length - 1 : (index - 1 + options.length) % options.length;
+    event.preventDefault();
+    options[next]?.focus();
+  };
 
   return (
     <div className="composer-menu">
@@ -323,10 +382,17 @@ export function ModelMenu({ current, selectableModels, selectionUnavailable, eff
         type="button"
         className={`composer-menu-btn model-menu-btn${open ? " open" : ""}`}
         disabled={disabled}
-        aria-haspopup="menu"
+        aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label={t("模型与思考程度", "Model and thinking")}
-        {...(current.model ? { title: `${current.provider}/${current.model}` } : {})}
+        aria-label={t("模型与推理配置", "Model and reasoning")}
+        {...(current.model ? {
+          title: [
+            `${current.provider}/${current.model}`,
+            persistentReasoning ? t("持续思考 24h", "Persistent reasoning 24h") : null,
+            currentServiceTier ? `${t("服务层级", "Service tier")} ${currentServiceTier}` : null,
+            currentReasoningMode ? `${t("推理模式", "Reasoning mode")} ${currentReasoningMode === "pro" ? "Pro" : "Standard"}` : null,
+          ].filter(Boolean).join(" · "),
+        } : {})}
         onClick={() => setOpen((v) => !v)}
       >
         <span className="model-menu-btn-label">
@@ -342,9 +408,11 @@ export function ModelMenu({ current, selectableModels, selectionUnavailable, eff
             <span className="model-name-short">{current.model ? shortModelName(current.model, 16) : t("未选择模型", "No model")}</span>
           </span>
           {thinkingBadge ? <span className="model-menu-btn-thinking"> · {t(...thinkingBadge)}</span> : null}
+          {currentServiceTier ? <span className="model-menu-btn-thinking"> · {currentServiceTier}</span> : null}
+          {currentReasoningMode === "pro" ? <span className="model-menu-btn-thinking"> · Pro</span> : null}
         </span>
       </button>
-      <Popover open={open} onClose={() => setOpen(false)}>
+      <Popover open={open} onClose={() => setOpen(false)} role="dialog" label={t("模型与推理配置", "Model and reasoning")} onContentKeyDown={onDialogKeyDown}>
         <div className="popover-scroll">
           <div className="popover-section">
             {selectionUnavailable && current.model ? (
@@ -380,6 +448,7 @@ export function ModelMenu({ current, selectableModels, selectionUnavailable, eff
                         key={`${item.provider}/${item.id}`}
                         selected={selected}
                         label={item.id}
+                        inDialog
                         onSelect={() => { onSelectModel(item); setOpen(false); }}
                       />
                     );
@@ -397,21 +466,25 @@ export function ModelMenu({ current, selectableModels, selectionUnavailable, eff
             </div>
           ) : null}
           <div className="popover-section popover-thinking">
-            <div className="popover-thinking-row">
+            <label className="popover-thinking-row" title={persistentReasoning ? t("持续思考（24h）开启时不可调整思考", "Thinking cannot be changed while persistent reasoning (24h) is on") : undefined}>
               <span className="popover-section-label">{t("思考", "Thinking")}</span>
-              <span className={`toggle-switch${thinkingOn ? " on" : ""}`}>
+              <span className={`toggle-switch${thinkingOn && !persistentReasoning ? " on" : ""}`}>
                 <input
                   type="checkbox"
                   checked={thinkingOn}
-                  disabled={!thinkingControlSupported}
+                  disabled={!thinkingControlSupported || persistentReasoning}
                   aria-label={t("思考", "Thinking")}
+                  {...(persistentReasoning ? { "aria-describedby": lockNoteId } : {})}
                   onChange={(event) => onSelectThinking(event.target.checked ? (currentEffort ? `effort:${currentEffort}` : defaultOnValue) : "default")}
                 />
                 <span className="toggle-knob" aria-hidden />
               </span>
-            </div>
+            </label>
+            {persistentReasoning && (
+              <p className="popover-inline-note" id={lockNoteId}>{t("持续思考（24h）开启时不可调整思考开关与档位", "Thinking cannot be changed while persistent reasoning (24h) is on")}</p>
+            )}
             {showEffortSlider && (
-            <div className={`thinking-slider${sliderDisabled ? " disabled" : ""}`} role="group" aria-label={t("思考程度", "Thinking effort")}>
+            <div className={`thinking-slider${sliderDisabled ? " disabled" : ""}`} role="group" aria-label={t("思考程度", "Thinking effort")} {...(persistentReasoning ? { "aria-describedby": lockNoteId } : {})}>
               <div className="thinking-slider-row">
                 <span className="thinking-slider-end">{t("更快", "Faster")}</span>
                 <div className="thinking-cells">
@@ -458,6 +531,8 @@ export function ModelMenu({ current, selectableModels, selectionUnavailable, eff
                     aria-label={t("推理模式", "Reasoning mode")}
                     value={currentReasoningMode ?? ""}
                     disabled={persistentReasoning}
+                    title={persistentReasoning ? t("持续思考（24h）开启时不可调整推理模式", "Reasoning mode cannot be changed while persistent reasoning (24h) is on") : undefined}
+                    {...(persistentReasoning ? { "aria-describedby": lockNoteId } : {})}
                     onChange={(event) => onSelectReasoningMode(event.target.value === "" ? null : event.target.value as "standard" | "pro")}
                   >
                     <option value="">{t("默认", "Default")}</option>
