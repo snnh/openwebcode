@@ -92,7 +92,7 @@ export interface PermissionCardProps {
 
 export interface InteractionCardProps {
   item: InteractionRequest;
-  onRespond(answer: unknown): void;
+  onRespond(answer: unknown): void | Promise<void>;
   /** 收起态（待回答区手风琴的非展开项）：只渲染卡头 + 主操作按钮 */
   collapsed?: boolean;
   /** 收起/展开切换；缺省时不渲染折叠三角（单卡独立渲染场景） */
@@ -101,7 +101,7 @@ export interface InteractionCardProps {
 
 export interface PlanApprovalCardProps {
   item: InteractionRequest;
-  onRespond(answer: unknown): void;
+  onRespond(answer: unknown): void | Promise<void>;
   /** 收起态：只渲染卡头 + 「批准执行」 */
   collapsed?: boolean;
   onToggleCollapse?(): void;

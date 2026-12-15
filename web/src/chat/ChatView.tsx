@@ -31,7 +31,7 @@ import { useOlderMessages, loadOlderMessages } from "./pagination-store";
 import { clearComposerState, getAttachments, getDraft, setDraftValue } from "../composer/drafts";
 import { ChatActionsContext, type ChatActions, type EditingMessage, type MessageListProps } from "./types";
 import { MessageList } from "./MessageList";
-import { SubagentTabStrip, SubagentTabView } from "./SubagentTabs";
+import { SubagentTabStrip, SubagentTabView, subagentTabButtonId, subagentTabPanelId } from "./SubagentTabs";
 import { TerminalView } from "../terminal/TerminalView";
 import { InteractionCard } from "./cards/InteractionCard";
 import { PermissionCard } from "./cards/PermissionCard";
@@ -221,12 +221,26 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
   // 新卡出现（id 集合变化）→ 递增信号让消息列表滚到底，看清问题来自哪段对话
   const [scrollToBottomSignal, setScrollToBottomSignal] = useState(0);
   const pendingKeyRef = useRef("");
+  const announcedPendingRef = useRef<Set<string>>(new Set());
+  const [pendingAnnouncement, setPendingAnnouncement] = useState("");
   useEffect(() => {
     const key = pendingIds.join("|");
     if (key === pendingKeyRef.current) return;
     pendingKeyRef.current = key;
     if (pendingIds.length > 0) setScrollToBottomSignal((value) => value + 1);
-  }, [pendingIds]);
+    const previous = announcedPendingRef.current;
+    const added = pendingIds.filter((id) => !previous.has(id));
+    announcedPendingRef.current = new Set(pendingIds);
+    if (added.length === 0) return;
+    const parts: string[] = [];
+    for (const id of added) {
+      const permission = mergedPermissions.find((item) => item.requestId === id);
+      if (permission) { parts.push(t(`需要批准：${permission.tool}`, `Approval needed: ${permission.tool}`)); continue; }
+      const interaction = pendingInteractions.find((item) => item.id === id);
+      if (interaction) parts.push(t(`需要回答：${interaction.title}`, `Input needed: ${interaction.title}`));
+    }
+    if (parts.length > 0) setPendingAnnouncement(parts.join(t("；", "; ")));
+  }, [pendingIds, mergedPermissions, pendingInteractions, t]);
 
   // 对话区底部实时活动条：WS 工具事件优先，状态/起始时间回退到 run 快照（刷新页面后首个事件前可用）
   const liveActivity = useMemo<LiveActivityInfo | undefined>(() => {
@@ -526,7 +540,7 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
         onCloseTerminal={() => terminalTabs.closeTerminal(sessionId)}
       />
         {/* 主对话/终端/子代理标签内容互换：MessageList 与终端保持挂载（hidden 隐藏），滚动与 PTY 状态不丢 */}
-        <div className="main-tab-panel chat-panel" role="tabpanel" aria-label={t("主对话", "Main")} hidden={!chatVisible}>
+        <div className="main-tab-panel chat-panel" role="tabpanel" id="main-tab-panel" aria-labelledby="main-tab" aria-label={t("主对话", "Main")} hidden={!chatVisible}>
           <StreamingMessageList
             sessionId={current.id}
             session={displaySession ?? current}
@@ -546,12 +560,12 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
           />
         </div>
       {terminalOpen && (
-        <div className="main-tab-panel" role="tabpanel" aria-label={t("终端", "Terminal")} hidden={!terminalSelected}>
+        <div className="main-tab-panel" role="tabpanel" id="terminal-tab-panel" aria-labelledby="terminal-tab" aria-label={t("终端", "Terminal")} hidden={!terminalSelected}>
           <TerminalView sessionId={current.id} />
         </div>
       )}
       {selectedSubagentTab !== undefined && (
-        <div className="main-tab-panel" role="tabpanel" aria-label={t("子代理", "Subagent")}>
+        <div className="main-tab-panel" role="tabpanel" id={subagentTabPanelId(selectedSubagentTab)} aria-labelledby={subagentTabButtonId(selectedSubagentTab)} aria-label={t("子代理", "Subagent")}>
           <SubagentTabView sessionId={current.id} toolCallId={selectedSubagentTab} runs={subagentRuns} />
         </div>
       )}
@@ -564,6 +578,7 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
           ? { "data-wb-zone": "pending", tabIndex: -1, role: "region", "aria-label": t("待回答", "Pending answers") }
           : {})}
       >
+        <div className="sr-only" aria-live="assertive" aria-atomic="true">{pendingAnnouncement}</div>
         {mergedPermissions.map((permission) => (
           <PermissionCard
             key={permission.requestId}
@@ -590,7 +605,7 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
               collapsed={!accordion.isExpanded(item.id)}
               onToggleCollapse={() => accordion.toggle(item.id)}
               onRespond={(answer) => api.respondInteraction(current.id, item.id, answer)
-                .then(() => interactions.refetch())
+                .then(async () => { await interactions.refetch(); })
                 .catch((error: unknown) => notify(error instanceof Error ? error.message : t("提交回答失败", "Could not submit answer"), "error"))} />
         ))}
         {queue.data?.some((item) => item.status === "queued") && (

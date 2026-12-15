@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import type { PlanApprovalAnswer } from "../../lib/contracts";
 import { Markdown } from "../../components/Markdown";
 import { Icon } from "../../components/Icon";
@@ -12,11 +12,32 @@ export function PlanApprovalCard({ item, onRespond, collapsed = false, onToggleC
   const [mode, setMode] = useState<"view" | "edit" | "reject">("view");
   const [draft, setDraft] = useState(item.prompt);
   const [feedback, setFeedback] = useState("");
-  const respond = (answer: PlanApprovalAnswer): void => onRespond(answer);
+  const [pending, setPending] = useState(false);
+  const sectionRef = useRef<HTMLElement>(null);
+  const wasCollapsedRef = useRef(collapsed);
+  const respond = (answer: PlanApprovalAnswer): void => {
+    if (pending) return;
+    setPending(true);
+    let result: void | Promise<void>;
+    try {
+      result = onRespond(answer);
+    } catch {
+      setPending(false);
+      return;
+    }
+    void Promise.resolve(result).finally(() => setPending(false));
+  };
+  useEffect(() => {
+    if (wasCollapsedRef.current === collapsed) return;
+    wasCollapsedRef.current = collapsed;
+    if (!collapsed) sectionRef.current?.querySelector<HTMLElement>(".pending-toggle")?.focus({ preventScroll: true });
+  }, [collapsed]);
   return (
     <section
+      ref={sectionRef}
       className={`interaction-card plan-approval-card pending-block${collapsed ? " collapsed" : ""}`}
       aria-label={item.title}
+      aria-busy={pending || undefined}
     >
       <div className="pending-head">
         {onToggleCollapse ? (
@@ -40,12 +61,13 @@ export function PlanApprovalCard({ item, onRespond, collapsed = false, onToggleC
       {!collapsed && (
         <div className="pending-body">
           {mode === "edit"
-            ? <textarea value={draft} onChange={(event) => setDraft(event.target.value)} aria-label={t("编辑计划", "Edit plan")} rows={14} />
+            ? <textarea value={draft} onChange={(event) => setDraft(event.target.value)} aria-label={t("编辑计划", "Edit plan")} rows={14} disabled={pending} />
             : <Markdown>{item.prompt}</Markdown>}
           {mode === "reject" && (
             <textarea
               value={feedback}
               onChange={(event) => setFeedback(event.target.value)}
+              disabled={pending}
               aria-label={t("拒绝意见", "Rejection feedback")}
               placeholder={t("告诉 agent 需要调整什么", "Tell the agent what to change")}
             />
@@ -54,18 +76,19 @@ export function PlanApprovalCard({ item, onRespond, collapsed = false, onToggleC
       )}
       {!collapsed && (
         <div className="interaction-actions">
+          {pending && <span className="pending-submitting" role="status">{t("提交中…", "Submitting…")}</span>}
           {mode === "view" && <>
-            <button className="btn small" onClick={() => respond({ decision: "approve" })}>{t("批准执行", "Approve and run")}</button>
-            <button className="btn small" onClick={() => setMode("edit")}>{t("编辑后批准", "Edit and approve")}</button>
-            <button className="btn small" onClick={() => setMode("reject")}>{t("拒绝", "Reject")}</button>
+            <button className="btn small" onClick={() => respond({ decision: "approve" })} disabled={pending}>{t("批准执行", "Approve and run")}</button>
+            <button className="btn small" onClick={() => setMode("edit")} disabled={pending}>{t("编辑后批准", "Edit and approve")}</button>
+            <button className="btn small" onClick={() => setMode("reject")} disabled={pending}>{t("拒绝", "Reject")}</button>
           </>}
           {mode === "edit" && <>
-            <button className="btn small" onClick={() => respond({ decision: "edit", plan: draft })} disabled={!draft.trim()}>{t("提交修改并批准", "Submit edits and approve")}</button>
-            <button className="btn small" onClick={() => { setDraft(item.prompt); setMode("view"); }}>{t("取消", "Cancel")}</button>
+            <button className="btn small" onClick={() => respond({ decision: "edit", plan: draft })} disabled={pending || !draft.trim()}>{t("提交修改并批准", "Submit edits and approve")}</button>
+            <button className="btn small" onClick={() => { setDraft(item.prompt); setMode("view"); }} disabled={pending}>{t("取消", "Cancel")}</button>
           </>}
           {mode === "reject" && <>
-            <button className="btn small" onClick={() => respond({ decision: "reject", feedback: feedback.trim() })}>{t("确认拒绝", "Confirm rejection")}</button>
-            <button className="btn small" onClick={() => { setFeedback(""); setMode("view"); }}>{t("取消", "Cancel")}</button>
+            <button className="btn small" onClick={() => respond({ decision: "reject", feedback: feedback.trim() })} disabled={pending}>{t("确认拒绝", "Confirm rejection")}</button>
+            <button className="btn small" onClick={() => { setFeedback(""); setMode("view"); }} disabled={pending}>{t("取消", "Cancel")}</button>
           </>}
         </div>
       )}

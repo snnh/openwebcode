@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { InteractionCard } from "../chat/cards/InteractionCard";
 import { PlanApprovalCard } from "../chat/cards/PlanApprovalCard";
 import { PermissionCard } from "../chat/cards/PermissionCard";
@@ -64,6 +64,26 @@ describe("待回答卡收起态（手风琴非展开项）", () => {
     expect(screen.queryByRole("button", { name: "批准执行" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "查看" })); expect(onToggleCollapse).toHaveBeenCalledTimes(1);
     expect(onRespond).not.toHaveBeenCalled();
+  });
+  it("交互卡提交中禁用防连点并显示提交中，完成后恢复", async () => {
+    let resolveRequest: (() => void) | undefined;
+    const onRespond = vi.fn(() => new Promise<void>((resolve) => { resolveRequest = resolve; }));
+    render(<InteractionCard item={interaction()} onRespond={onRespond} collapsed={false} onToggleCollapse={() => undefined} />);
+    fireEvent.click(screen.getByLabelText(/A 按上表易→难/));
+    fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
+    expect(onRespond).toHaveBeenCalledTimes(1);
+    const submitting = screen.getByRole("button", { name: "提交中…" });
+    expect(submitting).toBeDisabled();
+    fireEvent.click(submitting);
+    expect(onRespond).toHaveBeenCalledTimes(1);
+    await act(async () => { resolveRequest?.(); await Promise.resolve(); });
+    expect(screen.getByRole("button", { name: "提交回答" })).not.toBeDisabled();
+  });
+  it("交互卡从收起展开后焦点移到卡头折叠钮；收起态「回答」按钮点击后不丢焦点", () => {
+    const props = { item: interaction(), onRespond: vi.fn(), onToggleCollapse: vi.fn() };
+    const view = render(<InteractionCard {...props} collapsed />);
+    view.rerender(<InteractionCard {...props} collapsed={false} />);
+    expect(document.activeElement).toBe(view.container.querySelector(".pending-toggle"));
   });
   it("权限卡收起后重置「总是允许」二次确认态，重新展开不会停在危险确认文案", () => {
     const permission: PendingPermission = { requestId: "perm-confirm", tool: "bash", input: { command: "ls" } };

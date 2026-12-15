@@ -5,6 +5,7 @@
    按钮可见时给滚动区补一条底部内边距，滚到底也不会压住最后一条消息。 */
 .chat-track-wrap { position: relative; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1; }
 .chat-track-wrap.has-scroll-bottom .chat-track { padding-bottom: 68px; }
+.chat-track-wrap.has-conversation-search .chat-track { padding-top: 56px; }
 .chat-track {
   overflow-y: auto;
   /* 滚动链截断：消息流滚到顶/底不再传给外壳（Android 下拉刷新会重载 SPA 丢草稿，iOS 橡皮筋露底） */
@@ -76,6 +77,7 @@
 @media (max-width: 768px) {
   .scroll-bottom { right: 12px; bottom: 8px; padding: 9px; }
   .chat-track-wrap.has-scroll-bottom .chat-track { padding-bottom: 56px; }
+  .chat-track-wrap.has-conversation-search .chat-track { padding-top: 52px; }
   .scroll-bottom-label { display: none; }
   /* 渐隐带不能超过移动端内边距（上 14 / 下 24），否则停在顶/底时正文就被淡化 */
   .chat-track { padding: 14px 12px 24px; --chat-fade-top: 12px; --chat-fade-bottom: 24px; }

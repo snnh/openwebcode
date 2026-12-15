@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { useI18n } from "../../i18n";
 import { Icon } from "../../components/Icon";
 import type { InteractionCardProps } from "../types";
@@ -15,19 +15,43 @@ export function InteractionCard({ item, onRespond, collapsed = false, onToggleCo
   const [text, setText] = useState("");
   const [other, setOther] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
+  const [pending, setPending] = useState(false);
+  const sectionRef = useRef<HTMLElement>(null);
+  const wasCollapsedRef = useRef(collapsed);
   const isSelect = item.kind === "single_select" || item.kind === "multi_select";
-  const submit = (): void => {
-    if (item.kind === "confirm") { onRespond(true); return; }
-    if (item.kind === "text") { onRespond(text); return; }
-    const answer = selected.map((id) => id === OTHER_ID ? `other:${other.trim()}` : id);
-    onRespond(item.kind === "single_select" ? answer[0] : answer);
-  };
-  const disabled = (item.kind === "text" && !text.trim())
+  const disabled = pending || (item.kind === "text" && !text.trim())
     || (isSelect && selected.filter((id) => id !== OTHER_ID || other.trim() !== "").length === 0);
+  const respond = (answer: unknown): void => {
+    if (pending) return;
+    setPending(true);
+    let result: void | Promise<void>;
+    try {
+      result = onRespond(answer);
+    } catch {
+      setPending(false);
+      return;
+    }
+    void Promise.resolve(result).finally(() => setPending(false));
+  };
+  const submit = (): void => {
+    if (disabled) return;
+    if (item.kind === "confirm") { respond(true); return; }
+    if (item.kind === "text") { respond(text); return; }
+    const answer = selected.map((id) => id === OTHER_ID ? `other:${other.trim()}` : id);
+    respond(item.kind === "single_select" ? answer[0] : answer);
+  };
+  // 收起态按钮（回答）点击后会卸载：展开后把焦点移到卡头折叠钮，键盘用户不丢焦点。
+  useEffect(() => {
+    if (wasCollapsedRef.current === collapsed) return;
+    wasCollapsedRef.current = collapsed;
+    if (!collapsed) sectionRef.current?.querySelector<HTMLElement>(".pending-toggle")?.focus({ preventScroll: true });
+  }, [collapsed]);
   return (
     <section
+      ref={sectionRef}
       className={`interaction-card pending-block${collapsed ? " collapsed" : ""}`}
       aria-label={item.title}
+      aria-busy={pending || undefined}
     >
       <div className="pending-head">
         {onToggleCollapse ? (
@@ -52,13 +76,14 @@ export function InteractionCard({ item, onRespond, collapsed = false, onToggleCo
         <div className="pending-body">
           <p>{item.prompt}</p>
           {item.kind === "text" && (
-            <textarea value={text} onChange={(event) => setText(event.target.value)} aria-label={t("回答", "Answer")} />
+            <textarea value={text} onChange={(event) => setText(event.target.value)} aria-label={t("回答", "Answer")} disabled={pending} />
           )}
           {item.options?.map((option) => (
             <label key={option.id}>
               <input
                 type={item.kind === "multi_select" ? "checkbox" : "radio"}
                 name={item.id}
+                disabled={pending}
                 checked={selected.includes(option.id)}
                 onChange={() => setSelected((previous) => item.kind === "multi_select"
                   ? previous.includes(option.id) ? previous.filter((id) => id !== option.id) : [...previous, option.id]
@@ -73,6 +98,7 @@ export function InteractionCard({ item, onRespond, collapsed = false, onToggleCo
                 <input
                   type={item.kind === "multi_select" ? "checkbox" : "radio"}
                   name={item.id}
+                  disabled={pending}
                   checked={selected.includes(OTHER_ID)}
                   onChange={() => setSelected((previous) => item.kind === "multi_select"
                     ? previous.includes(OTHER_ID) ? previous.filter((id) => id !== OTHER_ID) : [...previous, OTHER_ID]
@@ -84,7 +110,7 @@ export function InteractionCard({ item, onRespond, collapsed = false, onToggleCo
                 className="interaction-other-input"
                 type="text"
                 value={other}
-                disabled={!selected.includes(OTHER_ID)}
+                disabled={pending || !selected.includes(OTHER_ID)}
                 onChange={(event) => setOther(event.target.value)}
                 aria-label={t("其他回答", "Other answer")}
                 placeholder={t("请输入自定义回答", "Enter a custom answer")}
@@ -95,10 +121,10 @@ export function InteractionCard({ item, onRespond, collapsed = false, onToggleCo
       )}
       {!collapsed && (
         <div className="interaction-actions">
-          <button className="btn small" onClick={submit} disabled={disabled}>
-            {item.kind === "confirm" ? t("确认", "Confirm") : t("提交回答", "Submit answer")}
+          <button className="btn small" onClick={submit} disabled={disabled} aria-busy={pending || undefined}>
+            {pending ? t("提交中…", "Submitting…") : item.kind === "confirm" ? t("确认", "Confirm") : t("提交回答", "Submit answer")}
           </button>
-          {item.kind === "confirm" && <button className="btn small" onClick={() => onRespond(false)}>{t("取消", "Cancel")}</button>}
+          {item.kind === "confirm" && <button className="btn small" onClick={() => respond(false)} disabled={pending}>{t("取消", "Cancel")}</button>}
         </div>
       )}
     </section>

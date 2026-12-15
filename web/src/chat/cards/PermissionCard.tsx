@@ -24,7 +24,7 @@ export function PermissionCard({ permission, onDone, onError, collapsed = false,
   const titleId = `permission-title-${permission.requestId}`;
 
   // 展开时**不抢焦点**：用户多半正在 Composer 里打字，把焦点移到「允许一次」会让下一个空格/回车
-  // 直接变成批准。读屏由 role="alertdialog" + aria-labelledby 播报，键盘用户经 Tab / F6 进入本卡。
+  // 直接变成批准。读屏由待回答区的 assertive live region 播报；键盘用户经 Tab / F6 进入本卡。
   // 收起时结束“总是允许”的二次确认态，避免再次展开后按钮仍停在危险确认文案。
   useEffect(() => {
     if (collapsed) {
@@ -54,9 +54,9 @@ export function PermissionCard({ permission, onDone, onError, collapsed = false,
     api.respondPermission(sessionId, { requestId: permission.requestId, decision, ...(reason ? { reason } : {}) })
       .then(() => onDone(permission.requestId))
       .catch(() => {
-        setPending(false);
         onError?.(t("权限响应失败，请重试", "Permission response failed. Try again."));
-      });
+      })
+      .finally(() => setPending(false));
   };
 
   const clickAllowAlways = (): void => {
@@ -87,8 +87,9 @@ export function PermissionCard({ permission, onDone, onError, collapsed = false,
   return (
     <article
       className={`permission-card pending-block${collapsed ? " collapsed" : ""}`}
-      role="alertdialog"
+      role="group"
       aria-labelledby={titleId}
+      aria-busy={pending || undefined}
       onKeyDown={(event) => {
         // Esc 退出「总是允许」的 3 秒确认态；非确认态下是无害空操作
         if (event.key === "Escape") cancelConfirm();

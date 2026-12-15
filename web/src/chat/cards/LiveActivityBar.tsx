@@ -20,18 +20,20 @@ export function LiveActivityBar({ activity }: LiveActivityBarProps): ReactElemen
   }, [running]);
   if (!running) return null;
   const elapsed = activity.since !== undefined ? Math.max(0, Date.now() - activity.since) : undefined;
+  const toolText = activity.currentTool
+    ? activity.toolCount > 1
+      ? t(`${activity.currentTool} 等 ${activity.toolCount} 项`, `${activity.currentTool} +${activity.toolCount - 1} more`)
+      : activity.currentTool
+    : undefined;
+  const liveText = toolText ? `${t(...stateLabel(activity.state!))} · ${toolText}` : t(...stateLabel(activity.state!));
   return (
-    <div className="live-activity" role="status">
+    <div className="live-activity">
       <span className="live-activity-spinner" aria-hidden />
-      <span className="live-activity-label">{t(...stateLabel(activity.state!))}</span>
-      {elapsed !== undefined && <span className="live-activity-elapsed">{formatDuration(elapsed)}</span>}
-      {activity.currentTool && (
-        <span className="live-activity-tool">
-          {activity.toolCount > 1
-            ? t(`${activity.currentTool} 等 ${activity.toolCount} 项`, `${activity.currentTool} +${activity.toolCount - 1} more`)
-            : activity.currentTool}
-        </span>
-      )}
+      {/* 仅状态/工具名进入 live region；耗时每秒变化，用 aria-hidden 避免读屏每秒播报。 */}
+      <span className="sr-only" role="status" aria-live="polite">{liveText}</span>
+      <span className="live-activity-label" aria-hidden="true">{t(...stateLabel(activity.state!))}</span>
+      {elapsed !== undefined && <span className="live-activity-elapsed" aria-hidden="true">{formatDuration(elapsed)}</span>}
+      {toolText && <span className="live-activity-tool" aria-hidden="true">{toolText}</span>}
     </div>
   );
 }
