@@ -174,16 +174,16 @@ Third-party extensions run as the server account. Review their source before ins
 
 ## Performance and resource usage (v1.21.0)
 
-These [benchmarks](./scripts/bench/) cover a **v1.21.0 development build**, not model response times. Results vary with hardware, session size, and extensions.
+These [benchmarks](./scripts/bench/) cover **v1.21.0**, not model response times. Results vary with hardware, session size, and extensions.
 
 ### Memory usage by scenario
 
 | Scenario | Sessions | Messages / session | Session cache | Process memory |
 |---|---:|---:|---:|---:|
 | Single long session | 1 | 5,000 | 10 MB | 88 MB |
-| Eight long sessions | 8 | 5,000 | 80 MB | 154 MB |
-| Sixteen long sessions (default Balanced) | 16 | 5,000 | 160 MB | 245 MB |
-| Sixteen long sessions (Memory mode) | 16 | 5,000 | 110 MB | 245 MB |
+| Eight long sessions | 8 | 5,000 | 80 MB | 153 MB |
+| Sixteen long sessions (default Balanced) | 16 | 5,000 | 160 MB | 239 MB |
+| Sixteen long sessions (Memory mode) | 16 | 5,000 | 110 MB | 243 MB |
 
 *Process memory includes reserved runtime space and does not drop immediately after caches are released; Memory mode mainly reduces session cache, index, and background task overhead.*
 
@@ -191,18 +191,18 @@ These [benchmarks](./scripts/bench/) cover a **v1.21.0 development build**, not 
 
 | Task | Condition | Metric | Result |
 |---|---|---:|---:|
-| Open a long session | 5,000 messages | First screen | 0.05 s |
+| Open a long session | 5,000 messages | First screen | 0.03 s |
 | Scroll messages | 5,000 messages | Frame rate | about 60 fps |
 | Type text | 5,000 messages | Echo latency | 0.03 s |
-| Page back | 5,000 messages | Per page | 0.3 ms |
+| Page back | 5,000 messages | Per page | 0.4 ms |
 | Add a message | 1 message | Context update | 0.8 ms |
 | Repository index | 100k files | Cold load | 0.22 s |
 | Repository query | 100k files | Highest p95 across queries | 15 ms |
-| First page load | Entry | Script (gzip) | 130 KB |
+| First page load | Entry | Script (gzip) | 132 KB |
 | First page load | Entry | CSS (gzip) | 36 KB |
 | Idle page | 60 s | CPU time | 0.08 s |
 
-*Test machine: Linux / 16 vCPU / 12 GB RAM / Chromium 159. The editor and terminal load on demand after first paint. Runtime modes and the Performance panel are documented in the [performance guide](./help/usage.md#性能与资源消耗).*
+*Test machine: Linux / 16 vCPU / 12 GB RAM / Chromium 159; retested on `cafa0d2` on 2026-12-15. The editor and terminal load on demand after first paint. Runtime modes and the Performance panel are documented in the [performance guide](./help/usage.md#性能与资源消耗).*
 
 ## Data, backups, and upgrades
 
