@@ -2,7 +2,7 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { BUILTIN_PRESETS, getPreset, listPresets, resolvePreset } from "../src/extensions/agent-presets/index.js";
+import { BUILTIN_PRESETS, getPreset, listPresets, presetsDir, resolvePreset, saveUserPreset } from "../src/extensions/agent-presets/index.js";
 import { ExtensionManager } from "../src/extensions/extension-manager.js";
 import { applyToolShaping } from "../src/agent/tool-schemas.js";
 import { buildSystemPrompt } from "../src/agent/prompts/prompt-builder.js";
@@ -398,5 +398,36 @@ describe("Agent 预设 REST", () => {
       await app.close();
       await extensions.close();
     }
+  });
+});
+
+describe("Agent 预设：内置覆盖的显式清空语义", () => {
+  it("显式 aliases: [] 清空内置别名；旧覆盖文件缺 aliases 键仍继承内置；classic 可取消精简白名单", async () => {
+    const dataDir = await root();
+    const pi = BUILTIN_PRESETS.find((preset) => preset.id === "pi")!;
+    await saveUserPreset(dataDir, { ...pi, aliases: [] });
+    const piDetail = await getPreset(dataDir, "pi");
+    expect(piDetail?.overridden).toBe(true);
+    expect(piDetail?.aliases).toEqual([]);
+
+    // 旧格式覆盖文件（没有 aliases 字段）仍继承内置别名，不能被显式清空语义误伤。
+    const claudeCode = BUILTIN_PRESETS.find((preset) => preset.id === "claude-code")!;
+    await writeFile(path.join(presetsDir(dataDir), "claude-code.json"), JSON.stringify({
+      id: "claude-code", name: "My Claude Code", identity: "You are Claude Code.", basePrompt: "Custom baseline.",
+    }));
+    const merged = await getPreset(dataDir, "claude-code");
+    expect(merged?.aliases).toEqual(claudeCode.aliases);
+    expect(merged?.name).toBe("My Claude Code");
+
+    // 编辑内置 minimal 并取消精简形态：promptStyle classic + allowedBuiltIns [] 必须可以保存并覆盖内置白名单。
+    const minimal = BUILTIN_PRESETS.find((preset) => preset.id === "minimal")!;
+    await expect(saveUserPreset(dataDir, { ...minimal, promptStyle: "classic", allowedBuiltIns: [] })).resolves.toMatchObject({
+      promptStyle: "classic", allowedBuiltIns: [],
+    });
+    const minimalDetail = await getPreset(dataDir, "minimal");
+    expect(minimalDetail?.promptStyle).toBe("classic");
+    expect(minimalDetail?.allowedBuiltIns).toEqual([]);
+    // 但未声明 promptStyle 仍按 minimal 校验，必须保留 bash。
+    await expect(saveUserPreset(dataDir, { ...minimal, ...{ promptStyle: undefined }, allowedBuiltIns: ["read_file"] })).rejects.toThrow("must keep \"bash\"");
   });
 });

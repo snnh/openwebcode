@@ -1,6 +1,6 @@
 import { BUILTIN_PRESETS } from "./builtin-presets.js";
 import { migrateAgentPresetsDataDir } from "./migration.js";
-import { loadUserPresets, type PresetWarn } from "./preset-store.js";
+import { hasExplicitAliases, loadUserPresets, type PresetWarn } from "./preset-store.js";
 import type { AgentPreset, PresetCategory, PresetDetail, PresetSummary } from "./types.js";
 
 export { BUILTIN_PRESETS } from "./builtin-presets.js";
@@ -31,7 +31,7 @@ function mergeBuiltinOverride(builtin: AgentPreset, user: AgentPreset): AgentPre
     ...(user.category ?? builtin.category ? { category: user.category ?? builtin.category! } : {}),
     productSections: user.productSections.length > 0 ? user.productSections : builtin.productSections,
     hideBuiltIns: user.hideBuiltIns.length > 0 ? user.hideBuiltIns : builtin.hideBuiltIns,
-    aliases: user.aliases.length > 0 ? user.aliases : builtin.aliases,
+    aliases: hasExplicitAliases(user) ? user.aliases : builtin.aliases,
     ...(user.allowedBuiltIns !== undefined
       ? { allowedBuiltIns: user.allowedBuiltIns }
       : builtin.allowedBuiltIns !== undefined

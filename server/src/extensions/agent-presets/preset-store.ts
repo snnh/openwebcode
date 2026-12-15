@@ -7,6 +7,14 @@ import { PRESET_TOOL_NAMES } from "./tool-catalog.js";
 /** 预设 id 只接受文件名安全字符（一个文件一个预设，id 即文件名）。 */
 const PRESET_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
+/** 解析期元信息：aliases 键是否在文件中显式出现（旧覆盖文件缺省时应继承内置，显式 [] 才清空）。 */
+const EXPLICIT_ALIASES: unique symbol = Symbol("explicitAliases");
+type PresetWithMeta = AgentPreset & { [EXPLICIT_ALIASES]?: boolean };
+
+export function hasExplicitAliases(preset: AgentPreset): boolean {
+  return (preset as PresetWithMeta)[EXPLICIT_ALIASES] === true;
+}
+
 /** 用户预设目录：<dataDir>/agent-presets/presets/*.json，一个文件一个预设（分享机制：拷入即用）。 */
 export function presetsDir(dataDir: string): string {
   return path.join(dataDir, "agent-presets", "presets");
@@ -58,7 +66,8 @@ function parsePreset(raw: unknown, fallbackId: string): AgentPreset | undefined 
   // minimal 预设允许空 identity（构建器回退默认身份行）。
   if (typeof record.identity !== "string") return undefined;
   if (typeof record.basePrompt !== "string" || !record.basePrompt) return undefined;
-  const aliases = (Array.isArray(record.aliases) ? record.aliases : []).map(parseAlias);
+  const explicitAliases = Array.isArray(record.aliases);
+  const aliases = (explicitAliases ? record.aliases as unknown[] : []).map(parseAlias);
   if (aliases.some((alias) => !alias)) return undefined;
   const optionalPrompt = (value: unknown): string | undefined =>
     typeof value === "string" && value.trim() ? value : undefined;
@@ -78,7 +87,7 @@ function parsePreset(raw: unknown, fallbackId: string): AgentPreset | undefined 
     : undefined;
   const allowedBuiltIns = optionalStrings(record.allowedBuiltIns);
   const toolDescriptions = stringRecord(record.toolDescriptions);
-  return {
+  const preset: AgentPreset = {
     id,
     name: record.name,
     ...(description ? { description } : {}),
@@ -99,6 +108,9 @@ function parsePreset(raw: unknown, fallbackId: string): AgentPreset | undefined 
     ...(compactToolcallsPrompt ? { compactToolcallsPrompt } : {}),
     ...(userAgent ? { userAgent } : {}),
   };
+  // 非枚举内部标记：不落盘、不随 JSON/REST 暴露，只给内置覆盖合并判断“显式清空”。
+  Object.defineProperty(preset, EXPLICIT_ALIASES, { value: explicitAliases, enumerable: false });
+  return preset;
 }
 
 /** 保存时严格校验工具名；加载旧文件时宽松（兼容旧预设形状）。 */
@@ -120,7 +132,9 @@ function validatePresetTools(preset: AgentPreset): void {
     bad(from, "aliases.from");
   }
   // 精简形态必须保留 bash：工具白名单是硬上限，去掉 bash 等于失去唯一的执行出口。
-  const bashRequired = preset.promptStyle === "minimal" || preset.promptStyle === "standard" || preset.id === "minimal" || preset.id === "standard";
+  // 显式 promptStyle classic 表示用户主动取消精简/标准形态（即使 id 仍是 minimal/standard），允许清空白名单。
+  const bashRequired = preset.promptStyle === "minimal" || preset.promptStyle === "standard"
+    || (preset.promptStyle === undefined && (preset.id === "minimal" || preset.id === "standard"));
   if (bashRequired && preset.allowedBuiltIns !== undefined && !preset.allowedBuiltIns.includes("bash")) {
     throw new Error("minimal/standard presets must keep \"bash\" in allowedBuiltIns");
   }

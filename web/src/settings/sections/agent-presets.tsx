@@ -5,8 +5,9 @@
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api";
-import type { PresetCategory, PresetDetail, PresetInput, PresetToolGroup, PresetToolInfo } from "../../lib/contracts";
+import type { PresetCategory, PresetDetail, PresetInput, PresetPromptStyle, PresetToolGroup, PresetToolInfo } from "../../lib/contracts";
 import { useI18n } from "../../i18n";
+import { ui } from "../../app/ui-store";
 import { presetLabel } from "../../lib/preset-labels";
 import { Icon } from "../../components/Icon";
 import { useConfirmDialog } from "../../components/ConfirmDialog";
@@ -164,7 +165,7 @@ export function DeletePresetButton({ id, name, overridden = false, onDeleted }: 
   );
 }
 
-interface PresetDraft {
+export interface PresetDraft {
   id: string;
   name: string;
   description: string;
@@ -174,7 +175,14 @@ interface PresetDraft {
   compactOverviewPrompt: string;
   compactToolcallsPrompt: string;
   aliasesText: string;
+  promptStyle: PresetPromptStyle;
 }
+
+const PROMPT_STYLES: Array<{ value: PresetPromptStyle; zh: string; en: string }> = [
+  { value: "classic", zh: "经典", en: "Classic" },
+  { value: "minimal", zh: "精简", en: "Minimal" },
+  { value: "standard", zh: "标准", en: "Standard" },
+];
 
 const EMPTY_DRAFT: PresetDraft = {
   id: "",
@@ -186,22 +194,85 @@ const EMPTY_DRAFT: PresetDraft = {
   compactOverviewPrompt: "",
   compactToolcallsPrompt: "",
   aliasesText: "[]",
+  promptStyle: "classic",
 };
 
+function draftFromSource(source?: PresetDetail): PresetDraft {
+  if (!source) return EMPTY_DRAFT;
+  return {
+    id: source.id,
+    name: source.name,
+    description: source.description,
+    identity: source.identity,
+    basePrompt: source.basePrompt,
+    initPrompt: source.initPrompt ?? "",
+    compactOverviewPrompt: source.compactOverviewPrompt ?? "",
+    compactToolcallsPrompt: source.compactToolcallsPrompt ?? "",
+    aliasesText: JSON.stringify(source.aliases, null, 2),
+    promptStyle: source.promptStyle ?? "classic",
+  };
+}
+
 /**
- * 新建/编辑预设：工具名严格校验，精简形态预设走工具编辑器（allowedBuiltIns），
+ * 构造保存提交体：除表单可编辑字段外，source 里其余字段（productSections / hideBuiltIns /
+ * projectContext / toolDescriptions / firstTurnOnlyTools / userAgent 等）原样回传，避免覆盖/另存时丢失；
+ * externalTools 无条件提交；promptStyle classic 显式提交 allowedBuiltIns: [] 以清除继承的白名单。
+ */
+export function buildPresetInput(
+  source: PresetDetail | undefined,
+  draft: PresetDraft,
+  options: { aliases: NonNullable<PresetInput["aliases"]>; allowedBuiltIns: string[]; externalTools: boolean },
+): PresetInput {
+  const id = draft.id.trim();
+  const name = draft.name.trim();
+  const description = draft.description.trim();
+  const preserved: Partial<PresetInput> = source ? {
+    ...(source.category ? { category: source.category } : {}),
+    productSections: source.productSections,
+    hideBuiltIns: source.hideBuiltIns,
+    ...(source.projectContext !== undefined ? { projectContext: source.projectContext } : {}),
+    ...(source.toolDescriptions !== undefined ? { toolDescriptions: source.toolDescriptions } : {}),
+    ...(source.firstTurnOnlyTools !== undefined ? { firstTurnOnlyTools: source.firstTurnOnlyTools } : {}),
+    ...(source.userAgent !== undefined ? { userAgent: source.userAgent } : {}),
+  } : {};
+  return {
+    ...preserved,
+    id,
+    name,
+    ...(description ? { description } : {}),
+    identity: draft.identity,
+    basePrompt: draft.basePrompt,
+    promptStyle: draft.promptStyle,
+    allowedBuiltIns: draft.promptStyle === "classic" ? [] : [...new Set(["bash", ...options.allowedBuiltIns])],
+    externalTools: options.externalTools,
+    aliases: options.aliases,
+    ...(draft.initPrompt.trim() ? { initPrompt: draft.initPrompt } : {}),
+    ...(draft.compactOverviewPrompt.trim() ? { compactOverviewPrompt: draft.compactOverviewPrompt } : {}),
+    ...(draft.compactToolcallsPrompt.trim() ? { compactToolcallsPrompt: draft.compactToolcallsPrompt } : {}),
+  };
+}
+
+/**
+ * 新建/编辑预设：工具名严格校验，精简/标准形态预设走工具编辑器（allowedBuiltIns），
  * 拟态形态预设走 aliases JSON 高级编辑。
  */
 export function PresetCreator({ source, onSaved, autoOpen = false, onOpened }: { source?: PresetDetail; onSaved(id: string): void; autoOpen?: boolean; onOpened?(): void }): ReactElement {
   const { t, language } = useI18n();
   const queryClient = useQueryClient();
+  const { ask, dialogElement } = useConfirmDialog();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<PresetDraft>(EMPTY_DRAFT);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const [allowed, setAllowed] = useState<string[]>([]);
-  const [minimalStyle, setMinimalStyle] = useState(false);
   const [externalTools, setExternalTools] = useState(true);
+  const initialDraft = useMemo(() => draftFromSource(source), [source]);
+  const initialAllowed = useMemo(() => source?.allowedBuiltIns ?? [], [source]);
+  const dirty = open && (
+    JSON.stringify(draft) !== JSON.stringify(initialDraft)
+    || JSON.stringify([...allowed].sort()) !== JSON.stringify([...initialAllowed].sort())
+    || externalTools !== (source?.externalTools !== false)
+  );
 
   const catalog = useQuery({ queryKey: ["agent-preset-tools"], queryFn: api.agentPresetTools, enabled: open });
   const tools = catalog.data?.tools ?? NO_TOOLS;
@@ -212,23 +283,31 @@ export function PresetCreator({ source, onSaved, autoOpen = false, onOpened }: {
     setDraft((previous) => ({ ...previous, [key]: event.target.value }));
 
   const start = (): void => {
-    setDraft(source
-      ? {
-        id: source.id,
-        name: source.name,
-        description: source.description,
-        identity: source.identity,
-        basePrompt: source.basePrompt,
-        initPrompt: source.initPrompt ?? "",
-        compactOverviewPrompt: source.compactOverviewPrompt ?? "",
-        compactToolcallsPrompt: source.compactToolcallsPrompt ?? "",
-        aliasesText: JSON.stringify(source.aliases, null, 2),
-      }
-      : EMPTY_DRAFT);
+    setDraft(draftFromSource(source));
     setAllowed(source?.allowedBuiltIns ?? []);
-    setMinimalStyle(source?.promptStyle === "minimal");
     setExternalTools(source?.externalTools !== false);
+    setError(undefined);
     setOpen(true);
+  };
+
+  const closeEditor = (): void => {
+    setOpen(false);
+    setError(undefined);
+    setDraft(EMPTY_DRAFT);
+  };
+
+  const requestClose = (): void => {
+    if (saving) return;
+    if (!dirty) {
+      closeEditor();
+      return;
+    }
+    ask({
+      title: t("放弃未保存的修改？", "Discard unsaved changes?"),
+      body: t("当前预设编辑内容尚未保存。", "Your preset edits have not been saved."),
+      confirmLabel: t("放弃", "Discard"),
+      onConfirm: closeEditor,
+    });
   };
 
   useEffect(() => {
@@ -277,22 +356,11 @@ export function PresetCreator({ source, onSaved, autoOpen = false, onOpened }: {
     setSaving(true);
     setError(undefined);
     try {
-      const body: PresetInput = {
-        id,
-        name,
-        ...(draft.description.trim() ? { description: draft.description.trim() } : {}),
-        identity: draft.identity,
-        basePrompt: draft.basePrompt,
-        aliases: aliases as PresetInput["aliases"],
-        ...(minimalStyle ? {
-          promptStyle: "minimal" as const,
-          allowedBuiltIns: [...new Set(["bash", ...allowed])],
-          externalTools,
-        } : {}),
-        ...(draft.initPrompt.trim() ? { initPrompt: draft.initPrompt } : {}),
-        ...(draft.compactOverviewPrompt.trim() ? { compactOverviewPrompt: draft.compactOverviewPrompt } : {}),
-        ...(draft.compactToolcallsPrompt.trim() ? { compactToolcallsPrompt: draft.compactToolcallsPrompt } : {}),
-      };
+      const body = buildPresetInput(source, { ...draft, id, name }, {
+        aliases: aliases as NonNullable<PresetInput["aliases"]>,
+        allowedBuiltIns: allowed,
+        externalTools,
+      });
       const saved = await api.saveAgentPreset(body);
       await queryClient.invalidateQueries({ queryKey: ["agent-presets"] });
       await queryClient.invalidateQueries({ queryKey: ["agent-preset", saved.id] });
@@ -300,6 +368,7 @@ export function PresetCreator({ source, onSaved, autoOpen = false, onOpened }: {
       onSaved(saved.id);
       setDraft(EMPTY_DRAFT);
       setOpen(false);
+      ui.notify(t("预设已保存", "Preset saved"));
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -331,7 +400,7 @@ export function PresetCreator({ source, onSaved, autoOpen = false, onOpened }: {
         <span>{t("预设 id（小写字母/数字/-/_）", "Preset id (lowercase letters/digits/-/_)")}</span>
         <input className="input" type="text" value={draft.id} spellCheck={false} onChange={setDraftField("id")} placeholder="my-preset" />
       </label>
-      <p className="settings-note">{t("id 与内置预设相同时即自定义该内置（只覆盖填写的字段，其余继承内置）；改一个 id 即成全新自定义预设。", "Using a built-in id customizes that built-in preset (only the fields you provide take effect, the rest are inherited); changing the id creates a separate custom preset.")}</p>
+      <p className="settings-note">{t("id 与内置预设相同时即自定义该内置（保存的字段覆盖内置，其余继承内置）；改一个 id 会把当前全部字段复制成全新自定义预设。", "Using a built-in id customizes that built-in preset (saved fields override the built-in, the rest are inherited); changing the id copies all current fields into a separate custom preset.")}</p>
       <label className="settings-field">
         <span>{t("显示名称", "Display name")}</span>
         <input className="input" type="text" value={draft.name} onChange={setDraftField("name")} />
@@ -348,11 +417,18 @@ export function PresetCreator({ source, onSaved, autoOpen = false, onOpened }: {
         <span>{t("基线提示词", "Base prompt")}</span>
         <textarea className="input" rows={5} value={draft.basePrompt} onChange={setDraftField("basePrompt")} />
       </label>
-      <label className="extension-switch">
-        <input type="checkbox" checked={minimalStyle} onChange={(event) => setMinimalStyle(event.target.checked)} />
-        {t("使用精简提示词形态（按工具白名单裁剪工具集）", "Use the minimal prompt style (tools come from an allowlist)")}
+      <label className="settings-field">
+        <span>{t("提示词形态", "Prompt style")}</span>
+        <select
+          className="input"
+          value={draft.promptStyle}
+          onChange={(event) => setDraft((previous) => ({ ...previous, promptStyle: event.target.value as PresetPromptStyle }))}
+          aria-label={t("提示词形态", "Prompt style")}
+        >
+          {PROMPT_STYLES.map((style) => <option key={style.value} value={style.value}>{t(style.zh, style.en)}</option>)}
+        </select>
       </label>
-      {minimalStyle && (
+      {draft.promptStyle !== "classic" && (
         <>
           <div className="preset-tool-groups" data-testid="preset-tool-groups">
             {groups.filter((group) => group.tools.length > 0).map((group) => {
@@ -379,12 +455,12 @@ export function PresetCreator({ source, onSaved, autoOpen = false, onOpened }: {
               </label>
             ))}
           </div>
-          <label className="extension-switch">
-            <input type="checkbox" checked={externalTools} onChange={(event) => setExternalTools(event.target.checked)} />
-            {t("允许扩展与 MCP 工具进入工具表", "Allow extension and MCP tools")}
-          </label>
         </>
       )}
+      <label className="extension-switch">
+        <input type="checkbox" checked={externalTools} onChange={(event) => setExternalTools(event.target.checked)} />
+        {t("允许扩展与 MCP 工具进入工具表", "Allow extension and MCP tools")}
+      </label>
       <label className="settings-field">
         <span>{t("/init 提示词（可选）", "/init prompt (optional)")}</span>
         <textarea className="input" rows={3} value={draft.initPrompt} onChange={setDraftField("initPrompt")} />
@@ -408,9 +484,10 @@ export function PresetCreator({ source, onSaved, autoOpen = false, onOpened }: {
         <button className="btn small primary" disabled={saving} onClick={() => void save()}>
           {saving ? t("保存中…", "Saving…") : saveLabel}
         </button>
-        <button className="btn small" disabled={saving} onClick={() => { setOpen(false); setError(undefined); }}>{t("取消", "Cancel")}</button>
+        <button className="btn small" disabled={saving} onClick={requestClose}>{t("取消", "Cancel")}</button>
       </div>
       {error && <p className="error">{error}</p>}
+      {dialogElement}
     </div>
   );
 }

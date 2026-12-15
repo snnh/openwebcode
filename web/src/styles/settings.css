@@ -43,7 +43,7 @@
 .preset-card-desc { font-size: var(--text-xs); color: var(--text-2); line-height: 1.5; }
 .preset-card-edit { position: absolute; top: 5px; right: 5px; width: 24px; height: 24px; opacity: 0; }
 .preset-card:hover .preset-card-edit, .preset-card:focus-within .preset-card-edit { opacity: 1; }
-@media (hover: none) { .preset-card-edit { opacity: 1; } }
+@media (hover: none) { .preset-card-edit { opacity: 1; width: 40px; height: 40px; top: 2px; right: 2px; } }
 .settings-card-server .server-settings-group h4 { display: none; }
 .settings-card-server .settings-field .input { width: 100%; max-width: 420px; }
 @media (max-width: 640px) { .settings-card-server .settings-field .input { max-width: none; } }
