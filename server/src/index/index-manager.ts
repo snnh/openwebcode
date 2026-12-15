@@ -134,6 +134,8 @@ interface WorkspaceState {
   stale: boolean;
   staleReason?: IndexStatusInfo["staleReason"];
   building?: { jobId: string; abort: AbortController } | undefined;
+  /** watch 定向增量刷新的 AbortController：随工作区释放/新一轮刷新中止。 */
+  refreshAbort?: AbortController | undefined;
   watchMode: "active" | "fallback" | "none";
   watchId?: number | undefined;
   /** 开出该监听的会话 id（core 的 fs.watch.cancel 要求归属会话一致） */
@@ -351,6 +353,8 @@ export class IndexManager {
     ws.refreshTimer = undefined;
     ws.building?.abort.abort();
     ws.building = undefined;
+    ws.refreshAbort?.abort();
+    ws.refreshAbort = undefined;
     if (ws.watchId !== undefined && ws.watchSessionId !== undefined) {
       const watchId = ws.watchId;
       const sessionId = ws.watchSessionId;
@@ -785,9 +789,22 @@ export class IndexManager {
       const extractable = upsert
         .filter((entry) => languageForPath(entry.path) !== undefined && entry.size <= MAX_EXTRACT_FILE_BYTES)
         .slice(0, this.budget.maxExtractFiles);
-      const extracted = extractable.length > 0
-        ? await this.extractSymbols(ws, sessionId, `index-${randomUUID()}`, extractable, new AbortController().signal)
-        : new Map<string, SymbolRecord[]>();
+      ws.refreshAbort?.abort();
+      const abort = new AbortController();
+      ws.refreshAbort = abort;
+      let extracted: Map<string, SymbolRecord[]>;
+      try {
+        extracted = extractable.length > 0
+          ? await this.extractSymbols(ws, sessionId, `index-${randomUUID()}`, extractable, abort.signal)
+          : new Map<string, SymbolRecord[]>();
+      } catch (error) {
+        if (abort.signal.aborted) return;
+        throw error;
+      } finally {
+        if (ws.refreshAbort === abort) ws.refreshAbort = undefined;
+      }
+      // 工作区被释放/刷新被取消：不得把结果写回已丢弃的状态
+      if (abort.signal.aborted) return;
 
       // 内存态就地增删（区别于全量重建的整表替换）
       for (const filePath of deleted) {

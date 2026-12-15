@@ -32,4 +32,18 @@ describe("会话导入信任边界", () => {
     expect(ids.every((id) => !id.startsWith("inj:"))).toBe(true);
     expect(new Set(ids).size).toBe(ids.length);
   });
+
+  it("剥离导入文件的 snapshotBackend 与 kind=local，避免任意 ZFS 数据集与无沙盒本机会话", async () => {
+    const root = await tempRoot("owc-import-safety-");
+    const store = new SessionStore(path.join(root, "sessions"));
+    await store.initialize();
+    const created = await store.importJsonl(document({
+      cwd: path.join(root, "work"), provider: "p", model: "m", title: "dirty",
+      snapshotBackend: "zfs:tank/any", kind: "local",
+    }));
+    expect(created.snapshotBackend).toBeUndefined();
+    expect(created.kind).toBeUndefined();
+    expect(created.cwd).toBe(path.join(root, "work"));
+    expect(created.sandboxMode).toBe(process.platform === "win32" ? "appcontainer" : "bubblewrap");
+  });
 });

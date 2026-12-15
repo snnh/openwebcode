@@ -31,6 +31,17 @@ export function LoginPage({ onAuthenticated }: { onAuthenticated(): void }): Rea
     event.preventDefault();
     const value = code.trim();
     if (value === "" || login.isPending) return;
+    if (useRecovery) {
+      // 服务端恢复码为 10 位十六进制（xxxxx-xxxxx，去除连字符/空白并忽略大小写）
+      const normalized = value.toLowerCase().replace(/[\s-]/g, "");
+      if (!/^[0-9a-f]{10}$/.test(normalized)) {
+        setError(t("恢复码格式不正确，应为 xxxxx-xxxxx。", "Invalid recovery code format; expected xxxxx-xxxxx."));
+        return;
+      }
+    } else if (!/^\d{6}$/.test(value)) {
+      setError(t("动态码应为 6 位数字。", "Verification code must be 6 digits."));
+      return;
+    }
     setError(undefined);
     login.mutate(value);
   };

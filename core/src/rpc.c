@@ -150,12 +150,13 @@ static int header_name_equals(const char *line, const char *name, size_t length)
 }
 
 /* Frame reader.  Header lines are read with fgets into a fixed 1024-byte
- * buffer, so the longest acceptable header line is 1023 bytes plus the newline
- * (documented as "RPC 头部单行缓冲 1024 字节，超限断开" in
- * docs/protocol.md).  A longer line has no terminating newline in the buffer
- * and returns -1 here; main.c turns any -1 into "invalid RPC frame" plus a
- * hard teardown (stdio transport: the single connection IS the process, so
- * "disconnect" means exit code 2 and the server respawns core). */
+ * buffer, so an acceptable header line is at most 1023 bytes including the
+ * newline (documented as a 1024-byte single-line header buffer whose
+ * oversized lines disconnect, in docs/protocol.md).  A longer line has no
+ * terminating newline in the buffer and returns -1 here; main.c turns any -1
+ * into "invalid RPC frame" plus a hard teardown (stdio transport: the single
+ * connection IS the process, so "disconnect" means exit code 2 and the
+ * server respawns core). */
 int owc_rpc_read(owc_rpc *rpc, char **body, size_t *length) {
     char line[1024]; size_t content_length=SIZE_MAX; int saw_header_end=0;
     *body=NULL; *length=0;
@@ -745,7 +746,12 @@ static void clear_bind_links(session_config *session){size_t i;for(i=0;i<session
  * removal failures are ignored, matching the documented reboot lifetime. */
 static void remove_session_bind_links(session_config *session){size_t i;for(i=0;i<session->bind_count;i++)owc_bindlink_remove(session->bind_virt[i]);}
 static void clear_session_config(session_config *session){if(!session)return;remove_session_bind_links(session);clear_bind_links(session);clear_denies(session);clear_allows(session);clear_roots(session->read_roots,&session->read_root_count);clear_roots(session->write_roots,&session->write_root_count);clear_roots(session->read_only_paths,&session->read_only_count);free(session->session_id);free(session->cwd);memset(session,0,sizeof(*session));}
-static int copy_string_array(const owc_json *array,char **values,size_t *count,size_t max){size_t i;if(!array)return 1;if(array->type!=OWC_JSON_ARRAY||array->value.children.count>max)return 0;for(i=0;i<array->value.children.count;i++){const char *value=owc_json_get_string(array->value.children.items[i]);if(!value||!value[0])return 0;values[*count]=copy_text(value);if(!values[*count])return 0;(*count)++;}return 1;}
+/* Policy roots (denyPaths/readRoots/writeRoots/allowPaths/readOnlyPaths) are
+ * normalized against the session cwd at configure time, matching the paths
+ * that session_path_check() compares them against.  Without this a relative
+ * or dot-segment deny entry (for example "./private" or "/ws/x/../private")
+ * would never match canonical target paths. */
+static int copy_normalized_string_array(const char *cwd,const owc_json *array,char **values,size_t *count,size_t max){size_t i;if(!array)return 1;if(array->type!=OWC_JSON_ARRAY||array->value.children.count>max)return 0;for(i=0;i<array->value.children.count;i++){const char *value=owc_json_get_string(array->value.children.items[i]);char *normalized;if(!value||!value[0])return 0;normalized=session_policy_path(cwd,value);if(!normalized)return 0;values[*count]=normalized;(*count)++;}return 1;}
 /* sandbox.bindLinks: optional directory bindings created through the Windows
  * Bind Link API before the session's first process starts.  Parse errors are
  * reported as invalid params (-32602) via err; a NULL/empty err means the
@@ -801,14 +807,14 @@ static int configure_policy(session_config *session,const owc_json *sandbox,char
 #else
  session->sandbox_mode=!strcmp(value,"landlock")?(int)OWC_SANDBOX_MODE_LANDLOCK:(int)OWC_SANDBOX_MODE_BUBBLEWRAP;
 #endif
-}else return 0;/* POSIX accepts but ignores the Windows appcontainer/jobobject values: both select the default backend (bubblewrap only; no Landlock fallback). */if(session->sandbox_mode==(int)OWC_SANDBOX_MODE_OFF)session->sandbox_enabled=0;}job_memory=owc_json_object_get(sandbox,"jobMemoryMB");if(job_memory&&!parse_job_limit(job_memory,1048576ul,&session->job_memory_mb))return 0;job_processes=owc_json_object_get(sandbox,"jobMaxProcesses");if(job_processes&&!parse_job_limit(job_processes,4096ul,&session->job_max_processes))return 0;allows=owc_json_object_get(sandbox,"allowPaths");denies=owc_json_object_get(sandbox,"denyPaths");reads=owc_json_object_get(sandbox,"readRoots");writes=owc_json_object_get(sandbox,"writeRoots");if(!reads){session->read_roots[session->read_root_count++]=copy_text(session->cwd);if(!session->read_roots[0])return 0;}if(!writes){session->write_roots[session->write_root_count++]=copy_text(session->cwd);if(!session->write_roots[0])return 0;}if(!copy_string_array(allows,session->allow_paths,&session->allow_count,32)||!copy_string_array(denies,session->deny_paths,&session->deny_count,16)||!copy_string_array(reads,session->read_roots,&session->read_root_count,16)||!copy_string_array(writes,session->write_roots,&session->write_root_count,16))return 0;{const owc_json *proxy=owc_json_object_get(sandbox,"proxyAddr");const char *proxy_value=proxy?owc_json_get_string(proxy):NULL;if(proxy&&!valid_proxy_addr(proxy_value)){(void)snprintf(err,err_size,"sandbox.proxyAddr must be a \"host:port\" string of at most 128 bytes without whitespace");return 0;}if(proxy_value)(void)snprintf(session->proxy_addr,sizeof(session->proxy_addr),"%s",proxy_value);}{const owc_json *read_only=owc_json_object_get(sandbox,"readOnlyPaths");if(read_only){size_t k;if(read_only->type!=OWC_JSON_ARRAY||read_only->value.children.count>32){(void)snprintf(err,err_size,"sandbox.readOnlyPaths must be an array of at most 32 entries");return 0;}for(k=0;k<read_only->value.children.count;k++){const char *entry=owc_json_get_string(read_only->value.children.items[k]);if(!entry||!entry[0]){(void)snprintf(err,err_size,"sandbox.readOnlyPaths entries must be non-empty strings");return 0;}}if(!copy_string_array(read_only,session->read_only_paths,&session->read_only_count,32))return 0;}}return parse_bind_links(session,owc_json_object_get(sandbox,"bindLinks"),err,err_size);}
+}else return 0;/* POSIX accepts but ignores the Windows appcontainer/jobobject values: both select the default backend (bubblewrap only; no Landlock fallback). */if(session->sandbox_mode==(int)OWC_SANDBOX_MODE_OFF)session->sandbox_enabled=0;}job_memory=owc_json_object_get(sandbox,"jobMemoryMB");if(job_memory&&!parse_job_limit(job_memory,1048576ul,&session->job_memory_mb))return 0;job_processes=owc_json_object_get(sandbox,"jobMaxProcesses");if(job_processes&&!parse_job_limit(job_processes,4096ul,&session->job_max_processes))return 0;allows=owc_json_object_get(sandbox,"allowPaths");denies=owc_json_object_get(sandbox,"denyPaths");reads=owc_json_object_get(sandbox,"readRoots");writes=owc_json_object_get(sandbox,"writeRoots");if(!reads){session->read_roots[session->read_root_count++]=copy_text(session->cwd);if(!session->read_roots[0])return 0;}if(!writes){session->write_roots[session->write_root_count++]=copy_text(session->cwd);if(!session->write_roots[0])return 0;}if(!copy_normalized_string_array(session->cwd,allows,session->allow_paths,&session->allow_count,32)||!copy_normalized_string_array(session->cwd,denies,session->deny_paths,&session->deny_count,16)||!copy_normalized_string_array(session->cwd,reads,session->read_roots,&session->read_root_count,16)||!copy_normalized_string_array(session->cwd,writes,session->write_roots,&session->write_root_count,16))return 0;{const owc_json *proxy=owc_json_object_get(sandbox,"proxyAddr");const char *proxy_value=proxy?owc_json_get_string(proxy):NULL;if(proxy&&!valid_proxy_addr(proxy_value)){(void)snprintf(err,err_size,"sandbox.proxyAddr must be a \"host:port\" string of at most 128 bytes without whitespace");return 0;}if(proxy_value)(void)snprintf(session->proxy_addr,sizeof(session->proxy_addr),"%s",proxy_value);}{const owc_json *read_only=owc_json_object_get(sandbox,"readOnlyPaths");if(read_only){size_t k;if(read_only->type!=OWC_JSON_ARRAY||read_only->value.children.count>32){(void)snprintf(err,err_size,"sandbox.readOnlyPaths must be an array of at most 32 entries");return 0;}for(k=0;k<read_only->value.children.count;k++){const char *entry=owc_json_get_string(read_only->value.children.items[k]);if(!entry||!entry[0]){(void)snprintf(err,err_size,"sandbox.readOnlyPaths entries must be non-empty strings");return 0;}}if(!copy_normalized_string_array(session->cwd,read_only,session->read_only_paths,&session->read_only_count,32))return 0;}}return parse_bind_links(session,owc_json_object_get(sandbox,"bindLinks"),err,err_size);}
 /* Build and validate the complete replacement before touching the live slot.
  * Failed configurations therefore preserve an existing session and cannot
  * consume one of the bounded session slots.  Bind link creation failures are
  * the one exception: the previous links were already removed (a rebuilt
  * virtPath cannot be created while the old link exists), so the stale slot is
  * dropped instead of describing links that no longer exist. */
-static int string_array_equal(char *const *left,size_t left_count,char *const *right,size_t right_count){size_t i;if(left_count!=right_count)return 0;for(i=0;i<left_count;i++)if(strcmp(left[i],right[i]))return 0;return 1;}
+static int string_array_equal(char *const *left,size_t left_count,char *const *right,size_t right_count){size_t i;if(left_count!=right_count)return 0;for(i=0;i<left_count;i++)if(!policy_path_equal(left[i],right[i]))return 0;return 1;}
 static int bind_link_equal(const session_config *a,const session_config *b){size_t i;if(a->bind_count!=b->bind_count)return 0;for(i=0;i<a->bind_count;i++)if(strcmp(a->bind_virt[i],b->bind_virt[i])||strcmp(a->bind_backing[i],b->bind_backing[i])||a->bind_read_only[i]!=b->bind_read_only[i])return 0;return 1;}
 /* No-op reconfigure detection: the agent loop and file routes re-configure
  * routinely (every run start, idle file browsing), and replacing the slot
@@ -920,7 +926,7 @@ static int reply_session_capability(owc_rpc *rpc,const owc_json *id,const char *
 
 static int fs_code(owc_fs_error e) { if(e==OWC_FS_INVALID_ARGUMENT||e==OWC_FS_INVALID_UTF8||e==OWC_FS_NO_MATCH||e==OWC_FS_MULTIPLE_MATCHES)return -32602;if(e==OWC_FS_OUTSIDE_ROOT||e==OWC_FS_PERMISSION_DENIED)return -32002;if(e==OWC_FS_NOT_FOUND)return -32003;return -32000; }
 static int allowed_keys(const owc_json *p,const char *const *keys,size_t count) { size_t i,j;if(!p||p->type!=OWC_JSON_OBJECT)return 0;for(i=0;i<p->value.children.count;i++){const char*k=p->value.children.items[i]->key;for(j=0;j<count;j++)if(!strcmp(k,keys[j]))break;if(j==count)return 0;}return 1; }
-static int json_size(const owc_json*v,size_t *n){double d;if(!v||v->type!=OWC_JSON_NUMBER)return 0;d=v->value.number;if(d<0||d>(double)SIZE_MAX||d!=(double)(size_t)d)return 0;*n=(size_t)d;return 1;}
+static int json_size(const owc_json*v,size_t *n){double d;if(!v||v->type!=OWC_JSON_NUMBER)return 0;d=v->value.number;if(!(d>=0.0)||!(d<(double)SIZE_MAX))return 0;if(d!=(double)(size_t)d)return 0;*n=(size_t)d;return 1;}
 static int json_bool(const owc_json *v,int fallback,int *result){if(!v){*result=fallback;return 1;}if(v->type!=OWC_JSON_BOOL)return 0;*result=v->value.boolean;return 1;}
 static const char *type_name(owc_fs_type t){return t==OWC_FS_TYPE_FILE?"file":t==OWC_FS_TYPE_DIRECTORY?"directory":"other";}
 
@@ -1509,6 +1515,21 @@ typedef struct {
 } grep_ctx;
 typedef struct { grep_ctx *ctx; size_t tid; } grep_thread_arg;
 
+/* Faster than a naive nested memcmp loop for long lines: memchr jumps to
+ * candidate first-byte positions and only then compares the full pattern. */
+static int bytes_find_substr(const unsigned char *hay,size_t hay_len,const char *needle,size_t needle_len){
+    size_t pos=0;
+    if(!needle_len||hay_len<needle_len)return 0;
+    while(pos+needle_len<=hay_len){
+        const unsigned char *found=(const unsigned char*)memchr(hay+pos,needle[0],hay_len-pos-needle_len+1);
+        if(!found)return 0;
+        pos=(size_t)(found-hay);
+        if(!memcmp(found,needle,needle_len))return 1;
+        pos++;
+    }
+    return 0;
+}
+
 static DWORD WINAPI grep_file_worker(void *arg) {
     grep_thread_arg *ta=(grep_thread_arg*)arg; grep_ctx *ctx=ta->ctx; size_t tid=ta->tid;
     owc_fs_platform_set_deny_roots(ctx->deny_roots,ctx->deny_root_count);
@@ -1527,9 +1548,7 @@ static DWORD WINAPI grep_file_worker(void *arg) {
                 if(i==bytes.length||bytes.data[i]=='\n') {
                     size_t llen=i-start;
                     if(plen&&plen<=llen) {
-                        size_t j; int found=0;
-                        for(j=0;j+plen<=llen;j++) if(!memcmp(bytes.data+start+j,ctx->pattern,plen)){found=1;break;}
-                        if(found) {
+                        if(bytes_find_substr(bytes.data+start,llen,ctx->pattern,plen)) {
                             size_t tlen=llen>OWC_SEARCH_TEXT_LIMIT?OWC_SEARCH_TEXT_LIMIT:llen;
                             while(tlen>0&&(bytes.data[start+tlen]&0xC0)==0x80)tlen--;
                             char *text=(char*)malloc(tlen+1); char *path=copy_text(ctx->displays[idx]);
@@ -1667,7 +1686,7 @@ static DWORD WINAPI glob_job_worker(void *data) {
 #define OWC_EXTRACT_BYTES_LIMIT (1024ull*1024ull*1024ull)
 #define OWC_EXTRACT_DEFAULT_MS 30000
 #define OWC_EXTRACT_MS_LIMIT 300000
-#define OWC_EXTRACT_DEFAULT_SYMBOLS 200ul
+#define OWC_EXTRACT_DEFAULT_SYMBOLS ((unsigned long)OWC_SYMBOL_DEFAULT_MAX_PER_FILE)
 #define OWC_EXTRACT_SYMBOLS_LIMIT 10000ul
 
 typedef struct { char *data; size_t length, capacity; } extract_strbuf;
@@ -1760,7 +1779,7 @@ static DWORD WINAPI index_extract_worker(void *data){
             files_done++;symbols_total+=record_count;
         }
     }
-    if(failed){EnterCriticalSection(&jobs_mutex);job->state=OWC_JOB_FAILED;LeaveCriticalSection(&jobs_mutex);return 0;}
+    if(failed){if(used)job_output(job,"stdout",(const unsigned char*)batch,used,0);EnterCriticalSection(&jobs_mutex);job->state=OWC_JOB_FAILED;LeaveCriticalSection(&jobs_mutex);return 0;}
     if(!job->cancel){
         char summary[256];int slen=snprintf(summary,sizeof(summary),"{\"summary\":{\"files\":%zu,\"symbols\":%zu,\"truncated\":%s,\"reason\":%s%s%s}}\n",files_done,symbols_total,truncated?"true":"false",reason?"\"":"",reason?reason:"null",reason?"\"":"");
         if(slen>0&&(size_t)slen<sizeof(summary)){if(sizeof(batch)-used>(size_t)slen){memcpy(batch+used,summary,(size_t)slen);used+=(size_t)slen;}else{job_output(job,"stdout",(const unsigned char*)batch,used,0);used=0;memcpy(batch,summary,(size_t)slen);used=(size_t)slen;}}
@@ -2200,7 +2219,7 @@ static int handle_fs(owc_rpc *rpc,const owc_json *id,const char *method,const ow
        and dot-segment forms are rewritten to their resolved canonical path
        (the policy gate above already approved the same resolution), so the
        platform layer always sees a clean in-root path it already accepts. */
-    if(path[0]=='/'||path[0]=='\\'||(path[0]&&path[1]==':')||strstr(path,"..")){char *resolved=session_policy_path(cwd,path);if(resolved){if(strlen(resolved)<sizeof(canon)){memcpy(canon,resolved,strlen(resolved)+1);path=canon;}free(resolved);}}
+    if(path[0]=='/'||path[0]=='\\'||(path[0]&&path[1]==':')||strstr(path,"..")){char *resolved=session_policy_path(cwd,path);if(!resolved)return reply_error(rpc,id,-32602,"path cannot be normalized");if(strlen(resolved)>=sizeof(canon)){free(resolved);return reply_error(rpc,id,-32602,"path is too long");}memcpy(canon,resolved,strlen(resolved)+1);free(resolved);path=canon;}
     if(!strcmp(method,"fs.read")){owc_fs_read_result r;const owc_json *value;if(!allowed_keys(p,rp,4))return reply_error(rpc,id,-32602,"fs.read contains unknown fields");value=owc_json_object_get(p,"offset");if(value&&!json_size(value,&off))return reply_error(rpc,id,-32602,"offset must be a non-negative integer");value=owc_json_object_get(p,"limit");if(value&&(!json_size(value,&lim)||!lim))return reply_error(rpc,id,-32602,"limit must be a positive integer");e=owc_fs_read(cwd,path,off,lim,&r);if(e)return reply_error(rpc,id,fs_code(e),owc_fs_error_message(e));a=owc_json_escape_string(r.content);if(!a){owc_fs_read_free(&r);return reply_error(rpc,id,-32000,"out of memory");}i=(size_t)snprintf(NULL,0,"{\"content\":%s,\"totalLines\":%zu,\"encoding\":\"utf-8\",\"truncated\":%s}",a,r.total_lines,r.truncated?"true":"false");b=(char*)malloc(i+1);if(b)snprintf(b,i+1,"{\"content\":%s,\"totalLines\":%zu,\"encoding\":\"utf-8\",\"truncated\":%s}",a,r.total_lines,r.truncated?"true":"false");free(a);owc_fs_read_free(&r);if(!b)return reply_error(rpc,id,-32000,"out of memory");i=reply_result(rpc,id,b);free(b);return (int)i;}
     if(!strcmp(method,"fs.write")){const char *expected=owc_json_get_string(owc_json_object_get(p,"expectedSha256"));if(!allowed_keys(p,wp,5)||(content=owc_json_get_string(owc_json_object_get(p,"content")))==NULL||!json_bool(owc_json_object_get(p,"createDirs"),0,&option))return reply_error(rpc,id,-32602,"fs.write requires string sessionId, path, content, and optional createDirs/expectedSha256");if(owc_json_object_get(p,"expectedSha256")){char digest[65];size_t hashed_size=0,j;if(!expected||strlen(expected)!=64)return reply_error(rpc,id,-32602,"expectedSha256 must be a 64-character lowercase hex digest");for(j=0;j<64;j++)if(!((expected[j]>='0'&&expected[j]<='9')||(expected[j]>='a'&&expected[j]<='f')))return reply_error(rpc,id,-32602,"expectedSha256 must be a 64-character lowercase hex digest");e=owc_fs_hash(cwd,path,digest,&hashed_size);if(e==OWC_FS_NOT_FOUND||(!e&&strcmp(digest,expected)))return reply_error(rpc,id,-32004,"file changed since it was read");if(e)return reply_error(rpc,id,fs_code(e),owc_fs_error_message(e));}e=owc_fs_write(cwd,path,content,strlen(content),option);if(e)return reply_error(rpc,id,fs_code(e),owc_fs_error_message(e));return reply_result(rpc,id,"{\"ok\":true}");}
     if(!strcmp(method,"fs.writeBase64")){const char *encoded;unsigned char *decoded=NULL;size_t decoded_length=0;if(!allowed_keys(p,bp,4)||(encoded=owc_json_get_string(owc_json_object_get(p,"data")))==NULL||!json_bool(owc_json_object_get(p,"createDirs"),0,&option))return reply_error(rpc,id,-32602,"fs.writeBase64 requires string sessionId, path, data, and optional boolean createDirs");if(!base64_decode_bounded(encoded,&decoded,&decoded_length))return reply_error(rpc,id,-32602,"fs.writeBase64 data must be canonical base64 no larger than 20 MiB");e=owc_fs_write_binary(cwd,path,decoded,decoded_length,option);free(decoded);if(e)return reply_error(rpc,id,fs_code(e),owc_fs_error_message(e));return reply_result(rpc,id,"{\"ok\":true}");}

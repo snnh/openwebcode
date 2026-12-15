@@ -1137,3 +1137,16 @@
   /* 36×20 的视觉轨道保持不动，命中区扩到约 44×44。 */
   .chat-settings-row .toggle::before { content: ""; position: absolute; inset: -12px -4px; }
 }
+
+/* 模型/会话列表加载失败提示条（ChatModeView）：可见错误 + 重试入口 */
+.chat-load-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-8);
+  padding: var(--sp-8) var(--sp-12);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-card);
+  color: var(--danger, var(--text-2));
+  font-size: var(--text-xs);
+}

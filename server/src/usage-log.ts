@@ -1,4 +1,5 @@
-import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, stat } from "node:fs/promises";
+import { writeUtf8Atomically } from "./atomic-file.js";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { calculateUsageCost } from "./cost/cost-calculator.js";
@@ -110,10 +111,6 @@ function isRecord(value: unknown): value is UsageEventRecord {
     typeof record.priced === "boolean";
 }
 
-/**
- * 全局用量日志：dataDir/usage-events.jsonl 追加写，读取时现场聚合。
- * 每行约 200B，1 万次调用约 2MB，v0.1 不做轮转。
- */
 /** 报表聚合缓存的 LRU 上限：from/to 是自由查询参数，不封顶会随相异区间组合无限增长（每份含全量按日/按会话行）。 */
 const MAX_CACHED_REPORTS = 8;
 
@@ -171,7 +168,7 @@ export class UsageLog {
     this.reportCache.clear();
     this.queue = this.queue.catch(() => {}).then(async () => {
       await mkdir(path.dirname(this.filePath), { recursive: true });
-      await writeFile(this.filePath, text, "utf8");
+      await writeUtf8Atomically(this.filePath, text);
     });
     return this.queue;
   }
@@ -259,7 +256,8 @@ export class UsageLog {
     // 先等队列排空（同 readAll），再取指纹：文件只增不轮转，mtimeMs+size 未变即内容未变
     await this.queue.catch(() => {});
     const fingerprint = await this.fingerprint();
-    const cacheKey = `${range.from ?? ""}${range.to ?? ""}`;
+    // 使用 JSON 数组作键避免拼接碰撞（{to:"D"} 与 {from:"D"} 不能共键）
+    const cacheKey = JSON.stringify([range.from ?? "", range.to ?? ""]);
     const cached = this.reportCache.get(cacheKey);
     if (fingerprint && cached && cached.mtimeMs === fingerprint.mtimeMs && cached.size === fingerprint.size) {
       // LRU 命中刷新热度：delete+set 移到最新，淘汰时不误杀热区间

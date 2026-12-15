@@ -1,5 +1,5 @@
 /* 编辑器/diff 分栏、只读代码浮层、主区子代理/终端标签与终端视图（自旧 styles.css 抽取，类名沿用）。
-   颜色/阴影/圆角/z-index 一律走 tokens.css 变量。 */
+   颜色/阴影/圆角/z-index 一律走 tokens-*.css 变量。 */
 
 /* ================= 浮层基座（CodeOverlay 经 components/Overlay 使用；与命令面板族共用，规则保持一致） ================= */
 .wb-overlay-backdrop {

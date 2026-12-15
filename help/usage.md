@@ -124,8 +124,8 @@ ChatGPT 风格的纯对话模式，与编码工作台并存，适合问答、写
   - 联网：`web_search`、`web_fetch`（服务商在 设置 → 联网服务 选择，与工作台共用）
   - 媒体：`image_gen`（可选画面比例）、`vision`（分析对话图片 / 会话文件 / 网页图片，可选推理档）。两者使用的能力模型在 chat 设置中挑选——候选按模型能力声明过滤（能看图 / 能出图）；主对话模型本身具备对应能力时，该工具开关自动隐藏，图片直进对话
   - 沙盒（需先开「沙盒」总开关）：`python`、`read_file`、`write_file`、`show`
-- **Python 沙盒**：uv 管理的独立环境预装 numpy / pandas / matplotlib / sympy / scipy / Pillow，不能额外装包；Linux 用 bubblewrap 全隔离（禁网），Windows 用 AppContainer 隔离（默认档；创建失败明确报错，可显式切换 Job Object 兼容档，工具结果如实标注）。matplotlib 保存的图直接内联回对话。
-- **分享**：会话菜单 → 分享生成只读公开链接（可设访问密码），任何浏览器可打开；再次进入菜单可撤销。分享页是快照式只读，不含后续新消息。
+- **Python 沙盒**：uv 管理的独立环境预装 numpy / pandas / matplotlib / sympy / scipy / Pillow，不能额外装包；Linux 用 bubblewrap 全隔离（禁网；缺少 `bwrap` 时拒绝执行，不再无隔离直跑），Windows 经 core Job Object 执行（仅进程树/资源限制，无网络/文件隔离；结果如实标注 `containment`）。matplotlib 保存的图直接内联回对话。
+- **分享**：会话菜单 → 分享生成只读公开链接（可选访问密码，至少 6 位，最多 128 位），任何浏览器可打开；口令验证通过后颁发的访问令牌有效期 7 天，过期需重新输入口令；再次进入菜单可撤销。分享页是快照式只读，不含后续新消息。
 - **鉴权**：chat 与工作台（code）使用同一访问令牌（URL 携带 token 引导为 HttpOnly Cookie），不再提供局域网免认证通道。只读分享链接自带 HMAC 访问令牌（可叠加访问密码）。
 - **数据位置**：chat 会话独立存于 `<数据目录>/chat-sessions/`，与工作台会话互不影响；全局配置在 `<数据目录>/chat.json`，助手预设在 `chat-assistants.json`。
 

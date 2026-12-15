@@ -1,4 +1,4 @@
-import type { MouseEvent as ReactMouseEvent, ReactElement } from "react";
+import { memo, type MouseEvent as ReactMouseEvent, type ReactElement } from "react";
 import type { Session } from "../lib/contracts";
 import { useStore } from "../app/store";
 import { useI18n } from "../i18n";
@@ -22,18 +22,31 @@ const VIEW_TITLES: Record<Exclude<SidebarView, "sessions">, [string, string]> = 
   problems: ["问题", "Problems"],
 };
 
-export function SidebarViews({ sessions, currentId, onSelectSession }: SidebarViewsProps): ReactElement {
+export const SidebarViews = memo(function SidebarViews({ sessions, currentId, onSelectSession }: SidebarViewsProps): ReactElement {
   const { t } = useI18n();
   const view = useStore(layoutStore, (state) => state.sidebarView);
   const width = useStore(layoutStore, (state) => state.sidebarWidth);
 
-  // 右缘拖拽调宽；键盘 ArrowLeft/Right 每次 16px（宽度钳制在 layout 内完成）
+  // 右缘拖拽调宽；键盘 ArrowLeft/Right 每次 16px（宽度钳制在 layout 内完成）。
+  // 拖拽期只用 rAF 更新内存态，mouseup 时才写一次 localStorage（避免每个 mousemove 同步写盘）。
   const startDrag = (event: ReactMouseEvent): void => {
     event.preventDefault();
     const startX = event.clientX;
     const startWidth = width;
-    const onMove = (move: MouseEvent): void => layout.setSidebarWidth(startWidth + move.clientX - startX);
+    let latestX = startX;
+    let frame = 0;
+    const apply = (): void => {
+      frame = 0;
+      layout.setSidebarWidth(startWidth + latestX - startX, false);
+    };
+    const onMove = (move: MouseEvent): void => {
+      latestX = move.clientX;
+      if (!frame) frame = requestAnimationFrame(apply);
+    };
     const onUp = (): void => {
+      if (frame) { cancelAnimationFrame(frame); frame = 0; }
+      layout.setSidebarWidth(startWidth + latestX - startX, false);
+      layout.persistSidebarWidth();
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
@@ -67,4 +80,4 @@ export function SidebarViews({ sessions, currentId, onSelectSession }: SidebarVi
       )}
     </div>
   );
-}
+});

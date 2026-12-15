@@ -48,6 +48,22 @@ export class InteractionCoordinator {
   async answer(sessionId: string, id: string, answer: unknown): Promise<InteractionRequest | undefined> {
     return this.mutate(sessionId, (items) => { const item = items.find((entry) => entry.id === id && entry.status === "pending"); if (!item) return undefined; item.status = "answered"; item.answer = answer; item.answeredAt = new Date().toISOString(); return { ...item }; });
   }
+  /**
+   * 取消会话内所有（或指定 run 的）pending 交互：run abort/结束与服务重启后，
+   * 没有 waiter 的 pending 项不能永久留在 interactions.json 里常亮 attention 角标。
+   */
+  async cancelPending(sessionId: string, runId?: string): Promise<InteractionRequest[]> {
+    return this.mutate(sessionId, (items) => {
+      const cancelled: InteractionRequest[] = [];
+      for (const item of items) {
+        if (item.status !== "pending") continue;
+        if (runId !== undefined && item.runId !== runId) continue;
+        item.status = "cancelled";
+        cancelled.push({ ...item });
+      }
+      return cancelled.length > 0 ? cancelled : undefined;
+    }).then((result) => result ?? []);
+  }
   /** 跨会话待答计数（会话列表 attention 标记源；O(会话数)） */
   pendingCountsBySession(): Map<string, number> {
     return new Map(this.pendingCounts);
@@ -57,6 +73,8 @@ export class InteractionCoordinator {
     return serializeByKey(this.writes, sessionId, async () => {
       const items = await this.read(sessionId);
       const result = change(items);
+      // 空操作短路：answer 未命中（重复应答/已取消/不存在）时无需重写文件。
+      if (result === undefined) return result;
       pruneResolved(items);
       const pending = items.filter((item) => item.status === "pending").length;
       if (pending > 0) this.pendingCounts.set(sessionId, pending);

@@ -9,6 +9,17 @@ import { Icon } from "../components/Icon";
 import { ThinkingBlock } from "../chat/MessageCard";
 import type { MessageContent } from "./types";
 
+/**
+ * 图片 ref 安全编码：拒绝空段、"."/".." 与反斜杠（防浏览器把 ../ 归一化到其他同源路由），
+ * 其余路径段逐段 encodeURIComponent 后拼接回原相对路径。
+ */
+export function safeImageRef(ref: string): string | undefined {
+  if (!ref) return undefined;
+  const parts = ref.split("/");
+  if (parts.some((part) => part === "" || part === "." || part === ".." || part.includes("\\"))) return undefined;
+  return parts.map(encodeURIComponent).join("/");
+}
+
 export function ChatBlocks({ content, resolveImageRef }: {
   content: MessageContent[];
   /** image 块 ref 形态的字节路由（会话 images 路由或分享 images 路由，后者需透传 token）。 */
@@ -92,7 +103,7 @@ const ChatImage = memo(function ChatImage({ data, mediaType, refSrc }: {
     [data, mediaType, refSrc],
   );
   if (!src) return null;
-  return <img src={src} alt="" className="chat-block-image" />;
+  return <img src={src} alt="" className="chat-block-image" loading="lazy" referrerPolicy="no-referrer" />;
 });
 
 function ToolBlock({ name, input, result, isError }: {

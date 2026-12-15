@@ -14,6 +14,8 @@ trap 'rm -rf "$WORK_DIR"' EXIT HUP INT TERM
 # 同一护栏的第二层：把默认 unit 目录指到测试工作区，避免读到/写到宿主真实的 unit
 # （宿主若已安装并运行 openwebcode，默认路径下就有 openwebcode.service）。
 export OWC_SYSTEMD_UNIT_DIR="$WORK_DIR/default-units"
+# 允许测试用 OWC_INSTALL_IS_ROOT 覆盖真实 uid 分支（install.sh/uninstall.sh 要求显式开启）
+export OWC_INSTALL_TEST_HOOKS=1
 mkdir -p "$OWC_SYSTEMD_UNIT_DIR"
 
 if [ "${OWC_INSTALL_TEST_REAL_SYSTEMCTL:-0}" != 1 ]; then

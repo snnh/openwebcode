@@ -73,6 +73,8 @@ export function EditorPane({ sessionId, path, line, column, readOnly = false, da
   const [monacoFailed, setMonacoFailed] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  // saving 是 React state，无法拦截同一 tick 内的重复调用（mod+s 双写会撞 revision 409）；用 ref 同步互斥。
+  const savingRef = useRef(false);
   const [cursorLine, setCursorLine] = useState(line ?? 1);
   const { mono, ligatures, scale } = useAppearance();
   // Monaco 的 fontSize 不是 CSS 值；用 ref 让异步创建时读到最新缩放，避免为了字号重建编辑器丢草稿。
@@ -165,9 +167,10 @@ export function EditorPane({ sessionId, path, line, column, readOnly = false, da
 
   const save = useCallback((): void => {
     const editor = editorRef.current;
-    if (!editor || saving || saveBlocked) return;
+    if (!editor || savingRef.current || saveBlocked) return;
     const expectedRevision = revisionRef.current;
     if (!expectedRevision) return;
+    savingRef.current = true;
     setSaving(true);
     api.writeFile(sessionId, path, editor.getValue(), expectedRevision).then(
       (result) => {
@@ -177,10 +180,15 @@ export function EditorPane({ sessionId, path, line, column, readOnly = false, da
         onNotice(t(`已保存 ${path}`, `Saved ${path}`));
       },
       (error: unknown) => onNotice(error instanceof Error ? error.message : t("保存失败", "Save failed"), "error"),
-    ).finally(() => setSaving(false));
-  }, [saving, saveBlocked, sessionId, path, onNotice, t]);
+    ).finally(() => {
+      savingRef.current = false;
+      setSaving(false);
+    });
+  }, [saveBlocked, sessionId, path, onNotice, t]);
 
-  // App 命令动作面：mod+s 保存 / 分栏焦点切换
+  // App 命令动作面：mod+s 保存 / 分栏焦点切换。
+  // 契约：面板卸载时必须清理这些回调（下方 cleanup），否则 commands.ts 会把命令打到已销毁的
+  // Monaco 实例；动作面经可变的 actionsRef.current 注入，不能依赖组件保持挂载。
   useEffect(() => {
     const actions = actionsRef?.current;
     if (!actions) return;

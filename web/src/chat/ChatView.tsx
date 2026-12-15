@@ -43,6 +43,9 @@ import { SessionHeader } from "../workbench/SessionHeader";
 import { SessionSkeleton } from "../components/SessionSkeleton";
 import { useI18n } from "../i18n";
 
+/** `/compact` 及其参数（如 `/compact tools`）；成功/失败路径共用，避免转义漂移。 */
+const COMPACT_COMMAND_PATTERN = /^\/compact(?:\s|$)/i;
+
 interface ChatViewProps {
   sessionId: string;
   /** useAgentRun 的 REST/WS 合并 run 快照（App 装配层实例化） */
@@ -316,7 +319,7 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
       }
       // /compact 沉降兜底：changed 时运行中占位已由 context.compacted 事件原位沉降；
       // 空跑（compacted:false）或无声失败时清掉占位，消息流不留残痕
-      if (/^\/compact(?:\\s|$)/i.test(input.text.trim())) {
+      if (COMPACT_COMMAND_PATTERN.test(input.text.trim())) {
         live.clearRunningCompaction(input.sessionId);
         if ((result as { compacted?: boolean }).compacted === false) {
           notify((result as { result?: { reason?: string } }).result?.reason ?? t("无需压缩", "No compaction needed"));
@@ -325,7 +328,7 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
       void queryClient.invalidateQueries({ queryKey: qk.session(input.sessionId) });
     },
     onError: (error, input) => {
-      if (/^\/compact(?:\s|$)/i.test(input.text.trim())) live.clearRunningCompaction(input.sessionId);
+      if (COMPACT_COMMAND_PATTERN.test(input.text.trim())) live.clearRunningCompaction(input.sessionId);
       notify(error instanceof Error ? error.message : t("发送失败", "Send failed"), "error");
     },
   });
@@ -567,6 +570,7 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
               sessionMeta.removePermission(requestId);
               void queryClient.invalidateQueries({ queryKey: qk.permissions(current.id) });
             }}
+            onError={(message) => notify(message, "error")}
           />
         ))}
         {pendingInteractions.map((item) => (

@@ -3,10 +3,13 @@ import path from "node:path";
 import { writeUtf8Atomically } from "../atomic-file.js";
 import { isMissing } from "../fs-utils.js";
 import { getUserAgent } from "../user-agent.js";
-import { fetchFollowingRedirects, withTimeout } from "../http-utils.js";
+import { fetchFollowingRedirects, readJsonLimited, withTimeout } from "../http-utils.js";
 import { assertPublicHostname, assertSafeWebUrl, type LookupAll } from "../net-guard.js";
 import defaultCatalog from "./default-model-pricing.json" with { type: "json" };
 import type { Currency, ModelPricing } from "../context/model-profile.js";
+
+/** 价目文档响应上限：目录 JSON 通常数十 KB，8 MiB 防止失控端点打爆内存。 */
+const MAX_PRICING_RESPONSE_BYTES = 8 * 1024 * 1024;
 
 interface PricingEntry {
   provider: string;
@@ -118,7 +121,7 @@ export class PricingCatalog {
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
 
-        const document = parseDocument(await response.json());
+        const document = parseDocument(await readJsonLimited(response, MAX_PRICING_RESPONSE_BYTES));
         const installed = await this.replaceDocument(document);
         return { ok: true, count: installed.entries.length, updatedAt: installed.updatedAt };
       } catch (error) {

@@ -84,12 +84,12 @@ docker compose logs | grep 访问链接
 ```sh
 # 方式二：直接运行容器
 docker run -d --name openwebcode --restart unless-stopped \
-  -p 3210:3210 -v openwebcode-data:/data \
+  -p 127.0.0.1:3210:3210 -v openwebcode-data:/data \
   ghcr.io/snnh/openwebcode:latest
 docker logs openwebcode | grep 访问链接
 ```
 
-容器默认监听 `0.0.0.0` 并在首次启动时自动生成访问令牌，浏览器打开日志中的 `http://<主机IP>:3210/?token=<令牌>` 即可使用。
+容器默认监听 `0.0.0.0` 并在首次启动时自动生成访问令牌，浏览器打开日志中的 `http://<主机IP>:3210/?token=<令牌>` 即可使用。compose / 上文示例默认把宿主端口绑定到 `127.0.0.1`，只有本机可访问；需要局域网访问时改为 `-p 3210:3210`（或 compose 的 `"3210:3210"`）。
 
 > [!NOTE]
 > - **数据与工作区**：持久化数据默认保存在 `openwebcode-data` 卷；可按需挂载宿主机代码目录至 `/workspace`（compose 中的 `OWC_WORKSPACE` 用于启动时修正顶层属主）。
@@ -276,7 +276,7 @@ docker logs openwebcode | grep 访问链接
 | `content-lens` | 关 | 不进入模型上下文的消息翻译与划词解析 |
 | `compact-vault` | 关 | 压缩前归档完整上下文，支持主模型按 key 按需召回 |
 | `vision-tools` | 关 | 主模型无视觉能力时，调用独立视觉模型描述图片或暴露 `describe_image` |
-| `timeline` | 关 | 实验性任务树：跨轮计划、加权进度、优先级、任务讨论/回复、修订历史与手动/自动报告；启用后替代 Todo，支持底部面板、输入框进度条及完整 JSON 导出/覆盖导入 |
+| `timeline` | 开 | 实验性任务树：跨轮计划、加权进度、优先级、任务讨论/回复、修订历史与手动/自动报告；默认启用并与 `todo_write` 并存（标准预设排除 `todo_write`），支持底部面板、输入框进度条及完整 JSON 导出/覆盖导入 |
 | `dsh-sync` | 关 | 与 dsh 数据目录双向同步模型配置与会话（仅写 `apiKeyEnv` 引用，不写明文 Key，不覆盖已有会话；暂不同步 Gemini 原生配置） |
 | `owc-eval` | 关 | 任务集回放与回归评测对比 |
 | `session-format-upgrade` | 关 | 离线升级旧版会话格式并清理孤儿工具调用 |

@@ -61,7 +61,13 @@ function constructByName(stored: string, session: SessionMeta, sessionRoot: stri
   switch (name) {
     case "git-shadow": return new GitShadowSnapshots(sessionRoot, workspace, gitShadowOptions(session, core));
     case "btrfs": return new BtrfsBackend(workspace, runner, excludes, denyPaths);
-    case "zfs": return argument ? new ZfsBackend(sessionRoot, workspace, argument, runner, excludes, denyPaths) : undefined;
+    case "zfs": {
+      // 持久化的 zfs:<dataset> 只接受合法的数据集名（禁止 @ 身份快照后缀与空白/选项形态），
+      // 防止被导入文件或损坏 meta 把任意字符串带进 zfs snapshot/destroy 参数。
+      return /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/.test(argument) && !argument.includes("@")
+        ? new ZfsBackend(sessionRoot, workspace, argument, runner, excludes, denyPaths)
+        : undefined;
+    }
     case "refs": return new RefsBackend(sessionRoot, workspace, runner, excludes);
     // 托管工作区（vhdx-chain/qcow2-chain）：创建时预设，免探测；路径按 sessions store 布局推导
     // （sessionRoot = <dataDir>/sessions/<id>，挂载点即会话 cwd）

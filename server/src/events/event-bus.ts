@@ -74,7 +74,10 @@ export class EventBus extends EventEmitter {
   private readonly history: HistoryEntry[] = [];
   private historyBytes = 0;
   private oversizedNotRetained = 0;
-  /** 合批缓冲区：键为 `${sessionId ?? ""}${type}`，值为待合并的 delta。 */
+  /**
+   * 合批缓冲区：键为 `${sessionId ?? ""}${type} ${payload.id ?? ""}`，值为待合并的 delta。
+   * tool_call_delta 等并行流必须带 payload.id 分键，避免同一会话并行调用的增量串线。
+   */
   private readonly pendingDeltas = new Map<string, PendingDelta>();
   private deltaFlushTimer: ReturnType<typeof setTimeout> | undefined;
 

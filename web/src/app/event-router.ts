@@ -337,13 +337,13 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
     // 计数在服务端由 GET /api/sessions 的 attention 播种，这里只做事件增量；
     // run 终态时清掉该会话（未答的交互随 run 中止作废，不会有对应 answered 事件）。
     if (event.sessionId && (event.type === "permission.request" || event.type === "permission.resolved"
-      || event.type === "interaction.requested" || event.type === "interaction.answered"
+      || event.type === "interaction.requested" || event.type === "interaction.answered" || event.type === "interaction.cancelled"
       || event.type === "run.completed" || event.type === "run.failed" || event.type === "run.aborted" || event.type === "run.budget_paused")) {
       const sessionId = event.sessionId;
       if (event.type === "permission.request") sessionMeta.bumpAttention(sessionId, "permissions", 1);
       else if (event.type === "permission.resolved") sessionMeta.bumpAttention(sessionId, "permissions", -1);
       else if (event.type === "interaction.requested") sessionMeta.bumpAttention(sessionId, "interactions", 1);
-      else if (event.type === "interaction.answered") sessionMeta.bumpAttention(sessionId, "interactions", -1);
+      else if (event.type === "interaction.answered" || event.type === "interaction.cancelled") sessionMeta.bumpAttention(sessionId, "interactions", -1);
       else sessionMeta.clearAttention(sessionId);
     }
 

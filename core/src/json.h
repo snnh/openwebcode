@@ -30,7 +30,6 @@ void owc_json_free(owc_json *value);
 const owc_json *owc_json_object_get(const owc_json *object, const char *key);
 const char *owc_json_get_string(const owc_json *value);
 int owc_json_get_int(const owc_json *value, int fallback);
-int owc_json_get_bool(const owc_json *value, int fallback);
 char *owc_json_escape_string(const char *value);
 
 #endif

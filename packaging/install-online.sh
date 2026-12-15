@@ -331,8 +331,10 @@ if [ -f "$LIB_DIR/server/dist/index.js" ]; then
     if [ $# -gt 0 ]; then
         echo "install-online.sh: 更新模式不重建启动器，安装参数（$*）被忽略（--purge-dsh-compat 与 --data-dir 用于清理）" >&2
     fi
-    rm -rf "$LIB_DIR"
-    mkdir -p "$LIB_DIR"
+    LIB_STAGE="$(dirname "$LIB_DIR")/.openwebcode.new.$$"
+    LIB_BACKUP="$(dirname "$LIB_DIR")/.openwebcode.old.$$"
+    rm -rf "$LIB_STAGE" "$LIB_BACKUP"
+    mkdir -p "$LIB_STAGE"
     # 既有启动器 pin 了系统 node（OWC_NODE 非 $OWC_HOME 形式）时不再复制 node/
     # （约 100MB 冗余）；lib 已整体重建，跳过复制同时也清掉旧的冗余 node/。
     SKIP_NODE=0
@@ -349,10 +351,19 @@ if [ -f "$LIB_DIR/server/dist/index.js" ]; then
             continue
         fi
         if [ -d "$EXTRACT_DIR/$d" ]; then
-            cp -R "$EXTRACT_DIR/$d" "$LIB_DIR/"
+            cp -R "$EXTRACT_DIR/$d" "$LIB_STAGE/"
         fi
     done
-    chmod +x "$LIB_DIR/bin/owc-exec" 2>/dev/null || true
+    chmod +x "$LIB_STAGE/bin/owc-exec" 2>/dev/null || true
+    # staging + 备份切换：复制中断不清空旧可用版本，失败时自动恢复
+    if [ -d "$LIB_DIR" ]; then
+        mv "$LIB_DIR" "$LIB_BACKUP" || die "无法备份旧安装目录: $LIB_DIR" 1
+    fi
+    if ! mv "$LIB_STAGE" "$LIB_DIR"; then
+        if [ -d "$LIB_BACKUP" ]; then mv "$LIB_BACKUP" "$LIB_DIR" || true; fi
+        die "替换安装目录失败，已尝试恢复旧版本: $LIB_DIR" 1
+    fi
+    rm -rf "$LIB_BACKUP"
     echo "更新完成: $LIB_DIR"
     if [ "$PURGE_DSH_COMPAT" -eq 1 ]; then
         if [ "$DATA_DIR_SET" -eq 0 ]; then

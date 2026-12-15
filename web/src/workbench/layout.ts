@@ -127,11 +127,15 @@ export const layout = {
     layoutStore.set({ sidebarVisible: visible });
     writeStored(COLLAPSED_KEY, visible ? "0" : "1");
   },
-  setSidebarWidth(width: number): void {
+  /** persist=false 用于拖拽过程（只更新内存态），拖拽结束由 persistSidebarWidth 落盘一次。 */
+  setSidebarWidth(width: number, persist = true): void {
     const clamped = clampRailWidth(width);
     if (layoutStore.get().sidebarWidth === clamped) return;
     layoutStore.set({ sidebarWidth: clamped });
-    writeStored(WIDTH_KEY, String(clamped));
+    if (persist) writeStored(WIDTH_KEY, String(clamped));
+  },
+  persistSidebarWidth(): void {
+    writeStored(WIDTH_KEY, String(layoutStore.get().sidebarWidth));
   },
   setBottomOpen(open: boolean | ((previous: boolean) => boolean)): void {
     const next = typeof open === "function" ? open(layoutStore.get().bottomOpen) : open;
@@ -147,11 +151,15 @@ export const layout = {
     layoutStore.set({ bottomTab: tab });
     writeStored(PANEL_TAB_KEY, tab);
   },
-  setBottomHeight(height: number): void {
+  /** persist=false 用于拖拽过程（只更新内存态），拖拽结束由 persistBottomHeight 落盘一次。 */
+  setBottomHeight(height: number, persist = true): void {
     const clamped = clampPanelHeight(height);
     if (layoutStore.get().bottomHeight === clamped) return;
     layoutStore.set({ bottomHeight: clamped });
-    writeStored(PANEL_HEIGHT_KEY, String(clamped));
+    if (persist) writeStored(PANEL_HEIGHT_KEY, String(clamped));
+  },
+  persistBottomHeight(): void {
+    writeStored(PANEL_HEIGHT_KEY, String(layoutStore.get().bottomHeight));
   },
   setMobileNavOpen(open: boolean): void {
     layoutStore.set({ mobileNavOpen: open });

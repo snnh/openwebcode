@@ -84,12 +84,12 @@ docker compose logs | grep 访问链接
 ```sh
 # Option 2: run the container directly
 docker run -d --name openwebcode --restart unless-stopped \
-  -p 3210:3210 -v openwebcode-data:/data \
+  -p 127.0.0.1:3210:3210 -v openwebcode-data:/data \
   ghcr.io/snnh/openwebcode:latest
 docker logs openwebcode | grep 访问链接
 ```
 
-The container listens on `0.0.0.0` and generates an access token on first start. Open the `http://<host-ip>:3210/?token=<token>` link from the logs.
+The container listens on `0.0.0.0` and generates an access token on first start. Open the `http://<host-ip>:3210/?token=<token>` link from the logs. Compose and the example above bind the host port to `127.0.0.1` only; use `-p 3210:3210` (or `"3210:3210"` in compose) to expose it on the LAN.
 
 > [!NOTE]
 > - **Data and workspace**: persistent data is stored in the `openwebcode-data` volume by default. You can mount a host code directory at `/workspace`; `OWC_WORKSPACE` in compose fixes the top-level ownership at startup.
@@ -272,11 +272,11 @@ Default `auto` mode creates a checkpoint before each user message (switchable to
 | `context-saver` | on | Rolling eviction, context-entry panel, pin/exclude, and artifact recovery |
 | `attention-optimizer` | on | Anchors critical constraints in a context anchor region to mitigate lost-in-the-middle |
 | `pdf-to-image` | on | Converts PDF pages into image attachments for multimodal models |
-| `agent-presets` | on | Classic / minimal / mimicry / custom prompt and tool-shape presets |
+| `agent-presets` | on | Standard (default) / classic / minimal / mimicry / custom prompt and tool-shape presets |
 | `content-lens` | off | Message translation and selected-text explanation that stay outside model context |
 | `compact-vault` | off | Archives the full context before compaction, with key-based recall by the main model |
 | `vision-tools` | off | Uses a separate vision model to describe images or exposes `describe_image` when the main model lacks vision |
-| `timeline` | off | Experimental task tree: cross-turn plans, weighted progress, priorities, task discussions/replies, revision history, and manual/automatic reports; replaces Todo when enabled and adds a bottom panel, composer progress strip, and full JSON export/import |
+| `timeline` | on | Experimental task tree: cross-turn plans, weighted progress, priorities, task discussions/replies, revision history, and manual/automatic reports; enabled by default alongside `todo_write` (the standard preset excludes `todo_write`), adding a bottom panel, composer progress strip, and full JSON export/import |
 | `dsh-sync` | off | Two-way sync of model configuration and sessions with a dsh data directory (writes only `apiKeyEnv` references, no plaintext keys, never overwrites existing sessions; Gemini native configuration is not synced yet) |
 | `owc-eval` | off | Task replay and regression comparison |
 | `session-format-upgrade` | off | Offline upgrade of legacy session formats and orphan tool-call cleanup |

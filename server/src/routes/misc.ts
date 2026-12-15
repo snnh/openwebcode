@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { readdir, realpath } from "node:fs/promises";
 import path from "node:path";
 import { DEFAULT_EXEC_TIMEOUT_MS } from "../exec-timeout.js";
+import { coreExecShell } from "../agent/shell-detect.js";
 import type { FastifyInstance } from "fastify";
 import { detectWsb } from "../sandbox/wsb.js";
 import { SettingsValidationError } from "../settings-service.js";
@@ -165,18 +166,28 @@ export function registerMiscRoutes(app: FastifyInstance, ctx: RouteContext): voi
   });
 
   app.post<{ Body: ExecRequest }>("/api/exec", async (request, reply) => {
-    if (managedSyncingSessions.has(request.body.sessionId)) return reply.code(409).send({ error: "Managed workspace sync is in progress" });
-    if (managedCheckpointingSessions.has(request.body.sessionId)) return reply.code(409).send({ error: "Managed workspace checkpoint is in progress" });
-    const session = await sessions.getMeta(request.body.sessionId);
-    const releaseWorkspace = session ? acquireManagedWorkspaceUse(session) : (() => undefined);
+    const body = request.body;
+    if (!body || typeof body.sessionId !== "string" || typeof body.execId !== "string" ||
+        typeof body.cmd !== "string" || typeof body.cwd !== "string" || body.cmd.trim() === "") {
+      return reply.code(400).send({ error: "sessionId, execId, cmd and cwd are required" });
+    }
+    const session = await sessions.getMeta(body.sessionId);
+    if (!session) return reply.code(404).send({ error: "Session not found" });
+    if (path.resolve(body.cwd) !== path.resolve(session.cwd)) {
+      return reply.code(400).send({ error: "cwd must match the session working directory" });
+    }
+    if (managedSyncingSessions.has(session.id)) return reply.code(409).send({ error: "Managed workspace sync is in progress" });
+    if (managedCheckpointingSessions.has(session.id)) return reply.code(409).send({ error: "Managed workspace checkpoint is in progress" });
+    const releaseWorkspace = acquireManagedWorkspaceUse(session);
     if (!releaseWorkspace) return reply.code(409).send({ error: "Managed workspace checkpoint or sync is in progress" });
     try {
       // network 是 server 内部专用覆盖（filtered 会话的 sidecar 代理以 allow 启动）：
       // REST 入口剥离客户端该字段，防止绕开会话的 network=deny/filtered 策略。
-      const { network: _strippedNetwork, ...execBody } = request.body;
+      // shellPath/shellBackend 同样忽略客户端值，统一按会话配置解析，禁止指定任意可执行文件。
+      const { network: _strippedNetwork, shellPath: _strippedShellPath, shellBackend: _strippedShellBackend, ...execBody } = body;
       // REST 入口与 agent bash 共用同一个软超时设置；显式 timeoutMs 仍可覆盖。
       const timeoutMs = execBody.timeoutMs ?? dependencies.settings?.effective().execTimeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS;
-      return await core.run({ ...execBody, timeoutMs });
+      return await core.run({ ...execBody, sessionId: session.id, cwd: session.cwd, timeoutMs, ...coreExecShell(session.shellBackend ?? "default") });
     } finally {
       releaseWorkspace();
     }

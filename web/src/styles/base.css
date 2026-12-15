@@ -58,7 +58,7 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
  * 宽度恒定（8px / thin），显隐不引起回流。
  * 双路径互斥：scrollbar-width/scrollbar-color 的非 auto 值会让 Chromium/Safari 丢弃全部
  * ::-webkit-scrollbar* 规则，故 Firefox 标准属性置于 @supports not selector(::-webkit-scrollbar)，
- * WebKit 走伪元素；两条路径都读 --scrollbar-thumb/--scrollbar-thumb-hover 这对 token（tokens.css）。
+ * WebKit 走伪元素；两条路径都读 --scrollbar-thumb/--scrollbar-thumb-hover 这对 token（tokens-color.css 等四份 tokens 文件）。
  */
 @supports not selector(::-webkit-scrollbar) {
   * { scrollbar-width: thin; scrollbar-color: transparent transparent; }

@@ -11,6 +11,9 @@
  * extremely deep tree cannot overflow the stack.  Deeper directories are
  * skipped and reported through the existing truncated flag. */
 #define OWC_FS_WALK_DEPTH_LIMIT 256u
+/* Node budget for synchronous fs.grep (single-threaded RPC dispatch loop):
+ * a large tree must not stall every other session indefinitely. */
+#define OWC_FS_GREP_MAX_NODES 100000u
 
 int owc_fs_utf8_valid(const char *s,size_t n) {
     size_t i=0; if(!s && n) return 0;
@@ -127,7 +130,73 @@ void owc_fs_glob_free(owc_fs_glob_result *r){size_t i;if(!r)return;for(i=0;i<r->
 void owc_fs_grep_free(owc_fs_grep_result *r){size_t i;if(!r)return;for(i=0;i<r->count;i++){free(r->matches[i].path);free(r->matches[i].text);}free(r->matches);memset(r,0,sizeof(*r));}
 static owc_fs_error glob_walk(const char *root,const char *base,const char *relative,const char *pattern,size_t depth,owc_fs_glob_result *result){owc_fs_list_result list;owc_fs_error e;size_t i;char *directory=relative[0]?join_path(base,relative):copy_string(base);if(!directory)return OWC_FS_NO_MEMORY;e=owc_fs_list(root,directory,&list);free(directory);if(e)return e;for(i=0;i<list.count;i++){char *child=relative[0]?join_path(relative,list.entries[i].name):copy_string(list.entries[i].name);if(!child){owc_fs_list_free(&list);return OWC_FS_NO_MEMORY;}if(owc_fs_match_pattern(pattern,child)){char **grown;if(result->count>=OWC_FS_MAX_LIST_ENTRIES){result->truncated=1;free(child);break;}grown=(char**)realloc(result->paths,(result->count+1)*sizeof(*grown));if(!grown){free(child);owc_fs_list_free(&list);return OWC_FS_NO_MEMORY;}result->paths=grown;result->paths[result->count++]=copy_string(child);if(!result->paths[result->count-1]){free(child);owc_fs_list_free(&list);return OWC_FS_NO_MEMORY;}}if(list.entries[i].type==OWC_FS_TYPE_DIRECTORY&&!result->truncated){if(depth>=OWC_FS_WALK_DEPTH_LIMIT)result->truncated=1;else{e=glob_walk(root,base,child,pattern,depth+1,result);if(e==OWC_FS_PERMISSION_DENIED||e==OWC_FS_NOT_FOUND||e==OWC_FS_OUTSIDE_ROOT){free(child);continue;}if(e){free(child);owc_fs_list_free(&list);return e;}}}free(child);}if(list.truncated)result->truncated=1;owc_fs_list_free(&list);return OWC_FS_OK;}
 owc_fs_error owc_fs_glob(const char *root,const char *path,const char *pattern,owc_fs_glob_result *r){if(!r||!pattern||!pattern[0]||!valid_path(root,path)||!owc_fs_utf8_valid(pattern,strlen(pattern)))return OWC_FS_INVALID_ARGUMENT;memset(r,0,sizeof(*r));return glob_walk(root,path,"",pattern,0,r);}
-static owc_fs_error grep_file(const char *root,const char *full,const char *display,const char *pattern,owc_fs_grep_result *r){owc_fs_bytes bytes={0};owc_fs_error e=owc_fs_platform_read(root,full,&bytes);size_t start=0,line=1,i;if(e==OWC_FS_INVALID_UTF8||e==OWC_FS_IO_ERROR)return OWC_FS_OK;if(e)return e;if(!owc_fs_utf8_valid((char*)bytes.data,bytes.length)){free(bytes.data);return OWC_FS_OK;}for(i=0;i<=bytes.length;i++){if(i==bytes.length||bytes.data[i]=='\n'){size_t n=i-start;char *text=(char*)malloc(n+1);if(!text){free(bytes.data);return OWC_FS_NO_MEMORY;}memcpy(text,bytes.data+start,n);text[n]=0;if(strstr(text,pattern)){owc_fs_grep_match *grown;if(n>OWC_FS_GREP_TEXT_LIMIT){size_t cut=OWC_FS_GREP_TEXT_LIMIT;while(cut>0&&(((unsigned char*)text)[cut]&0xC0)==0x80)cut--;text[cut]=0;}if(r->count>=OWC_FS_MAX_LIST_ENTRIES){r->truncated=1;free(text);break;}grown=(owc_fs_grep_match*)realloc(r->matches,(r->count+1)*sizeof(*grown));if(!grown){free(text);free(bytes.data);return OWC_FS_NO_MEMORY;}r->matches=grown;r->matches[r->count].path=copy_string(display);r->matches[r->count].line=line;r->matches[r->count].text=text;if(!r->matches[r->count].path){free(bytes.data);return OWC_FS_NO_MEMORY;}r->count++;}else free(text);line++;start=i+1;}}free(bytes.data);return OWC_FS_OK;}
-static owc_fs_error grep_walk(const char *root,const char *base,const char *relative,const char *pattern,size_t depth,owc_fs_grep_result *r){owc_fs_list_result list;owc_fs_error e;size_t i;char *directory=relative[0]?join_path(base,relative):copy_string(base);if(!directory)return OWC_FS_NO_MEMORY;e=owc_fs_list(root,directory,&list);free(directory);if(e)return e;for(i=0;i<list.count&&!r->truncated;i++){char *child=relative[0]?join_path(relative,list.entries[i].name):copy_string(list.entries[i].name);char *full;if(!child){owc_fs_list_free(&list);return OWC_FS_NO_MEMORY;}full=join_path(base,child);if(!full){free(child);owc_fs_list_free(&list);return OWC_FS_NO_MEMORY;}if(list.entries[i].type==OWC_FS_TYPE_DIRECTORY&&depth>=OWC_FS_WALK_DEPTH_LIMIT){r->truncated=1;e=OWC_FS_OK;}else e=list.entries[i].type==OWC_FS_TYPE_DIRECTORY?grep_walk(root,base,child,pattern,depth+1,r):list.entries[i].type==OWC_FS_TYPE_FILE?grep_file(root,full,child,pattern,r):OWC_FS_OK;free(full);free(child);if(e==OWC_FS_PERMISSION_DENIED||e==OWC_FS_NOT_FOUND||e==OWC_FS_OUTSIDE_ROOT)continue;if(e){owc_fs_list_free(&list);return e;}}if(list.truncated)r->truncated=1;owc_fs_list_free(&list);return OWC_FS_OK;}
-owc_fs_error owc_fs_grep(const char *root,const char *path,const char *pattern,owc_fs_grep_result *r){owc_fs_stat_result stat;owc_fs_error e;if(!r||!pattern||!pattern[0]||!valid_path(root,path)||!owc_fs_utf8_valid(pattern,strlen(pattern)))return OWC_FS_INVALID_ARGUMENT;memset(r,0,sizeof(*r));e=owc_fs_stat(root,path,&stat);if(e)return e;if(stat.type==OWC_FS_TYPE_FILE)return grep_file(root,path,path,pattern,r);if(stat.type!=OWC_FS_TYPE_DIRECTORY)return OWC_FS_INVALID_ARGUMENT;return grep_walk(root,path,"",pattern,0,r);}
+/* Substring search that skips quickly to candidate first bytes with memchr
+ * instead of comparing the pattern at every byte offset. */
+static int bytes_find_substr(const unsigned char *hay,size_t hay_len,const char *needle,size_t needle_len){
+    size_t pos=0;
+    if(!needle_len||hay_len<needle_len)return 0;
+    while(pos+needle_len<=hay_len){
+        const unsigned char *found=(const unsigned char*)memchr(hay+pos,needle[0],hay_len-pos-needle_len+1);
+        if(!found)return 0;
+        pos=(size_t)(found-hay);
+        if(!memcmp(found,needle,needle_len))return 1;
+        pos++;
+    }
+    return 0;
+}
+static owc_fs_error grep_file(const char *root,const char *full,const char *display,const char *pattern,owc_fs_grep_result *r){
+    owc_fs_bytes bytes={0}; owc_fs_error e=owc_fs_platform_read(root,full,&bytes); size_t start=0,line=1,i,plen;
+    if(e==OWC_FS_INVALID_UTF8||e==OWC_FS_IO_ERROR)return OWC_FS_OK;
+    if(e)return e;
+    if(!owc_fs_utf8_valid((char*)bytes.data,bytes.length)){free(bytes.data);return OWC_FS_OK;}
+    plen=strlen(pattern);
+    for(i=0;i<=bytes.length;i++){
+        if(i==bytes.length||bytes.data[i]=='\n'){
+            size_t n=i-start;
+            if(bytes_find_substr(bytes.data+start,n,pattern,plen)){
+                size_t keep=n; char *text; owc_fs_grep_match *grown;
+                if(keep>OWC_FS_GREP_TEXT_LIMIT){keep=OWC_FS_GREP_TEXT_LIMIT;while(keep>0&&(((unsigned char)bytes.data[start+keep]&0xC0)==0x80))keep--;}
+                if(r->count>=OWC_FS_MAX_LIST_ENTRIES){r->truncated=1;break;}
+                text=(char*)malloc(keep+1);
+                if(!text){free(bytes.data);return OWC_FS_NO_MEMORY;}
+                memcpy(text,bytes.data+start,keep); text[keep]=0;
+                grown=(owc_fs_grep_match*)realloc(r->matches,(r->count+1)*sizeof(*grown));
+                if(!grown){free(text);free(bytes.data);return OWC_FS_NO_MEMORY;}
+                r->matches=grown;
+                r->matches[r->count].path=copy_string(display);
+                r->matches[r->count].line=line;
+                r->matches[r->count].text=text;
+                if(!r->matches[r->count].path){free(text);free(bytes.data);return OWC_FS_NO_MEMORY;}
+                r->count++;
+            }
+            line++; start=i+1;
+        }
+    }
+    free(bytes.data);
+    return OWC_FS_OK;
+}
+static owc_fs_error grep_walk(const char *root,const char *base,const char *relative,const char *pattern,size_t depth,size_t *visited,owc_fs_grep_result *r){
+    owc_fs_list_result list; owc_fs_error e; size_t i; char *directory=relative[0]?join_path(base,relative):copy_string(base);
+    if(!directory)return OWC_FS_NO_MEMORY;
+    e=owc_fs_list(root,directory,&list); free(directory);
+    if(e)return e;
+    for(i=0;i<list.count&&!r->truncated;i++){
+        char *child=relative[0]?join_path(relative,list.entries[i].name):copy_string(list.entries[i].name);
+        char *full;
+        if(!child){owc_fs_list_free(&list);return OWC_FS_NO_MEMORY;}
+        if(*visited>=OWC_FS_GREP_MAX_NODES){r->truncated=1;free(child);break;}
+        (*visited)++;
+        full=join_path(base,child);
+        if(!full){free(child);owc_fs_list_free(&list);return OWC_FS_NO_MEMORY;}
+        if(list.entries[i].type==OWC_FS_TYPE_DIRECTORY&&depth>=OWC_FS_WALK_DEPTH_LIMIT){r->truncated=1;e=OWC_FS_OK;}
+        else e=list.entries[i].type==OWC_FS_TYPE_DIRECTORY?grep_walk(root,base,child,pattern,depth+1,visited,r):list.entries[i].type==OWC_FS_TYPE_FILE?grep_file(root,full,child,pattern,r):OWC_FS_OK;
+        free(full);free(child);
+        if(e==OWC_FS_PERMISSION_DENIED||e==OWC_FS_NOT_FOUND||e==OWC_FS_OUTSIDE_ROOT)continue;
+        if(e){owc_fs_list_free(&list);return e;}
+    }
+    if(list.truncated)r->truncated=1;
+    owc_fs_list_free(&list);
+    return OWC_FS_OK;
+}
+owc_fs_error owc_fs_grep(const char *root,const char *path,const char *pattern,owc_fs_grep_result *r){owc_fs_stat_result stat;owc_fs_error e;if(!r||!pattern||!pattern[0]||!valid_path(root,path)||!owc_fs_utf8_valid(pattern,strlen(pattern)))return OWC_FS_INVALID_ARGUMENT;memset(r,0,sizeof(*r));e=owc_fs_stat(root,path,&stat);if(e)return e;if(stat.type==OWC_FS_TYPE_FILE)return grep_file(root,path,path,pattern,r);if(stat.type!=OWC_FS_TYPE_DIRECTORY)return OWC_FS_INVALID_ARGUMENT;{size_t visited=0;return grep_walk(root,path,"",pattern,0,&visited,r);}}
 const char *owc_fs_error_message(owc_fs_error e){static const char *m[]={"ok","invalid argument","not found","permission denied","path escapes cwd","I/O error","invalid UTF-8","text not found","text occurs multiple times","out of memory"};return (unsigned)e<sizeof(m)/sizeof(m[0])?m[e]:"filesystem error";}

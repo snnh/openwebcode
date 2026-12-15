@@ -63,9 +63,10 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME path-policy COMMAND test-path-policy)
 
-    # fs internals: glob matcher timing/equivalence (fs.c) and the
-    # thread-local deny-root contract (fs_posix.c).  POSIX-only: the Windows
-    # deny/bind tables live in fs_win.c with their own target.
+    # fs internals: glob matcher timing/equivalence, grep matching and the
+    # thread-local deny-root contract (fs.c / fs_posix.c).  POSIX-only; the
+    # Windows deny/bind tables in fs_win.c are not covered by a C unit test
+    # here (only test-sandbox's WIN32 branch runs on Windows).
     if(NOT WIN32)
         add_executable(test-fs-internals tests/test_fs_internals.c
             src/fs.c src/path_policy.c src/platform/fs_posix.c)

@@ -11,7 +11,7 @@
  *
  * 不删除旧设置里的 dshUiPath 指向的自选 UI 目录，只打印路径提示。
  */
-import { chmod, lstat, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline/promises";
@@ -111,7 +111,15 @@ async function stripSettings(settingsPath, dryRun, log) {
   for (const key of SETTING_KEYS) delete overrides[key];
   log(`${dryRun ? "[dry-run] 将清理" : "清理"}设置项 ${present.join(", ")}: ${settingsPath}`);
   if (!dryRun) {
-    await writeFile(settingsPath, `${JSON.stringify(document, null, 2)}\n`, "utf8");
+    // 原子替换：避免写中断留下截断的 server-settings.json（用户全部设置丢失）
+    const tmpPath = `${settingsPath}.tmp-${process.pid}-${Date.now()}`;
+    try {
+      await writeFile(tmpPath, `${JSON.stringify(document, null, 2)}\n`, "utf8");
+      await rename(tmpPath, settingsPath);
+    } catch (error) {
+      await rm(tmpPath, { force: true }).catch(() => undefined);
+      throw error;
+    }
     await chmod(settingsPath, 0o600).catch(() => undefined);
   }
   return true;

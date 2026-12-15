@@ -274,8 +274,13 @@ export function SessionsView({ sessions, currentId, agentStates: agentStatesProp
     Promise.allSettled(ids.map((id) => api.deleteSession(id)))
       .then((results) => {
         const deleted = results.filter((result) => result.status === "fulfilled").length;
+        const failed = results.length - deleted;
         void queryClient.invalidateQueries({ queryKey: qk.sessions });
-        ui.notify(t(`已删除 ${deleted} 个会话`, `Deleted ${deleted} session(s)`));
+        if (failed > 0) {
+          ui.notify(t(`已删除 ${deleted} 个会话，${failed} 个删除失败`, `Deleted ${deleted} session(s); ${failed} failed`), "error");
+        } else {
+          ui.notify(t(`已删除 ${deleted} 个会话`, `Deleted ${deleted} session(s)`));
+        }
         setSelection(new Set());
       });
   };
@@ -305,9 +310,14 @@ export function SessionsView({ sessions, currentId, agentStates: agentStatesProp
     const ids = (sessions ?? []).filter((session) => session.group === name).map((session) => session.id);
     setGroupConfirm(undefined);
     Promise.allSettled(ids.map((id) => api.patchSession(id, { group: "" })))
-      .then(() => {
+      .then((results) => {
+        const failed = results.filter((result) => result.status === "rejected").length;
         void queryClient.invalidateQueries({ queryKey: qk.sessions });
-        ui.notify(t(`已删除分组「${name}」，${ids.length} 个会话回到未分组`, `Deleted group “${name}”; ${ids.length} session(s) moved to Ungrouped`));
+        if (failed > 0) {
+          ui.notify(t(`删除分组「${name}」部分失败：${failed} 个会话未能移出分组`, `Failed to delete group “${name}”: ${failed} session(s) could not be moved`), "error");
+        } else {
+          ui.notify(t(`已删除分组「${name}」，${ids.length} 个会话回到未分组`, `Deleted group “${name}”; ${ids.length} session(s) moved to Ungrouped`));
+        }
       });
   };
 
@@ -441,7 +451,7 @@ export function SessionsView({ sessions, currentId, agentStates: agentStatesProp
                       aria-label={t(`导出分享页 ${session.title}`, `Export share page for ${session.title}`)}
                       onClick={() => {
                         closeSessionActions();
-                        window.open(`/api/sessions/${session.id}/export.html?lang=${language}`, "_blank");
+                        window.open(`/api/sessions/${encodeURIComponent(session.id)}/export.html?lang=${encodeURIComponent(language)}`, "_blank", "noopener,noreferrer");
                       }}
                     >
                       <Icon name="download" size={13} />{t("导出分享页", "Export share page")}

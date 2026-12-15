@@ -259,7 +259,6 @@ int owc_json_get_int(const owc_json *value, int fallback) {
     if (number != (double)(int)number) return fallback;
     return (int)number;
 }
-int owc_json_get_bool(const owc_json *value, int fallback) { return value && value->type == OWC_JSON_BOOL ? value->value.boolean : fallback; }
 
 char *owc_json_escape_string(const char *value) {
     buffer b = {0}; const unsigned char *p = (const unsigned char *)value; char escaped[7];

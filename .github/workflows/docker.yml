@@ -39,20 +39,24 @@ jobs:
           fetch-depth: 1
       - name: Resolve tag and version
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag }}" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_TAG" ]; then
             # 手动指定 tag：切到该 tag 的源码树再构建
-            TAG="${{ inputs.tag }}"
+            TAG="$INPUT_TAG"
             VERSION="${TAG#v}"
             git fetch --depth=1 "origin" "refs/tags/${TAG}:refs/tags/${TAG}"
             git checkout --detach "$TAG"
-          elif [ "${{ github.event_name }}" = "push" ]; then
-            TAG="${{ github.ref_name }}"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            TAG="$REF_NAME"
             VERSION="${TAG#v}"
           else
             # 手动触发未指定 tag：构建当前分支，版本取 server/package.json
-            TAG="${{ github.ref_name }}"
+            TAG="$REF_NAME"
             VERSION="$(node -p "require('./server/package.json').version")"
           fi
           case "$VERSION" in

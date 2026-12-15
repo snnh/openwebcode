@@ -67,6 +67,9 @@ const IMAGE_MEDIA_TYPES: Record<string, string> = {
  * 或 Job Object（Windows 且注入 core 桥接时：进程树 containment + 内存/进程数上限，
  * 无网络/FS 隔离，partial 如实上报），第二层 wrapper 的 Python 内加固（模块黑名单 +
  * 属性封印 + env 清洗）；后者只是抬高门槛，边界主要靠前者。
+ *
+ * fail-closed：缺少第一层 OS 隔离边界时拒绝执行（POSIX 无 bwrap / Windows 无 core
+ * 桥接），不再静默降级为宿主直跑。
  */
 export async function executePython(
   env: ChatPythonEnv,
@@ -100,31 +103,35 @@ export async function executePython(
   const platform = options?.platform ?? process.platform;
 
   let result: PythonExecResult;
-  if (platform === "win32" && options?.core && options.sessionId) {
-    // Windows：经 CoreRouter job.* 在 Job Object 内运行（进程树 containment）
-    result = await runViaCore(options.core, env, sessionDir, options.sessionId, wrapperPath, cwd, signal);
+  if (platform === "win32") {
+    if (options?.core && options.sessionId) {
+      // Windows：经 CoreRouter job.* 在 Job Object 内运行（进程树 containment）
+      result = await runViaCore(options.core, env, sessionDir, options.sessionId, wrapperPath, cwd, signal);
+    } else {
+      result = sandboxUnavailable("Python execution is disabled: Windows Job Object containment is unavailable.");
+    }
+  } else if (!(await probeBwrap())) {
+    result = sandboxUnavailable("Python execution is disabled: bubblewrap (bwrap) is required for sandbox isolation.");
   } else {
     const sandboxEnv = buildSandboxEnv(sessionDir, mplDir);
-    let cmd = env.pythonPath();
-    let args = [wrapperPath];
-    let isolated = false;
-    if (platform !== "win32" && (await probeBwrap())) {
-      args = buildBwrapArgs({
-        venvDir: env.dir,
-        sessionDir,
-        cwd,
-        python: env.pythonPath(),
-        wrapperPath,
-        env: sandboxEnv,
-      });
-      cmd = "bwrap";
-      isolated = true;
-    }
-    const run = await runWithLimits(cmd, args, { cwd, env: sandboxEnv }, signal);
-    result = { ...run, isolated, containment: isolated ? "bwrap" : "none" };
+    const args = buildBwrapArgs({
+      venvDir: env.dir,
+      sessionDir,
+      cwd,
+      python: env.pythonPath(),
+      wrapperPath,
+      env: sandboxEnv,
+    });
+    const run = await runWithLimits("bwrap", args, { cwd, env: sandboxEnv }, signal);
+    result = { ...run, isolated: true, containment: "bwrap" };
   }
   const images = await collectImages(sessionDir, imgDir);
   return { ...result, images };
+}
+
+/** 缺少第一层 OS 隔离边界时的 fail-closed 结果（不启动子进程）。 */
+function sandboxUnavailable(message: string): PythonExecResult {
+  return { stdout: "", stderr: message, exitCode: 1, isolated: false, containment: "none" };
 }
 
 /** meta.cwd 覆盖：存在且为目录才采用，否则回落 sessionDir。 */

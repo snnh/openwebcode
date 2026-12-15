@@ -8,7 +8,6 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { LoadingFallback } from "./components/LoadingFallback";
 import { installBootGuards } from "./lib/crash-log";
 import { I18nProvider } from "./i18n";
-import { LabPage } from "./lab/LabPage";
 import { LazyMotion, domAnimation } from "motion/react";
 import { applyAppearance } from "./lib/appearance-prefs";
 import { installMotionPreference } from "./lib/motion-pref";
@@ -45,6 +44,10 @@ const queryClient = new QueryClient({
 
 // share 路由独立 chunk：只读分享页不占主入口体积
 const ShareView = lazy(() => import("./chat-mode/ShareView").then((m) => ({ default: m.ShareView })));
+// 开发实验室页面：仅 DEV 下生成动态导入 chunk，生产构建被常量折叠剔除
+const LabPage = import.meta.env.DEV
+  ? lazy(() => import("./lab/LabPage").then((m) => ({ default: m.LabPage })))
+  : undefined;
 
 function Shell(): ReactElement {
   const route = useRoute();
@@ -76,7 +79,7 @@ const lab = import.meta.env.DEV && window.location.pathname === "/__lab";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    {lab ? <I18nProvider><LabPage /></I18nProvider> : (
+    {lab && LabPage ? <I18nProvider><Suspense fallback={null}><LabPage /></Suspense></I18nProvider> : (
     <QueryClientProvider client={queryClient}>
       <LazyMotion features={domAnimation} strict>
         <Shell />

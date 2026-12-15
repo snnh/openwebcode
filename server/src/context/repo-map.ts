@@ -75,6 +75,7 @@ interface RepoMapResult {
 }
 
 interface ScanCacheEntry {
+  cwd: string;
   rootModifiedMs: number;
   scannedAt: number;
   entries: RepoMapEntry[];
@@ -144,12 +145,14 @@ export class RepoMapGenerator {
     const now = Date.now();
     const cached = this.scans.get(sessionId);
     let rootModifiedMs = 0;
+    let statOk = false;
     try {
       rootModifiedMs = (await this.core.statFile({ sessionId, path: cwd })).modifiedMs;
+      statOk = true;
     } catch {
       // stat 失败不阻断：按"已变化"处理，直接重扫
     }
-    if (cached && cached.rootModifiedMs === rootModifiedMs && now - cached.scannedAt < CACHE_TTL_MS) {
+    if (statOk && cached && cached.cwd === cwd && cached.rootModifiedMs === rootModifiedMs && now - cached.scannedAt < CACHE_TTL_MS) {
       return cached;
     }
     const entries: RepoMapEntry[] = [];
@@ -171,7 +174,7 @@ export class RepoMapGenerator {
       scanTruncated = scanTruncated || page.truncated;
       cursor = page.nextCursor;
     } while (cursor !== undefined);
-    const entry: ScanCacheEntry = { rootModifiedMs, scannedAt: now, entries, scanTruncated, renders: new Map() };
+    const entry: ScanCacheEntry = { cwd, rootModifiedMs, scannedAt: now, entries, scanTruncated, renders: new Map() };
     this.scans.set(sessionId, entry);
     return entry;
   }
@@ -187,8 +190,12 @@ function buildTree(entries: readonly RepoMapEntry[], excludes: readonly string[]
   for (const entry of sorted) {
     const normalized = entry.path.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/$/, "");
     if (!normalized) continue;
-    // 祖先目录被排除则整支跳过
-    if ([...excludedDirs].some((dir) => normalized === dir || normalized.startsWith(`${dir}/`))) continue;
+    // 祖先目录被排除则整支跳过（直接遍历 Set，避免每条 entry 展开数组）
+    let excluded = false;
+    for (const dir of excludedDirs) {
+      if (normalized === dir || normalized.startsWith(`${dir}/`)) { excluded = true; break; }
+    }
+    if (excluded) continue;
     if (isPathExcluded(normalized, excludes)) {
       if (entry.type === "directory") excludedDirs.add(normalized);
       continue;
@@ -243,15 +250,17 @@ function renderWithinBudget(root: DirNode, header: string[], options: RenderBudg
   for (let depth = options.maxDepth; depth >= 1; depth -= 1) {
     const lines = renderTree(root, depth, Number.POSITIVE_INFINITY);
     const candidate = compose(header, lines, truncationNote(depth < options.maxDepth || options.scanTruncated, options));
-    if (estimateTokens(candidate) <= options.budget) {
-      return { text: candidate, tokens: estimateTokens(candidate), truncated: depth < options.maxDepth || options.scanTruncated };
+    const tokens = estimateTokens(candidate);
+    if (tokens <= options.budget) {
+      return { text: candidate, tokens, truncated: depth < options.maxDepth || options.scanTruncated };
     }
   }
   for (const cap of [40, 20, 10, 5]) {
     const lines = renderTree(root, 2, cap);
     const candidate = compose(header, lines, truncationNote(true, options));
-    if (estimateTokens(candidate) <= options.budget) {
-      return { text: candidate, tokens: estimateTokens(candidate), truncated: true };
+    const tokens = estimateTokens(candidate);
+    if (tokens <= options.budget) {
+      return { text: candidate, tokens, truncated: true };
     }
   }
   // 最小形态也放不下的极端小预算：硬截断并标注（预算下限 64 tokens，通常不会走到这）。

@@ -216,7 +216,8 @@ test -f build/stage/web/dist/index.html
 
 tar -czf "openwebcode-${VERSION}-linux-x64.tar.gz" \
   -C build/stage . \
-  -C "$PWD/packaging" install.sh uninstall.sh
+  -C "$PWD/packaging" install.sh uninstall.sh purge-dsh-compat.sh \
+  -C "$PWD/scripts" purge-dsh-compat.mjs
 sha256sum "openwebcode-${VERSION}-linux-x64.tar.gz"
 ```
 
@@ -346,18 +347,18 @@ Same contract as the release staging tree (see "Package layout"), except the Nod
     └── assets/                   runtime assets (sandbox-proxy.mjs etc.)
 ```
 
-- Base images `node:24-trixie` (builder) and `node:24-trixie-slim` (runtime), i.e. Debian 13 (trixie, glibc 2.41) — matching the project's development/test environment; multi-arch amd64 / arm64.
+- Base images `node:24.22.1-trixie` (builder) and `node:24.22.1-trixie-slim` (runtime), i.e. Debian 13 (trixie, glibc 2.41) — matching the project's development/test environment; multi-arch amd64 / arm64.
 - The builder stage compiles all three tiers inside the image: core (cmake Release, `-DBUILD_TESTING=OFF`; the test gate is the CI's job), server (tsc), web (tsc + vite + bundle-size check); `npm ci --ignore-scripts` with lockfiles copied first keeps the dependency layers cached.
 - The runtime stage additionally installs: bubblewrap (namespace sandbox), git ≥ 2.25 (SCM/snapshots; git-shadow uses `--pathspec-from-file`), python3 (agent tasks/Chat fallback), bash (preferred POSIX shell), curl (healthcheck), tini (PID 1), procps.
-- Runs as the unprivileged user: the `node` user shipped by the official node image (uid/gid 1000, matching most desktop host users, so bind mounts work out of the box). When started as root, `docker-entrypoint.sh` first fixes the ownership of `/data` and, optionally, the top level of `OWC_WORKSPACE` (a freshly mounted named volume is root-owned, and the server's `ensureDirWithMode(0700)` requires an owner-writable dir), then drops privileges with `setpriv`; with a custom `user:` the user is responsible for ownership.
+- Privilege drop: the image does not set `USER` (`docker exec`/entrypoint overrides stay root). Started as root, `docker-entrypoint.sh` first fixes the ownership of `/data` and, optionally, the top level of `OWC_WORKSPACE` (a freshly mounted named volume is root-owned, and the server's `ensureDirWithMode(0700)` requires an owner-writable dir), then drops privileges with `setpriv` to the official image's `node` user (uid/gid 1000, matching most desktop host users so bind mounts work out of the box). Use `--user node` if exec should be non-root too; with a custom `user:` the user is responsible for ownership.
 - Environment: `OWC_CORE_PATH`, `OWC_DATA_DIR=/data`, `OWC_HOST=0.0.0.0` (off-loopback, so the server auto-generates an access token on first start and prints the token link to the logs), `OWC_PORT=3210`, `OWC_BROWSE_ROOTS=/workspace`, `OWC_UPDATE_CHECK_ENABLED=false`.
-- Healthcheck: `GET /api/health` (`{"status":"ok"}`, unauthenticated), defined both in the Dockerfile and in compose.
+- Healthcheck: `GET /api/health` (`{"status":"ok"}`, unauthenticated), defined only by the Dockerfile HEALTHCHECK (compose inherits it).
 
 ### Build and run
 
 ```sh
 docker build -t openwebcode .                 # local build (current architecture)
-docker run -d --name openwebcode -p 3210:3210 \
+docker run -d --name openwebcode -p 127.0.0.1:3210:3210 \
   -v openwebcode-data:/data openwebcode       # run; docker logs shows the access link
 docker compose up -d                          # or just compose (pulls the GHCR release image by default)
 ```

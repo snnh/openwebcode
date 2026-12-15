@@ -1,6 +1,6 @@
 /**
  * 命令体系单一模块（Phase 3 合并旧 commands/ 五文件）：
- * 注册表 + when 求值 + 默认键位集 + 全局分发 hook + 内建命令注册 + REST 覆盖审计映射。
+ * 注册表 + when 求值 + 默认键位集 + 全局分发 hook + 内建命令注册。
  * - 键位串格式："mod+shift+p"，mod = Ctrl（Win/Linux）或 Cmd（macOS）。
  * - 全局分发时输入框聚焦不抢键：标记 global 的键位（面板开合、命令面板等应用级快捷键）除外。
  */
@@ -183,10 +183,9 @@ export const DEFAULT_KEYBINDINGS: readonly Keybinding[] = [
   { command: "workbench.action.previousSession", key: "mod+pageup", global: true },
   { command: "workbench.action.keyboardShortcuts", key: "shift+?" },
   { command: "workbench.action.cycleZone", key: "f6", global: true },
-  // 会话内搜索：非 global——输入框/可编辑聚焦（Composer、Monaco、搜索条自身）不抢，浏览器/编辑器原生查找照常
   // 会话内搜索：global——Composer 是默认焦点，非 global 会让 Ctrl+F 落空并打开浏览器原生查找；
-  // 对话框打开时仍不抢（when 里的 !dialogOpen）
-  { command: "workbench.action.findInConversation", key: "mod+f", global: true, when: "sessionActive !dialogOpen" },
+  // 对话框/编辑器/diff 打开或聊天模式（无会话内搜索条）下不抢，交还浏览器/编辑器原生查找。
+  { command: "workbench.action.findInConversation", key: "mod+f", global: true, when: "sessionActive !dialogOpen !editorOpen !diffOpen !chatMode" },
   // 编辑器分栏：global 使 Monaco 聚焦时同样生效
   { command: "workbench.action.saveEditorFile", key: "mod+s", global: true, when: "editorOpen" },
   { command: "workbench.action.toggleEditorSplit", key: "mod+\\", global: true, when: "editorOpen" },
@@ -254,6 +253,7 @@ export function buildWhenContext(extra: { composerSendable: boolean; multipleSes
     editorOpen: Boolean(aux.editor),
     diffOpen: Boolean(aux.diff),
     permissionPending: sessionStore.get().pendingPermissions.length > 0,
+    chatMode: ui.mode === "chat",
   };
 }
 
@@ -348,7 +348,7 @@ export function registerBuiltinCommands(getActions: () => CommandActions): () =>
     // 统一 diff 视图：仅 diff 打开时可用；接受=保留改动，拒绝=写回还原（走权限链）
     registerCommand({ id: COMMAND_IDS.diffAcceptHunk, title: { zh: "接受当前 hunk", en: "Accept Current Hunk" }, when: "diffOpen", handler: () => getActions().diffAcceptHunk() }),
     registerCommand({ id: COMMAND_IDS.diffRejectHunk, title: { zh: "拒绝当前 hunk", en: "Reject Current Hunk" }, when: "diffOpen", handler: () => getActions().diffRejectHunk() }),
-    // 会话内搜索：键位层再加 "!dialogOpen"；非 global，输入框聚焦（Composer/Monaco/搜索条自身）不抢浏览器/编辑器查找
+    // 会话内搜索：键位层已限定 !dialogOpen !editorOpen !diffOpen !chatMode（global 以便 Composer 聚焦时生效）
     registerCommand({ id: COMMAND_IDS.findInConversation, title: { zh: "在对话中搜索", en: "Find in Conversation" }, when: "sessionActive", handler: () => getActions().findInConversation() }),
   ];
   return () => {
@@ -356,7 +356,6 @@ export function registerBuiltinCommands(getActions: () => CommandActions): () =>
   };
 }
 
-// ===== REST 动作覆盖审计（验收项） =====
 // ===== F6 区域轮换 =====
 
 const ZONE_ORDER = ["activity", "sidebar", "main", "pending", "bottom"] as const;

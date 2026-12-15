@@ -33,15 +33,19 @@ const READONLY_COMMANDS = new Set([
 const GIT_READONLY_SUBCOMMANDS = new Set([
   "status", "log", "diff", "show", "rev-parse", "ls-files", "ls-tree", "describe", "shortlog",
   "blame", "grep", "check-ignore", "symbolic-ref", "for-each-ref", "count-objects",
-  "help", "version", "--version", "--help",
+  "version", "--version",
 ]);
 
 /** find 的执行/写文件形态（-exec/-ok 执行任意命令；-delete 删除；-fprint/-fprintf/-fls 写任意文件）。 */
 const FIND_WRITE_PATTERN = /-exec(dir)?\b|-ok(dir)?\b|-delete\b|-fls\b|-fprint(f)?\b/;
-/** git 只读子命令中仍会执行外部程序或写文件的选项（--ext-diff/--textconv 执行 .git/config 配置的命令；--output 写文件）。 */
-const GIT_DANGEROUS_PATTERN = /--(ext-diff|textconv|output)(?=[\s=]|$)/;
-/** sort 输出到文件。 */
-const SORT_OUTPUT_PATTERN = /\s-o\b|--output/;
+/**
+ * git 只读子命令中仍会执行外部程序或写文件的选项：
+ * --ext-diff/--textconv 执行 .git/config 配置的命令；--output 写文件；
+ * --open-files-in-pager / --paginate / -O 启动 pager（可执行任意命令）。
+ */
+const GIT_DANGEROUS_PATTERN = /--(ext-diff|textconv|output|open-files-in-pager|paginate)(?=[\s=]|$)|(?:^|\s)-O(?=\S|\s|$)/;
+/** sort 输出到文件、指定临时目录或外部压缩程序（后两者会写外部路径/执行程序）。 */
+const SORT_SPAWN_OR_WRITE = new Set(["--compress-program", "--temporary-directory"]);
 /** date 设置系统时间。 */
 const DATE_SET_PATTERN = /\s-s\b|--set/;
 
@@ -317,12 +321,66 @@ function isReadonlySed(segment: string): boolean {
   return scripts.every(sedScriptReadonly);
 }
 
+/** 重定向 token 已由外层扫描器限定为 `>/dev/null`，参数级判定时跳过。 */
+function isRedirectToken(token: string): boolean {
+  return /^(?:[0-9]*>|&>)/.test(token);
+}
+
+/**
+ * sort 参数级判定：拒绝 -o/--output、-T/--temporary-directory、--compress-program，
+ * 以及 `--compress-program` / `-T` / `-o` 的粘连或分离形态。
+ */
+function isReadonlySort(segment: string): boolean {
+  const tokens = tokenizeShellWords(segment);
+  if (!tokens || tokens.length === 0 || tokens[0] !== "sort") return false;
+  for (let k = 1; k < tokens.length; k += 1) {
+    const token = tokens[k]!;
+    if (isRedirectToken(token)) continue;
+    if (token === "--") break;
+    if (token === "-o" || /^-o./.test(token) || token.startsWith("--output")) return false;
+    if (token === "-T" || /^-T./.test(token) || token.startsWith("--temporary-directory")) return false;
+    if (token === "--compress-program" || token.startsWith("--compress-program=")) return false;
+    if (token.startsWith("--")) {
+      const name = token.split("=", 1)[0]!;
+      if (SORT_SPAWN_OR_WRITE.has(name)) return false;
+    }
+  }
+  return true;
+}
+
+/** uniq 的多余位置参数是输出文件（`uniq IN OUT` 会写 OUT），只允许最多一个输入文件。 */
+function isReadonlyUniq(segment: string): boolean {
+  const tokens = tokenizeShellWords(segment);
+  if (!tokens || tokens.length === 0 || tokens[0] !== "uniq") return false;
+  let positional = 0;
+  for (let k = 1; k < tokens.length; k += 1) {
+    const token = tokens[k]!;
+    if (isRedirectToken(token)) continue;
+    if (token === "--") { positional += tokens.length - k - 1; break; }
+    if (token === "-f" || token === "-s" || token === "-w" ||
+        token === "--skip-fields" || token === "--skip-chars" || token === "--check-chars") {
+      if (tokens[k + 1] === undefined) return false;
+      k += 1;
+      continue;
+    }
+    if (/^--(?:skip-fields|skip-chars|check-chars)=/.test(token)) continue;
+    if (token.startsWith("-") && token !== "-") {
+      // 仅允许无参数的短选项与粘连数字参数形态；未知选项保守拒绝
+      if (/^-[cdDiuz]+$/.test(token) || /^-[fsw]\d+$/.test(token)) continue;
+      return false;
+    }
+    positional += 1;
+  }
+  return positional <= 1;
+}
+
 /** 命令名之外的参数级拦截（白名单内的命令存在写形态时）。 */
 function checkArgs(tool: string, segment: string): boolean {
   switch (tool) {
     case "find": return !FIND_WRITE_PATTERN.test(segment);
     case "sed": return isReadonlySed(segment);
-    case "sort": return !SORT_OUTPUT_PATTERN.test(segment);
+    case "sort": return isReadonlySort(segment);
+    case "uniq": return isReadonlyUniq(segment);
     case "date": return !DATE_SET_PATTERN.test(segment);
     default: return true;
   }

@@ -160,9 +160,12 @@ is_loopback_host() {
     esac
 }
 
-IS_ROOT=${OWC_INSTALL_IS_ROOT:-}
+IS_ROOT=''
+if [ "${OWC_INSTALL_TEST_HOOKS:-0}" = "1" ] && [ -n "${OWC_INSTALL_IS_ROOT:-}" ]; then
+    # 测试钩子需显式 OWC_INSTALL_TEST_HOOKS=1 才生效（防止环境变量误设绕过真实 uid 判定）
+    IS_ROOT=$OWC_INSTALL_IS_ROOT
+fi
 if [ -z "$IS_ROOT" ]; then
-    # OWC_INSTALL_IS_ROOT 仅作测试钩子（非 root 环境覆盖 root 分支）；正常安装勿设
     if [ "$(id -u)" -eq 0 ]; then IS_ROOT=1; else IS_ROOT=0; fi
 fi
 
@@ -328,22 +331,31 @@ fetch_node_runtime() {
         return 1
     fi
     # 校验官方 SHASUMS256.txt（与 release.yml 同一纪律：不信任裸下载）
-    if $fetch "https://nodejs.org/dist/v$NODE_MIN_VERSION/SHASUMS256.txt" > "$tmp_dir/SHASUMS256.txt" 2>/dev/null; then
-        expected=$(awk -v name="$node_tar" '$2 == name { print $1 }' "$tmp_dir/SHASUMS256.txt" | head -n 1)
-        if [ -n "$expected" ]; then
-            if command -v sha256sum >/dev/null 2>&1; then
-                actual=$(sha256sum "$tmp_dir/$node_tar" | awk '{ print $1 }')
-            elif command -v shasum >/dev/null 2>&1; then
-                actual=$(shasum -a 256 "$tmp_dir/$node_tar" | awk '{ print $1 }')
-            else
-                actual=$expected
-            fi
-            if [ "$actual" != "$expected" ]; then
-                rm -rf "$tmp_dir"
-                echo "install.sh: Node.js 发行包校验失败（期望 $expected，实际 $actual）。" >&2
-                return 1
-            fi
-        fi
+    # 任一环节失败（清单下载失败/缺少条目/无校验工具/摘要不符）都必须中止，绝不静默跳过。
+    if ! $fetch "https://nodejs.org/dist/v$NODE_MIN_VERSION/SHASUMS256.txt" > "$tmp_dir/SHASUMS256.txt" 2>/dev/null; then
+        rm -rf "$tmp_dir"
+        echo "install.sh: 下载 Node.js SHA256SUMS 失败，拒绝安装未校验的运行时。" >&2
+        return 1
+    fi
+    expected=$(awk -v name="$node_tar" '$2 == name { print $1 }' "$tmp_dir/SHASUMS256.txt" | head -n 1)
+    if [ -z "$expected" ]; then
+        rm -rf "$tmp_dir"
+        echo "install.sh: SHA256SUMS 中缺少 $node_tar 的校验值，拒绝安装。" >&2
+        return 1
+    fi
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual=$(sha256sum "$tmp_dir/$node_tar" | awk '{ print $1 }')
+    elif command -v shasum >/dev/null 2>&1; then
+        actual=$(shasum -a 256 "$tmp_dir/$node_tar" | awk '{ print $1 }')
+    else
+        rm -rf "$tmp_dir"
+        echo "install.sh: 需要 sha256sum 或 shasum 才能校验 Node.js 发行包。" >&2
+        return 1
+    fi
+    if [ "$actual" != "$expected" ]; then
+        rm -rf "$tmp_dir"
+        echo "install.sh: Node.js 发行包校验失败（期望 $expected，实际 $actual）。" >&2
+        return 1
     fi
     if ! tar -xzf "$tmp_dir/$node_tar" -C "$tmp_dir" 2>/dev/null; then
         rm -rf "$tmp_dir"
@@ -852,17 +864,28 @@ fi
 
 LIB_DIR="$PREFIX/lib/openwebcode"
 mkdir -p "$PREFIX/lib" "$PREFIX/bin"
-rm -rf "$LIB_DIR"
-mkdir -p "$LIB_DIR"
-cp -R "$SRC_DIR/bin" "$SRC_DIR/server" "$SRC_DIR/web" "$LIB_DIR/"
+# 非原子替换改为 staging + 备份切换：复制中断时旧版本仍完好，失败自动恢复。
+LIB_STAGE="$PREFIX/lib/.openwebcode.new.$$"
+LIB_BACKUP="$PREFIX/lib/.openwebcode.old.$$"
+rm -rf "$LIB_STAGE" "$LIB_BACKUP"
+mkdir -p "$LIB_STAGE"
+cp -R "$SRC_DIR/bin" "$SRC_DIR/server" "$SRC_DIR/web" "$LIB_STAGE/"
 if [ "$USE_SYSTEM_NODE" -eq 0 ] && [ "$BUNDLED_NODE" -eq 1 ]; then
-    cp -R "$SRC_DIR/node" "$LIB_DIR/"
+    cp -R "$SRC_DIR/node" "$LIB_STAGE/"
 elif [ "$USE_SYSTEM_NODE" -eq 0 ] && [ -n "$NODE_DOWNLOAD_DIR" ]; then
     # --upgrade-node 下载的运行时：自包含进安装目录（卸载随目录删除）
-    cp -R "$NODE_DOWNLOAD_DIR" "$LIB_DIR/node"
+    cp -R "$NODE_DOWNLOAD_DIR" "$LIB_STAGE/node"
     rm -rf "$(dirname "$NODE_DOWNLOAD_DIR")"
     NODE_DOWNLOAD_DIR=''
 fi
+if [ -d "$LIB_DIR" ]; then
+    mv "$LIB_DIR" "$LIB_BACKUP" || die "无法备份旧安装目录: $LIB_DIR" 1
+fi
+if ! mv "$LIB_STAGE" "$LIB_DIR"; then
+    if [ -d "$LIB_BACKUP" ]; then mv "$LIB_BACKUP" "$LIB_DIR" || true; fi
+    die "替换安装目录失败，已尝试恢复旧版本: $LIB_DIR" 1
+fi
+rm -rf "$LIB_BACKUP"
 chmod +x "$LIB_DIR/bin/owc-exec" 2>/dev/null || true
 
 # 启动脚本 <prefix>/bin/owc：环境变量显式设置时始终优先于安装时选择的默认值。

@@ -29,6 +29,8 @@ export function ChatModeView(): ReactElement {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [modelSaving, setModelSaving] = useState(false);
   const [loading, setLoading] = useState(true);
+  /** 模型/会话列表加载失败的可见错误与重试入口（避免把网络/401 故障显示成「未配置模型」）。 */
+  const [dataError, setDataError] = useState<string>();
   /** 发送成功后递增，驱动 ChatMessageList 重拉历史（自己的消息立即可见）。 */
   const [messagesVersion, setMessagesVersion] = useState(0);
   /** 首页空态（居中问候 + 居中输入框）：无会话或新建会话尚未发消息时为 true。 */
@@ -97,7 +99,7 @@ export function ChatModeView(): ReactElement {
     try {
       setModels(await api.chatModels());
     } catch {
-      // 模型列表拉取失败保持现状（按无可用 provider 处理）
+      setDataError(t("模型列表加载失败，请检查网络或访问令牌后重试", "Failed to load models. Check your network or access token and retry."));
     }
   }
 
@@ -106,10 +108,17 @@ export function ChatModeView(): ReactElement {
       const data = await api.chatSessions();
       setSessions(data);
       setActiveSessionId((current) => current ?? data[0]?.id);
+      setDataError(undefined);
     } catch {
-      // 列表拉取失败保持现状，下一次刷新重试
+      setDataError(t("对话列表加载失败，请检查网络或访问令牌后重试", "Failed to load chat list. Check your network or access token and retry."));
     }
     setLoading(false);
+  }
+
+  function retryLoad(): void {
+    setDataError(undefined);
+    setLoading(true);
+    void Promise.all([loadSessions(), loadModels()]);
   }
 
   /** 新建会话并选中；成功返回会话 id（首页直发时由 ChatComposer ensureSession 调用）。 */
@@ -238,6 +247,12 @@ export function ChatModeView(): ReactElement {
         <div className="chat-sidebar-backdrop" aria-hidden onClick={() => setSidebarCollapsed(true)} />
       )}
       <div className="chat-main">
+        {dataError && (
+          <div className="chat-load-error" role="alert">
+            <span>{dataError}</span>
+            <button type="button" className="btn small" onClick={retryLoad}>{t("重试", "Retry")}</button>
+          </div>
+        )}
         <div className="chat-main-header">
           {sidebarCollapsed && (
             <>

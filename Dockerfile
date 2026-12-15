@@ -4,7 +4,8 @@
 # builder  阶段：在 node:24.22.1-trixie（Debian 13，与项目最低支持版本 npm engines 一致）上
 #           编译三层产物 —— core（C，cmake Release）、server（tsc）、web（vite）。
 # runtime  阶段：node:24.22.1-trixie-slim 组装最小运行树（与发行版 staging 契约一致，
-#           见 core/CMakeLists.txt 的 CPack 注释），以非特权用户 node 运行。
+#           见 core/CMakeLists.txt 的 CPack 注释）；容器以 root 启动，入口脚本
+#           （docker-entrypoint.sh）修正卷属主后用 setpriv 降权为 node 用户运行。
 #
 # 构建：docker build -t openwebcode .
 # 发布：tag 推送后由 .github/workflows/docker.yml 构建 linux/amd64,linux/arm64
@@ -60,8 +61,9 @@ RUN apt-get update \
       bubblewrap git curl ca-certificates bash python3 tini procps \
  && rm -rf /var/lib/apt/lists/*
 
-# 非特权运行用户：node 官方镜像内置 node 用户（uid/gid 1000，/home/node），
-# 与多数桌面宿主用户一致，bind 挂载开箱即用；/workspace 为默认工作区根（OWC_BROWSE_ROOTS）
+# 降权目标用户：node 官方镜像内置 node 用户（uid/gid 1000，/home/node），
+# 与多数桌面宿主用户一致，bind 挂载开箱即用；/workspace 为默认工作区根（OWC_BROWSE_ROOTS）。
+# 注意：镜像未设置 USER，docker exec / 覆盖 entrypoint 仍以 root 运行；需要非 root 时请显式 --user node。
 RUN mkdir -p /workspace \
  && chown node:node /workspace
 

@@ -286,11 +286,15 @@ describe("isReadOnlyCommand", () => {
       "sed -f script.sed f", "sed --file=script.sed f", "sort -o out f", "date -s 2026-01-01",
       "git diff --ext-diff", "git show --textconv", "git log --ext-diff -1", "git diff --output=/tmp/x",
       "git push", "git commit -m x", "git checkout main", "git reset --hard", "git config user.name x", "git -C /x status", "git",
+      // pager / 外部程序 / 输出文件形态同样不能自动放行
+      "git grep -Osh foo", "git grep --open-files-in-pager=sh foo", "git grep --paginate foo",
+      "sort --compress-program=sh f", "sort -T/tmp f", "uniq f out",
     ];
     for (const cmd of denied) expect(isReadOnlyCommand(cmd), cmd).toBe(false);
     const allowed = [
       "sed -n '1,10p' f", "sed -nE 's/foo/bar/p' f", "sed -n '/ERROR/,/END/p' log", "sed 's/a\\/b/c/' f",
       "sed 's/a/b/2gp' f", "sed 'y/abc/def/' f", "sed '$d' f", "sed '5!d' f", "sed -n '/x/{s/y/z/;p}' f", "sed 'a hello' f",
+      "git grep foo src", "sort f", "sort -r f", "uniq f", "uniq -c f", "uniq -f 2 f",
     ];
     for (const cmd of allowed) expect(isReadOnlyCommand(cmd), cmd).toBe(true);
     // cmd/pwsh 不认 POSIX 转义与单引号：按 sh 判定安全、按 cmd 实际会执行出第二条命令

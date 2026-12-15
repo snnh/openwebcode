@@ -131,13 +131,26 @@ export function BottomPanel({ sessionId, agentState, mobile = false }: BottomPan
     if (!timelineEnabled && tab === "taskTimeline") layout.setBottomTab("context");
   }, [extensions.isSuccess, evalEnabled, dshSyncEnabled, timelineEnabled, tab]);
 
-  // 顶部拖拽调高：向上拖增大高度；键盘 ArrowUp/Down 每次 40px
+  // 顶部拖拽调高：向上拖增大高度；键盘 ArrowUp/Down 每次 40px。
+  // 拖拽期 rAF 更新内存态，mouseup 时落盘一次 localStorage。
   const startDrag = (event: ReactMouseEvent): void => {
     event.preventDefault();
     const startY = event.clientY;
     const startHeight = height;
-    const onMove = (move: MouseEvent): void => layout.setBottomHeight(startHeight + (startY - move.clientY));
+    let latestY = startY;
+    let frame = 0;
+    const apply = (): void => {
+      frame = 0;
+      layout.setBottomHeight(startHeight + (startY - latestY), false);
+    };
+    const onMove = (move: MouseEvent): void => {
+      latestY = move.clientY;
+      if (!frame) frame = requestAnimationFrame(apply);
+    };
     const onUp = (): void => {
+      if (frame) { cancelAnimationFrame(frame); frame = 0; }
+      layout.setBottomHeight(startHeight + (startY - latestY), false);
+      layout.persistBottomHeight();
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };

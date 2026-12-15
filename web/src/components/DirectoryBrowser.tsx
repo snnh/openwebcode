@@ -122,8 +122,16 @@ export function DirectoryBrowser({ initialPath, onSelect, onClose }: DirectoryBr
       </div>
 
       <div className="dir-browser__body">
-        {dirQuery.isLoading && <div className="dir-browser__hint">{t("加载中…", "Loading…")}</div>}
-        {dirQuery.isError && (
+        {(rootsQuery.isLoading || dirQuery.isLoading) && <div className="dir-browser__hint">{t("加载中…", "Loading…")}</div>}
+        {rootsQuery.isError && (
+          <div className="dir-browser__hint dir-browser__hint--error" role="alert">
+            {t("无法加载可用目录列表", "Cannot load available roots")}
+            <button type="button" className="btn" onClick={() => void rootsQuery.refetch()}>
+              {t("重试", "Retry")}
+            </button>
+          </div>
+        )}
+        {!rootsQuery.isLoading && !rootsQuery.isError && dirQuery.isError && (
           <div className="dir-browser__hint dir-browser__hint--error">
             {t("无法读取此目录", "Cannot read this directory")}
             {parent && (
@@ -133,10 +141,10 @@ export function DirectoryBrowser({ initialPath, onSelect, onClose }: DirectoryBr
             )}
           </div>
         )}
-        {!dirQuery.isLoading && !dirQuery.isError && entries.length === 0 && (
+        {!rootsQuery.isLoading && !rootsQuery.isError && !dirQuery.isLoading && !dirQuery.isError && entries.length === 0 && (
           <div className="dir-browser__hint">{t("此目录为空", "This directory is empty")}</div>
         )}
-        {!dirQuery.isLoading && !dirQuery.isError && entries.length > 0 && (
+        {!rootsQuery.isLoading && !rootsQuery.isError && !dirQuery.isLoading && !dirQuery.isError && entries.length > 0 && (
           <ul className="dir-browser__list">
             {parent && (
               <li>
@@ -167,7 +175,7 @@ export function DirectoryBrowser({ initialPath, onSelect, onClose }: DirectoryBr
         <span className="dir-browser__current-path" title={currentPath}>{currentPath}</span>
         <div className="dir-browser__actions">
           <button type="button" className="btn" onClick={onClose}>{t("取消", "Cancel")}</button>
-          <button type="button" className="btn primary" onClick={() => onSelect(currentPath)} disabled={!currentPath}>
+          <button type="button" className="btn primary" onClick={() => onSelect(currentPath)} disabled={!currentPath} title={currentPath ? undefined : t("请先选择目录", "Select a directory first")}>
             {t("选择此目录", "Select this directory")}
           </button>
         </div>

@@ -6,6 +6,11 @@ import { isMissing } from "../fs-utils.js";
 import { serializeByKey } from "../sessions/store-utils.js";
 
 type QueueKind = "steer" | "follow_up";
+/**
+ * 队列项生命周期不变量：queued → consuming → applied；consuming 失败时 requeue 回 queued；
+ * queued 可被 cancel 成 cancelled。consuming 必须由 apply/requeue 结算，进程重启后没有
+ * 在途 run 时必须由 requeueConsuming 回退为 queued（见 RunControl.recoverQueue）。
+ */
 type QueueStatus = "queued" | "consuming" | "applied" | "cancelled";
 
 export interface QueueItem {
@@ -39,9 +44,14 @@ export class MessageQueue {
 
   async enqueue(sessionId: string, kind: QueueKind, content: string, requestId?: string, source?: "cron"): Promise<{ item: QueueItem; position: number; reused: boolean }> {
     return this.mutate(sessionId, (items) => {
-      const existing = requestId ? items.find((item) => item.kind === kind && item.requestId === requestId) : undefined;
+      // 幂等复用只匹配仍在队列里（queued/consuming）的项：已 cancelled/applied 的终结项
+      // 不能再复用，否则接口返回 200 但没有任何条目入队，消息被静默丢弃。
+      const existing = requestId
+        ? items.find((item) => item.kind === kind && item.requestId === requestId && (item.status === "queued" || item.status === "consuming"))
+        : undefined;
       if (existing) {
-        return { item: clone(existing), position: items.filter((entry) => entry.kind === kind && entry.status === "queued").findIndex((entry) => entry.id === existing.id) + 1, reused: true };
+        const queuedIndex = items.filter((entry) => entry.kind === kind && entry.status === "queued").findIndex((entry) => entry.id === existing.id);
+        return { item: clone(existing), position: Math.max(1, queuedIndex + 1), reused: true };
       }
       const now = new Date().toISOString();
       const item: QueueItem = { id: randomUUID(), sessionId, kind, content, status: "queued", createdAt: now, updatedAt: now, ...(requestId ? { requestId } : {}), ...(source ? { source } : {}) };
@@ -96,6 +106,23 @@ export class MessageQueue {
       item.updatedAt = new Date().toISOString();
       return clone(item);
     });
+  }
+
+  /**
+   * 进程重启/崩溃恢复：把没有在途 run 的 consuming 项回退为 queued。
+   * 由 RunControl 在确认会话空闲（不在 running/settling）时调用。
+   */
+  async requeueConsuming(sessionId: string): Promise<QueueItem[]> {
+    return this.mutate(sessionId, (items) => {
+      const requeued: QueueItem[] = [];
+      for (const item of items) {
+        if (item.status !== "consuming") continue;
+        item.status = "queued";
+        item.updatedAt = new Date().toISOString();
+        requeued.push(clone(item));
+      }
+      return requeued.length > 0 ? requeued : undefined;
+    }).then((result) => result ?? []);
   }
 
   /** Return a claimed item to the queue when appending it to history fails. */

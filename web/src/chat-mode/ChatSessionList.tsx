@@ -135,6 +135,10 @@ export function ChatSessionList(props: {
         notifyError(t("需要访问令牌才能分享", "Access token required"));
         return;
       }
+      if (error instanceof ApiError && error.status === 400 && /password/i.test(error.message)) {
+        notifyError(t("访问密码需为 6-128 个字符", "Password must be 6-128 characters"));
+        return;
+      }
       notifyError(t("创建分享失败", "Failed to create share"));
     } finally {
       setShareBusy(false);
@@ -329,13 +333,16 @@ export function ChatSessionList(props: {
                 }}
               >
                 <label className="chat-dialog-field">
-                  {t("访问密码（可选，留空则公开）", "Password (optional, leave empty for public)")}
+                  {t("访问密码（可选，至少 6 位；留空则公开）", "Password (optional, 6+ chars; leave empty for public)")}
                   <input
                     className="input"
                     type="password"
                     value={sharePassword}
                     onChange={(event) => setSharePassword(event.target.value)}
                     placeholder={t("访问密码", "Password")}
+                    minLength={6}
+                    maxLength={128}
+                    autoComplete="new-password"
                   />
                 </label>
                 <div className="chat-dialog-actions">

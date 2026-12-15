@@ -146,7 +146,7 @@ export class UpdateChecker {
       const tag = typeof body.tag_name === "string" ? body.tag_name : "";
       const latestVersion = stripVersionPrefix(tag);
       if (!latestVersion) throw new Error("GitHub response missing tag_name");
-      const htmlUrl = typeof body.html_url === "string" ? body.html_url : "";
+      const htmlUrl = safeReleaseUrl(body.html_url);
       const publishedAt = typeof body.published_at === "string" ? body.published_at : "";
       const snapshot: UpdateCheckSnapshot = {
         latestVersion,
@@ -206,4 +206,15 @@ function validateSnapshot(value: unknown): UpdateCheckSnapshot | undefined {
     publishedAt: record.publishedAt,
     checkedAt: record.checkedAt,
   };
+}
+
+/** 只接受 http(s) 链接：服务端先把 html_url 收敛为可点击的安全 scheme，前端再兜底。 */
+function safeReleaseUrl(value: unknown): string {
+  if (typeof value !== "string" || value === "") return "";
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : "";
+  } catch {
+    return "";
+  }
 }

@@ -1,0 +1,39 @@
+name: packaging
+
+# 打包/安装脚本与容器入口的回归门禁：此前 test-install.sh 只在人工执行。
+on:
+  push:
+    paths:
+      - "packaging/**"
+      - "scripts/purge-dsh-compat.mjs"
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - "docker-entrypoint.sh"
+      - ".github/workflows/packaging.yml"
+  pull_request:
+    paths:
+      - "packaging/**"
+      - "scripts/purge-dsh-compat.mjs"
+      - "Dockerfile"
+      - "docker-compose.yml"
+      - "docker-entrypoint.sh"
+      - ".github/workflows/packaging.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test-install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in packaging/install.sh packaging/install-online.sh packaging/uninstall.sh packaging/test-install.sh; do
+            sh -n "$f"
+          done
+      - name: Installer smoke tests
+        shell: bash
+        run: sh packaging/test-install.sh

@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { useI18n } from "../i18n";
 import { api, ApiError } from "../lib/api";
-import { ChatBlocks } from "./ChatBlocks";
+import { ChatBlocks, safeImageRef } from "./ChatBlocks";
 import type { ChatMessage } from "./types";
 
 export function ShareView({ shareId }: { shareId: string; slug: string }): ReactElement {
@@ -18,15 +18,10 @@ export function ShareView({ shareId }: { shareId: string; slug: string }): React
   /** verify 颁发的访问令牌；ref 图片经 /api/share/:shareId/images/<ref>?token= 取字节时需透传。 */
   const [shareToken, setShareToken] = useState<string>();
 
-  const loadMessages = useCallback(async (token?: string): Promise<boolean> => {
-    try {
-      const data = await api.shareMessages(shareId, token);
-      setTitle(data.title);
-      setMessages(data.messages ?? []);
-      return true;
-    } catch {
-      return false;
-    }
+  const loadMessages = useCallback(async (token?: string): Promise<void> => {
+    const data = await api.shareMessages(shareId, token);
+    setTitle(data.title);
+    setMessages(data.messages ?? []);
   }, [shareId]);
 
   // password 为 undefined 时探测是否需口令；服务端 401 区分「需要口令」与「口令错误」靠调用方上下文
@@ -35,12 +30,9 @@ export function ShareView({ shareId }: { shareId: string; slug: string }): React
     setError(undefined);
     try {
       const data = await api.shareVerify(shareId, pw || undefined);
-      if (await loadMessages(data.token)) {
-        setShareToken(data.token);
-        setNeedsPassword(false);
-      } else {
-        setError(t("加载失败", "Failed to load"));
-      }
+      await loadMessages(data.token);
+      setShareToken(data.token);
+      setNeedsPassword(false);
     } catch (error) {
       if (error instanceof ApiError && error.status === 429) {
         // 连续失败锁定：error 文本含剩余秒数
@@ -51,6 +43,7 @@ export function ShareView({ shareId }: { shareId: string; slug: string }): React
           : t("尝试次数过多，请稍后再试", "Too many attempts, try again later"));
       } else if (error instanceof ApiError && error.status === 401) {
         setNeedsPassword(true);
+        setShareToken(undefined);
         if (pw) setError(t("密码错误", "Invalid password"));
       } else if (error instanceof ApiError) {
         setError(t("分享不存在或已撤销", "Share not found or revoked"));
@@ -121,8 +114,10 @@ export function ShareView({ shareId }: { shareId: string; slug: string }): React
             <div className="chat-bubble">
               <ChatBlocks
                 content={msg.content}
-                resolveImageRef={(ref) =>
-                  `/api/share/${shareId}/images/${ref}${shareToken ? `?token=${encodeURIComponent(shareToken)}` : ""}`}
+                resolveImageRef={(ref) => {
+                  const safe = safeImageRef(ref);
+                  return safe ? `/api/share/${shareId}/images/${safe}${shareToken ? `?token=${encodeURIComponent(shareToken)}` : ""}` : "";
+                }}
               />
             </div>
           </div>

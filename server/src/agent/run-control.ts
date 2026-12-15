@@ -44,6 +44,8 @@ interface RunControlDeps {
 export class RunControl {
   private readonly messageQueue: MessageQueue;
   private readonly interactions: InteractionCoordinator;
+  /** startFollowUp 已 take 但 run 尚未登记的短窗口：期间不得把 consuming 误判为崩溃残留回退。 */
+  private readonly followUpStarting = new Set<string>();
   /** ask_user 挂起等待：interactionId → waiter；respondInteraction 解析，run abort 经 signal 监听器解析为 cancelled。 */
   private readonly interactionWaiters = new Map<string, { sessionId: string; resolve: (answer: unknown) => void; signal: AbortSignal; abort: () => void }>();
 
@@ -83,6 +85,7 @@ export class RunControl {
    */
   async fireCronFollowUp(sessionId: string, content: string): Promise<{ id: string; position: number }> {
     if (content.length > MAX_STEERING_LENGTH) throw new SteeringError(`Cron prompt exceeds ${MAX_STEERING_LENGTH} characters`, "too_long");
+    await this.recoverQueue(sessionId);
     const queuedItems = await this.messageQueue.list(sessionId, "follow_up");
     if (queuedItems.filter((item) => item.status === "queued").length >= MAX_STEERING_ITEMS) throw new SteeringError("Follow-up queue is full", "full");
     const queued = await this.messageQueue.enqueue(sessionId, "follow_up", content, undefined, "cron");
@@ -96,22 +99,56 @@ export class RunControl {
   }
 
   async listSteering(sessionId: string): Promise<QueueItem[]> {
+    await this.recoverQueue(sessionId);
     return (await this.messageQueue.list(sessionId, "steer")).filter((item) => item.status === "queued");
   }
-  async listQueue(sessionId: string): Promise<QueueItem[]> { return this.messageQueue.list(sessionId); }
+  async listQueue(sessionId: string): Promise<QueueItem[]> {
+    await this.recoverQueue(sessionId);
+    return this.messageQueue.list(sessionId);
+  }
+  /**
+   * 空闲会话的 consuming 项恢复：进程崩溃/重启后没有在途 run，consuming 永远不会被
+   * apply/requeue，必须在会话空闲时回退为 queued，否则消息静默丢失且无法取消。
+   */
+  private async recoverQueue(sessionId: string): Promise<void> {
+    if (this.deps.running.has(sessionId) || this.deps.settling.has(sessionId) || this.followUpStarting.has(sessionId)) return;
+    const requeued = await this.messageQueue.requeueConsuming(sessionId).catch(() => []);
+    for (const item of requeued) {
+      this.deps.events.publish({ source: "agent", type: "queue.updated", sessionId, payload: item });
+    }
+  }
   async updateQueue(sessionId: string, id: string, change: { content?: string; kind?: "steer" | "follow_up" }): Promise<QueueItem | undefined> {
+    await this.recoverQueue(sessionId);
     const item = await this.messageQueue.update(sessionId, id, change);
     if (item) this.deps.events.publish({ source: "agent", type: "queue.updated", sessionId, payload: item });
     return item;
   }
   async removeQueue(sessionId: string, id: string): Promise<boolean> {
+    await this.recoverQueue(sessionId);
     const item = await this.messageQueue.cancel(sessionId, id);
     if (!item) return false;
     this.deps.events.publish({ source: "agent", type: "queue.cancelled", sessionId, payload: { id: item.id, kind: item.kind } });
     return true;
   }
 
-  async listInteractions(sessionId: string): Promise<InteractionRequest[]> { return this.interactions.list(sessionId); }
+  async listInteractions(sessionId: string): Promise<InteractionRequest[]> {
+    if (!this.deps.running.has(sessionId) && !this.deps.settling.has(sessionId)) {
+      await this.cancelPendingInteractions(sessionId);
+    }
+    return this.interactions.list(sessionId);
+  }
+  /** 取消会话内 persisted pending 交互并发布 interaction.cancelled（无在途 run 时调用）。 */
+  private async cancelPendingInteractions(sessionId: string): Promise<void> {
+    const cancelled = await this.interactions.cancelPending(sessionId).catch(() => []);
+    for (const item of cancelled) {
+      this.deps.events.publish({ source: "agent", type: "interaction.cancelled", sessionId, runId: item.runId, payload: item });
+    }
+  }
+  /** run 结束/abort 收尾：解除 waiters 并清理仍在 pending 的持久交互。 */
+  async finishInteractions(sessionId: string): Promise<void> {
+    this.cancelInteractionWaiters(sessionId);
+    await this.cancelPendingInteractions(sessionId);
+  }
   /** 跨会话待答交互计数（会话列表 attention 标记用） */
   pendingInteractionCounts(): Map<string, number> { return this.interactions.pendingCountsBySession(); }
   /** 会话删除：清掉该会话的待答计数 */
@@ -194,6 +231,7 @@ export class RunControl {
   }
 
   async removeSteering(sessionId: string, id: string): Promise<boolean> {
+    await this.recoverQueue(sessionId);
     const item = await this.messageQueue.cancel(sessionId, id);
     if (!item) return false;
     this.deps.events.publish({ source: "agent", type: "queue.cancelled", sessionId, payload: { id: item.id, kind: item.kind } });
@@ -276,14 +314,28 @@ export class RunControl {
   }
 
   async startFollowUp(sessionId: string): Promise<void> {
-    if (this.deps.running.has(sessionId)) return;
+    if (this.deps.running.has(sessionId) || this.followUpStarting.has(sessionId)) return;
+    await this.recoverQueue(sessionId);
     // Avoid creating queue.json for the overwhelmingly common no-follow-up path.
     // This also keeps a just-finished session from racing its caller's cleanup.
     if (!(await this.messageQueue.list(sessionId, "follow_up")).some((item) => item.status === "queued")) return;
-    const item = await this.messageQueue.take(sessionId, "follow_up");
-    if (!item) return;
+    this.followUpStarting.add(sessionId);
+    let item: QueueItem | undefined;
+    try {
+      item = await this.messageQueue.take(sessionId, "follow_up");
+    } catch (error) {
+      this.followUpStarting.delete(sessionId);
+      throw error;
+    }
+    if (!item) { this.followUpStarting.delete(sessionId); return; }
     this.deps.events.publish({ source: "agent", type: "queue.consuming", sessionId, payload: item });
-    void this.deps.run(sessionId, item.content, { queueItemId: item.id }).catch(async (error: unknown) => {
+    let runPromise: Promise<void>;
+    try {
+      runPromise = this.deps.run(sessionId, item.content, { queueItemId: item.id });
+    } catch (error) {
+      runPromise = Promise.reject(error);
+    }
+    void runPromise.catch(async (error: unknown) => {
       // run() 的三互斥守卫（running/shells/workspaceWrites）在它的 try/catch 之前抛出，
       // 队列项此时仍是 consuming 且不会被 run 内的 requeue 兜住——这里统一回退，
       // 保证消费失败（含守卫失败）的项回到 queued 而不是永久卡死丢内容。
@@ -295,6 +347,8 @@ export class RunControl {
         sessionId,
         payload: { id: item.id, kind: item.kind, message: errorMessage(error) },
       });
+    }).finally(() => {
+      this.followUpStarting.delete(sessionId);
     });
   }
 }

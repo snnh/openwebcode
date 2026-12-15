@@ -1,6 +1,6 @@
 /* 形态 token：圆角 / 阴影 / 间距 / 尺寸 / 层级。
-   本文件同时声明全局 @layer 顺序，必须最先引入。 */
-@layer tokens, base, components, utilities;
+   本文件声明 tokens 层，必须最先引入；当前其余样式均未分层（未分层优先级高于任何层）。 */
+@layer tokens;
 
 @layer tokens {
   :root {

@@ -272,13 +272,16 @@ export class TotpAuthService {
     if (!entry) {
       if (this.loginAttempts.size >= LOGIN_ATTEMPT_MAX_IPS) this.pruneLoginAttempts(now);
       entry = { failures: 0, lockedUntil: 0, lastFailureAt: now };
+    } else if (entry.lockedUntil > 0 && entry.lockedUntil <= now) {
+      // 锁定期满开始新一轮计数：否则一次手误就会立刻再次锁定，且反代共享 IP 下
+      // 全体用户会被永久 429。
+      entry.failures = 0;
+      entry.lockedUntil = 0;
     }
     entry.failures += 1;
     entry.lastFailureAt = now;
     if (entry.failures >= LOGIN_MAX_FAILURES) {
       entry.lockedUntil = now + LOGIN_LOCK_MS;
-      // 保留 failures 计数不清零：锁定期满后下一次失败即累计达到上限，
-      // 重新触发锁定，避免攻击者每轮锁定都换到完整的 5 次尝试。
     }
     this.loginAttempts.set(ip, entry);
   }

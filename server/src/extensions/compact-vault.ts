@@ -1,4 +1,3 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ExchangeRateService } from "../cost/exchange-rate.js";
@@ -6,6 +5,7 @@ import { calculateUsageCost } from "../cost/cost-calculator.js";
 import type { PricingCatalog } from "../cost/pricing-catalog.js";
 import type { FastModelClient } from "../fast-model.js";
 import type { HookRunner } from "../hooks.js";
+import { ensureDirectoryInsideRoot, readTextFileInsideRoot, writeUtf8AtomicallyInsideRoot } from "../fs-utils.js";
 import { appendMemory, parseSedimentSections } from "../memory.js";
 import { ContextManager, compactionIndexIn, estimateFragmentTokens, recordCompaction } from "../context/context-manager.js";
 import { pickSegmentBoundary } from "../context/context-ledger-ops.js";
@@ -142,9 +142,9 @@ function parseSectionList(text: string): Array<{ key: string; title: string; fil
 }
 
 /** 读取 compact/index.json；缺失或形状不合法返回 null（不抛错——recall 与回注都按无归档降级）。 */
-async function loadVaultIndex(compactDir: string): Promise<VaultIndex | null> {
+async function loadVaultIndex(root: string, compactDir: string): Promise<VaultIndex | null> {
   try {
-    const value = JSON.parse(await readFile(path.join(compactDir, "index.json"), "utf8")) as Partial<VaultIndex>;
+    const value = JSON.parse(await readTextFileInsideRoot(root, path.join(compactDir, "index.json"), { maxBytes: 4 * 1024 * 1024 })) as Partial<VaultIndex>;
     const uptoIndex = value.uptoIndex;
     if (value.version !== 1 || typeof uptoIndex !== "number" || !Number.isSafeInteger(uptoIndex) || uptoIndex < 0 ||
         typeof value.createdAt !== "string" || !Array.isArray(value.sections) || !Array.isArray(value.chunkFiles)) {
@@ -226,9 +226,10 @@ export class CompactVaultService {
     }
     if (!this.fastModel.configured) throw new Error("快速模型未配置：档案库压缩不可用。请在设置中配置快速模型后重试。");
     const span = activeMessages.slice(previousUpto, uptoIndex);
-    const compactDir = path.join(this.sessions.contextRoot(sessionId), "compact");
-    await mkdir(path.join(compactDir, "segments"), { recursive: true });
-    const previous = await loadVaultIndex(compactDir);
+    const contextRoot = this.sessions.contextRoot(sessionId);
+    const compactDir = path.join(contextRoot, "compact");
+    await ensureDirectoryInsideRoot(contextRoot, path.join(compactDir, "segments"));
+    const previous = await loadVaultIndex(contextRoot, compactDir);
     const chunkSize = Math.max(1, Math.floor(options.chunkSize ?? 25));
     const chunks = chunkMessages(span, chunkSize);
     // 归档：真实内容落盘（seg 序号全局递增，跨次压缩不覆盖旧文件）
@@ -236,7 +237,7 @@ export class CompactVaultService {
     const nextSeq = (previous?.chunkFiles.length ?? 0) + 1;
     for (const [index, chunk] of chunks.entries()) {
       const file = `segments/seg-${String(nextSeq + index).padStart(3, "0")}.md`;
-      await writeFile(path.join(compactDir, file), renderChunk(chunk, file), "utf8");
+      await writeUtf8AtomicallyInsideRoot(contextRoot, path.join(compactDir, file), renderChunk(chunk, file));
       chunkFiles.push({ file, firstMessageId: chunk[0]!.id, lastMessageId: chunk[chunk.length - 1]!.id, messages: chunk.length });
     }
     // Pass 1：逐块提取目录条目（跨块与跨次去重 key）
@@ -271,7 +272,7 @@ export class CompactVaultService {
       sections: [...(previous?.sections ?? []), ...sections],
       chunkFiles: [...(previous?.chunkFiles ?? []), ...chunkFiles],
     };
-    await writeFile(path.join(compactDir, "index.json"), `${JSON.stringify(vaultIndex, null, 2)}\n`, "utf8");
+    await writeUtf8AtomicallyInsideRoot(contextRoot, path.join(compactDir, "index.json"), `${JSON.stringify(vaultIndex, null, 2)}\n`);
     const record = {
       uptoIndex,
       // 边界锚点（与 Compactor 同口径）：buildView 按 id 定位，分叉离路径时不靠下标误伤新分支
@@ -361,9 +362,7 @@ export class CompactVaultService {
     if (!(await this.sessions.getMeta(sessionId))) throw new Error("Session not found");
     const target = this.vaultPath(sessionId, relative);
     try {
-      const info = await stat(target);
-      if (!info.isFile()) return null;
-      return await readFile(target, "utf8");
+      return await readTextFileInsideRoot(this.sessions.contextRoot(sessionId), target, { maxBytes: 8 * 1024 * 1024 });
     } catch {
       return null;
     }

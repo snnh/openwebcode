@@ -2,10 +2,13 @@ import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeUtf8Atomically } from "../atomic-file.js";
 import { isMissing } from "../fs-utils.js";
-import { withTimeout } from "../http-utils.js";
+import { fetchFollowingRedirects, readJsonLimited, withTimeout } from "../http-utils.js";
+import { assertPublicHostname, assertSafeWebUrl, type LookupAll } from "../net-guard.js";
 import { getUserAgent } from "../user-agent.js";
 
 const RATE_SCALE = 1_000_000n;
+/** 汇率响应体的字节上限：正常响应只有几百字节，1 MiB 足够且防止恶意端点打爆内存。 */
+const MAX_EXCHANGE_RATE_BYTES = 1024 * 1024;
 
 export interface ExchangeRateSnapshot {
   base: "USD";
@@ -30,12 +33,30 @@ interface StoredExchangeRateSnapshot {
 }
 
 export class HttpExchangeRateProvider implements ExchangeRateProvider {
-  constructor(private readonly url: string) {}
+  private readonly fetchImpl: typeof fetch;
+  private readonly lookupImpl: LookupAll | undefined;
+
+  constructor(private readonly url: string, options: { fetchImpl?: typeof fetch; lookupImpl?: LookupAll } = {}) {
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
+    this.lookupImpl = options.lookupImpl;
+  }
 
   async fetch(signal: AbortSignal): Promise<ExchangeRateSnapshot> {
-    const response = await fetch(this.url, { signal, headers: { "User-Agent": getUserAgent() } });
+    // 汇率 URL 来自设置/环境变量：与 web_fetch 共用 SSRF 网关（字面量块表 + DNS 复查 + 逐跳复验）
+    const { response } = await fetchFollowingRedirects({
+      fetchImpl: this.fetchImpl,
+      start: assertSafeWebUrl(this.url),
+      signal,
+      headers: { "User-Agent": getUserAgent() },
+      maxRedirects: 3,
+      validate: async (target) => {
+        assertSafeWebUrl(target.href);
+        if (this.lookupImpl) await assertPublicHostname(target, this.lookupImpl);
+        else await assertPublicHostname(target);
+      },
+    });
     if (!response.ok) throw new Error(`Exchange rate request failed with status ${response.status}`);
-    const value = await response.json() as unknown;
+    const value = await readJsonLimited(response, MAX_EXCHANGE_RATE_BYTES) as unknown;
     const record = asRecord(value);
     const rates = asRecord(record.rates);
     const rawRate = rates.CNY ?? record.conversion_rate ?? record.rate;

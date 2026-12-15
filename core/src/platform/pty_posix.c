@@ -194,7 +194,9 @@ int owc_pty_open(const owc_pty_options *options,
     if (options->sandbox && options->sandbox_mode != (int)OWC_SANDBOX_MODE_LANDLOCK) {
         const char *shell = options->shell;
         char *shell_argv[2];
-        if (!shell || !shell[0]) shell = getenv("SHELL");
+        /* Do not exec the caller's $SHELL: host environment must not choose
+         * the interpreter path.  Explicit shell comes from options->shell
+         * (server-resolved); otherwise use the fixed default. */
         if (!shell || !shell[0]) shell = "/bin/sh";
         shell_argv[0] = (char *)shell;
         shell_argv[1] = NULL;
@@ -219,10 +221,7 @@ int owc_pty_open(const owc_pty_options *options,
         const char *name;
         (void)close(sandbox_pipe[0]);
         if (chdir(options->cwd) != 0) _exit(126);
-        if (!shell || !shell[0]) {
-            shell = getenv("SHELL");
-            if (!shell || !shell[0]) shell = "/bin/sh";
-        }
+        if (!shell || !shell[0]) shell = "/bin/sh";
         name = strrchr(shell, '/');
         name = name ? name + 1 : shell;
         if (options->sandbox) {

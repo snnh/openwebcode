@@ -259,27 +259,11 @@ export function App(): ReactElement {
     };
   }, [queryClient, subagentTabs, terminalTabs]);
 
-  // 编辑器/diff 键盘动作（命令体系 Phase 3 再统管）：mod+s 保存、mod+\ 焦点切换、Esc 关闭。
-  // Esc/保存兜底：EditorPane/DiffPane 挂载后自行在 capture 阶段处理 Esc（含未保存确认）并 stopPropagation，
-  // 本监听只在面板尚未挂上自己的监听（如懒加载途中）时生效。
+  // 编辑器/diff 的 Esc 兜底：EditorPane/DiffPane 挂载后自行在 capture 阶段处理 Esc（含未保存确认）
+  // 并 stopPropagation，本监听只在面板尚未挂上自己的监听（如懒加载途中）时生效。
+  // mod+s / mod+\ 已统一由命令体系（commands.ts）分发，避免同一次按键重复触发保存/焦点切换。
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      const mod = event.ctrlKey || event.metaKey;
-      if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "s") {
-        if (!auxViewsStore.get().editor) return;
-        event.preventDefault();
-        editorActions.save?.();
-        return;
-      }
-      if (mod && !event.shiftKey && !event.altKey && event.key === "\\") {
-        const state = auxViewsStore.get();
-        if (!state.editor && !state.diff) return;
-        event.preventDefault();
-        const inPane = document.activeElement instanceof HTMLElement && Boolean(document.activeElement.closest(".editor-pane"));
-        if (inPane) document.getElementById("composer-input")?.focus();
-        else (editorActions.focus ?? diffActions.focus)?.();
-        return;
-      }
       if (event.key === "Escape") {
         const state = auxViewsStore.get();
         if (state.editor) {
@@ -513,7 +497,7 @@ export function App(): ReactElement {
       )}
       {settingsOpen && (
         <Suspense fallback={null}>
-          {/* 门控渲染：设置弹窗 chunk 含 17 个分区，App 挂载即无条件渲染会让首屏白下整包 */}
+          {/* 门控渲染：设置弹窗 chunk 含全部分区，App 挂载即无条件渲染会让首屏白下整包 */}
           <SettingsDialog />
         </Suspense>
       )}

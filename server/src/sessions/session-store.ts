@@ -847,6 +847,8 @@ export class SessionStore {
     await chmodPrivate(this.sessionPath(id), 0o700);
     const { id: _ignored, ...restMeta } = parsed.meta;
     const meta: SessionMeta = { ...restMeta, id, ...(isLocalImport ? { cwd: importedCwd, sandboxMode: "off" as const } : {}) };
+    // 导入的文件不能自带快照后端（zfs:<dataset> 等参数未经探测会直接作用于宿主）。
+    delete meta.snapshotBackend;
     // 导入净化剥离了 sandboxMode 时补当前平台默认档（与 create 一致显式落盘），
     // 避免被 readMeta 的存量迁移误判为旧版显式 jobobject
     if (meta.sandboxMode === undefined && meta.kind !== "local")

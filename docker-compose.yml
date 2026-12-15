@@ -18,7 +18,9 @@ services:
     container_name: openwebcode
     restart: unless-stopped
     ports:
-      - "3210:3210"
+      # 默认仅绑定宿主回环，避免直接把服务暴露到局域网；需要局域网/移动端访问时
+      # 改为 "3210:3210"（容器内仍是 0.0.0.0 监听并强制访问令牌认证）。
+      - "127.0.0.1:3210:3210"
     environment:
       OWC_HOST: "0.0.0.0"
       OWC_PORT: "3210"
@@ -40,12 +42,7 @@ services:
     # overlayfs 快照等挂载能力才需要（默认快照后端自动探测降级，一般不需要）：
     # cap_add:
     #   - SYS_ADMIN
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3210/api/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 5
-      start_period: 20s
+    # 健康检查沿用 Dockerfile 的 HEALTHCHECK（/api/health 已免认证），此处不再重复定义。
 
 volumes:
   openwebcode-data:

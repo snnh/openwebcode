@@ -12,7 +12,7 @@ import { writeClipboard } from "../lib/clipboard";
 import { streamBuffer, useStreamBlocks, type StreamBlock } from "../chat/stream-buffer";
 import { createScrollFollower, type ScrollFollower } from "../chat/scroll-controller";
 import { ThinkingBlock } from "../chat/MessageCard";
-import { ChatBlocks } from "./ChatBlocks";
+import { ChatBlocks, safeImageRef } from "./ChatBlocks";
 import type { ChatMessage, ChatStreamEvent } from "./types";
 
 const HISTORY_PAGE_SIZE = 50;
@@ -64,7 +64,10 @@ export function ChatMessageList({ sessionId, reloadToken }: {
   const streamingText = streamingBlocks.filter((block) => block.kind === "text").map(joinBlock).join("");
   const thinkingBlocks = streamingBlocks.filter((block) => block.kind === "thinking");
   // 图片 ref 路由回调按会话稳定（避免击穿消息项 memo）
-  const resolveImageRef = useCallback((ref: string): string => `/api/chat/sessions/${sessionId}/images/${ref}`, [sessionId]);
+  const resolveImageRef = useCallback((ref: string): string => {
+    const safe = safeImageRef(ref);
+    return safe ? `/api/chat/sessions/${sessionId}/images/${safe}` : "";
+  }, [sessionId]);
 
   function follower(): ScrollFollower {
     followerRef.current ??= createScrollFollower();

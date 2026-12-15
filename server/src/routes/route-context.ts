@@ -230,9 +230,13 @@ export function resolveDefaultProvider(settings: SettingsService | undefined, pr
   return providers.list().find((name) => configured === undefined || configured.has(name));
 }
 
-/** 分享公开路由判定（含前端 SPA 分享页路径）。 */
+/**
+ * 分享公开路由判定（含前端 SPA 分享页路径）：只精确匹配已注册的 3 个公开 API
+ * （messages / images / verify）与分享页，避免将来挂在 /api/share/ 前缀下的新路由继承匿名豁免。
+ */
 export function isSharePublicRoute(pathname: string): boolean {
-  return pathname.startsWith("/api/share/") || /^\/share\/[\w-]+\/[\w-]+$/.test(pathname);
+  return /^\/api\/share\/[0-9a-f]{8}(?:[0-9a-f]{16})?\/(?:messages|images\/.+|verify)$/.test(pathname)
+    || /^\/share\/[\w-]+\/[\w-]+$/.test(pathname);
 }
 
 export function resolveDefaultModel(provider: string, models: ModelRegistry | undefined): string {

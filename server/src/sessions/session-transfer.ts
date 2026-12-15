@@ -108,13 +108,12 @@ export function parseSessionImport(text: string): ParsedSessionImport {
       ...(session.reasoningMode === "standard" || session.reasoningMode === "pro" ? { reasoningMode: session.reasoningMode } : {}),
       ...(session.persistentReasoning === true ? { persistentReasoning: true } : {}),
       ...(session.agentMode === "plan" || session.agentMode === "code" || session.agentMode === "goal" ? { agentMode: session.agentMode } : {}),
-      ...(typeof session.snapshotBackend === "string" ? { snapshotBackend: session.snapshotBackend } : {}),
+      // 快照后端不跨机迁移：尤其是 `zfs:<dataset>` 会把数据集参数原样带入宿主，绕过挂载点探测。
       ...(session.snapshotMode === "auto" || session.snapshotMode === "manual" ? { snapshotMode: session.snapshotMode } : {}),
       ...(session.shellBackend !== undefined ? { shellBackend: session.shellBackend } : {}),
       ...(typeof session.activeLeafId === "string" ? { activeLeafId: session.activeLeafId } : {}),
-      // kind=local（本机会话）保留，由 importJsonl 重建 local 基线（cwd=HOME、off 沙盒、放宽 fs 根）；
-      // 剥离则导入后退化为常规会话，路径门与强制执行语义丢失
-      ...(session.kind === "local" ? { kind: "local" as const } : {}),
+      // kind=local（本机会话，沙盒关闭 + 全盘读写根）同样不跨机迁移：导入文件不能把普通会话
+      // 提升为本机会话，需要时由用户在目标机显式创建/转换。
       ...(id ? { id } : {}),
     },
     messages,

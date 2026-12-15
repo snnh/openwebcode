@@ -122,9 +122,31 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
     chatShareSecret = randomBytes(32).toString("hex");
     return chatShareSecret;
   };
-  /** 分享访问 token：HMAC-SHA256(secret, shareId:passwordHash)，无 secret 不可伪造 */
-  const shareToken = async (shareId: string, passwordHash: string): Promise<string> =>
-    createHmac("sha256", await getChatShareSecret()).update(`${shareId}:${passwordHash}`).digest("hex");
+  /** 分享口令长度限制：至少 6 位、最多 128 位，避免 1 位口令形同虚设。 */
+  const SHARE_PASSWORD_MIN_LENGTH = 6;
+  const SHARE_PASSWORD_MAX_LENGTH = 128;
+  /** 分享访问 token 有效期（7 天）；过期后需重新输入口令换新 token。 */
+  const SHARE_TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
+  /** 分享口令 token：HMAC-SHA256(secret, shareId:passwordHash:expires:nonce)，含有效期与随机 nonce。 */
+  const shareToken = async (shareId: string, passwordHash: string): Promise<string> => {
+    const expires = Date.now() + SHARE_TOKEN_TTL_MS;
+    const nonce = randomBytes(12).toString("hex");
+    const mac = createHmac("sha256", await getChatShareSecret())
+      .update(`${shareId}:${passwordHash}:${expires}:${nonce}`).digest("hex");
+    return `${expires}.${nonce}.${mac}`;
+  };
+  const verifyShareToken = async (shareId: string, passwordHash: string, token: string): Promise<boolean> => {
+    const [expiresText, nonce, mac] = token.split(".");
+    if (!expiresText || !nonce || !mac) return false;
+    const expires = Number(expiresText);
+    if (!Number.isSafeInteger(expires) || expires <= Date.now()) return false;
+    const expected = createHmac("sha256", await getChatShareSecret())
+      .update(`${shareId}:${passwordHash}:${expires}:${nonce}`).digest("hex");
+    return timingSafeHashEqual(expected, mac);
+  };
+  /** 分享口令校验并发上限：scrypt 走 libuv 线程池，避免匿名请求耗尽线程池拖垮全进程 fs/dns。 */
+  const MAX_CONCURRENT_SHARE_VERIFY = 2;
+  let shareVerifyInFlight = 0;
 
   // 分享口令校验限流：按 remoteAddress 连续 5 次失败锁 60 秒，成功清零（与 TOTP 登录限流同款语义）
   const SHARE_VERIFY_MAX_FAILURES = 5;
@@ -155,10 +177,13 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
       // 锁定期间不计数；无记录则新建
       if (entry) return;
       entry = { failures: 0, lockedUntil: 0, updatedAt: now };
+    } else if (entry.lockedUntil > 0 && entry.lockedUntil <= now) {
+      // 锁定期满开始新一轮计数：否则一次手误就会立即再次锁定
+      entry.failures = 0;
+      entry.lockedUntil = 0;
     }
     entry.failures += 1;
     entry.updatedAt = now;
-    // failures 不清零：锁定期满后下一次失败即重新锁定，避免每轮都换到完整 5 次尝试
     if (entry.failures >= SHARE_VERIFY_MAX_FAILURES) entry.lockedUntil = now + SHARE_VERIFY_LOCK_MS;
     sweepShareVerifyAttempts(now);
     shareVerifyAttempts.set(ip, entry);
@@ -620,6 +645,10 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
     if (!meta) return reply.code(404).send({ error: "Session not found" });
     const password = request.body?.password;
     if (password !== undefined && typeof password !== "string") return reply.code(400).send({ error: "password must be a string" });
+    if (typeof password === "string" && password.length > 0 &&
+        (password.length < SHARE_PASSWORD_MIN_LENGTH || password.length > SHARE_PASSWORD_MAX_LENGTH)) {
+      return reply.code(400).send({ error: `password must be ${SHARE_PASSWORD_MIN_LENGTH}-${SHARE_PASSWORD_MAX_LENGTH} characters` });
+    }
     const share: ChatShare = {
       id: randomUUID().replaceAll("-", "").slice(0, 24),
       // slug 只保留 [a-z0-9-]：CJK 等字符折叠为连字符，与 web 路由 / 公开面 gate 的 [\w-]+ 正则兼容；
@@ -743,6 +772,7 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
   // ---- 分享公开面（无凭据；口令校验在路由内）----
   /** 口令校验：无口令分享直接通过；有口令时走 scrypt 派生校验；按 IP 连续 5 次失败锁 60 秒。 */
   app.post<{ Params: { shareId: string }; Body: { password?: string } }>("/api/share/:shareId/verify", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
     if (!chatSessions) return reply.code(503).send(chatUnavailable());
     const shareId = request.params.shareId;
     if (!/^[0-9a-f]{8}(?:[0-9a-f]{16})?$/.test(shareId)) return reply.code(400).send({ error: "Invalid share ID" });
@@ -755,12 +785,22 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
     if (session.share.passwordHash) {
       const password = request.body?.password;
       if (typeof password !== "string" || !password) return reply.code(401).send({ error: "Password required" });
-      if (!(await verifySharePassword(password, session.share.passwordHash))) {
+      if (shareVerifyInFlight >= MAX_CONCURRENT_SHARE_VERIFY) {
+        return reply.code(429).send({ error: "Too many verification requests, try again later" });
+      }
+      shareVerifyInFlight += 1;
+      let valid = false;
+      try {
+        valid = await verifySharePassword(password, session.share.passwordHash);
+      } finally {
+        shareVerifyInFlight -= 1;
+      }
+      if (!valid) {
         recordShareVerifyFailure(ip);
         return reply.code(401).send({ error: "Invalid password" });
       }
       shareVerifyAttempts.delete(ip);
-      // 颁发 token：HMAC-SHA256(secret, shareId:passwordHash)，供后续 messages 请求使用
+      // 颁发带有效期的 token（HMAC 覆盖 shareId/passwordHash/expires/nonce），供后续 messages/images 请求使用
       const token = await shareToken(shareId, session.share.passwordHash);
       return { verified: true, shareId: session.share.id, slug: session.share.slug, token };
     }
@@ -769,6 +809,7 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
 
   /** 拉取被分享的对话（只读）。密码保护的分享需先通过 verify 获取 token。 */
   app.get<{ Params: { shareId: string }; Querystring: { token?: string } }>("/api/share/:shareId/messages", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
     if (!chatSessions) return reply.code(503).send(chatUnavailable());
     const shareId = request.params.shareId;
     if (!/^[0-9a-f]{8}(?:[0-9a-f]{16})?$/.test(shareId)) return reply.code(400).send({ error: "Invalid share ID" });
@@ -778,8 +819,9 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
     if (session.share.passwordHash) {
       const token = request.query.token;
       if (!token) return reply.code(401).send({ error: "Password required" });
-      const expected = await shareToken(shareId, session.share.passwordHash);
-      if (!timingSafeHashEqual(expected, token)) return reply.code(401).send({ error: "Invalid token" });
+      if (!(await verifyShareToken(shareId, session.share.passwordHash, token))) {
+        return reply.code(401).send({ error: "Invalid or expired token" });
+      }
     }
     const messages = await chatSessions.getActiveMessages(session.id);
     return { title: session.title, slug: session.share.slug, messages };
@@ -787,6 +829,7 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
 
   /** 分享面的图片回读：与 messages 端点同款口令 token 校验 + ref 路径防护。 */
   app.get<{ Params: { shareId: string; "*": string }; Querystring: { token?: string } }>("/api/share/:shareId/images/*", async (request, reply) => {
+    reply.header("Cache-Control", "no-store");
     if (!chatSessions) return reply.code(503).send(chatUnavailable());
     const shareId = request.params.shareId;
     if (!/^[0-9a-f]{8}(?:[0-9a-f]{16})?$/.test(shareId)) return reply.code(400).send({ error: "Invalid share ID" });
@@ -795,8 +838,9 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
     if (session.share.passwordHash) {
       const token = request.query.token;
       if (!token) return reply.code(401).send({ error: "Password required" });
-      const expected = await shareToken(shareId, session.share.passwordHash);
-      if (!timingSafeHashEqual(expected, token)) return reply.code(401).send({ error: "Invalid token" });
+      if (!(await verifyShareToken(shareId, session.share.passwordHash, token))) {
+        return reply.code(401).send({ error: "Invalid or expired token" });
+      }
     }
     return sendChatImage(reply, chatSessions.sessionDir(session.id), request.params["*"]);
   });

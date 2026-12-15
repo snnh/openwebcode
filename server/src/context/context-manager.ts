@@ -45,13 +45,9 @@ import { cacheLimits } from "../cache-limits.js";
 
 
 /**
- * 视图缓存累计堆字节上限：每条缓存持有一份活动路径整段消息的主克隆（value.view），
- * 过去只按条数 32 LRU，多会话长跑时是唯一完全不受字节预算约束的常驻结构。
- * 128MB ≈ 单个视图 1600 万 token 原文，正常会话远低于此；上限只用来兜住「多个大会话
- * 同时被打开过」的失控累积。超限逐出最旧（至少保留最新一条，避免下轮立刻全量重建抖动）。
+ * 文件字节 → 堆字节换算系数（与 session-store 的 HEAP_BYTES_PER_FILE_BYTE 同口径，实测 3.11×）。
+ * 视图/账本缓存的字节上限统一在 cache-limits.ts 中定义（contextViewBytes / contextLedgerBytes）。
  */
-/** 账本缓存累计堆字节上限：64MB ≈ 21MB ledger.json（JSON 解析后常驻 ≈ 文件 3×）。 */
-/** 文件字节 → 堆字节换算系数（与 session-store 的 HEAP_BYTES_PER_FILE_BYTE 同口径，实测 3.11×）。 */
 const LEDGER_HEAP_BYTES_PER_FILE_BYTE = 3;
 
 /**

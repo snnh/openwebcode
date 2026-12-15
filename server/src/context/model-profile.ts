@@ -59,27 +59,9 @@ export interface ModelProfile {
   capabilities: ModelCapabilities;
 }
 
-const PROFILES: Record<string, ModelProfile> = {};
-
-export function listModelProfiles(): ModelProfile[] {
-  return Object.values(PROFILES).map((profile) => ({
-    ...profile,
-    capabilities: {
-      ...profile.capabilities,
-      modalities: [...profile.capabilities.modalities],
-      thinking: [...profile.capabilities.thinking],
-      effort: [...profile.capabilities.effort],
-      ...(profile.capabilities.serviceTiers ? { serviceTiers: [...profile.capabilities.serviceTiers] } : {}),
-      ...(profile.capabilities.reasoningModes ? { reasoningModes: [...profile.capabilities.reasoningModes] } : {}),
-    },
-  }));
-}
-
 export function getModelProfile(model: string): ModelProfile {
-  const exact = PROFILES[model];
-  if (exact) return exact;
-  // PROFILES 未命中时回退到元数据库（覆盖 deepseek/qwen 等非 Claude 模型），
-  // 复用其 contextWindow/capabilities，避免两套系统默认值不一致。
+  // 静态元数据库（覆盖 deepseek/qwen/claude 等模型）为默认档案来源，
+  // 用户/同步/API 目录层在 ModelRegistry 中覆盖本函数返回值。
   const metadata = lookupModelMetadata(model);
   return {
     id: model,

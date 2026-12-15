@@ -14,7 +14,7 @@ import type { DiagnosticsService } from "./diagnostics/service.js";
 import type { ScmService } from "./scm/service.js";
 import { isLoopbackHost } from "./config.js";
 import { TotpAuthService, TOTP_TICKET_TTL_MS } from "./auth-totp.js";
-import { getModelProfile, listModelProfiles, type Currency, type ModelProfile } from "./context/model-profile.js";
+import { getModelProfile, type Currency, type ModelProfile } from "./context/model-profile.js";
 import type { CatalogModel, ModelRegistry } from "./context/model-registry.js";
 import type { PricingCatalog } from "./cost/pricing-catalog.js";
 import type { ExchangeRateService } from "./cost/exchange-rate.js";
@@ -269,13 +269,12 @@ export async function buildServer(dependencies: ServerDependencies): Promise<Fas
   });
   // 无认证 loopback / 带 token 的 HTTP API 也需要 Origin / Fetch Metadata 防线：
   // Host 校验只挡 DNS rebinding，不挡已解析到 127.0.0.1 的跨站页面发起的有副作用请求。
-  // WS 升级留给路由守卫（保持文档化的 1008 关闭）；分享公开面是只读/口令校验，保持可用。
+  // WS 升级留给路由守卫（保持文档化的 1008 关闭）；分享 API 同样受跨站校验约束，
+  // 分享页本身同源访问不受影响（无 Origin 的 CLI/原生客户端仍放行）。
   app.addHook("onRequest", async (request, reply) => {
     const upgrade = Array.isArray(request.headers.upgrade) ? request.headers.upgrade[0] : request.headers.upgrade;
     if (upgrade?.toLowerCase() === "websocket") return;
     if (!isApiRequest(request)) return;
-    const pathname = request.url.split("?", 1)[0] ?? "";
-    if (isSharePublicRoute(pathname)) return;
     const originHeader = request.headers.origin;
     const origin = Array.isArray(originHeader) ? originHeader[0] : originHeader;
     const fetchSiteHeader = request.headers["sec-fetch-site"];
@@ -574,9 +573,8 @@ export async function buildServer(dependencies: ServerDependencies): Promise<Fas
     get slowClientDisconnects(): number { return slowClientDisconnects; },
     get failedClientSends(): number { return failedClientSends; },
   };
-  // 模型目录：registry（api/manual/builtin 三向合并）缺省时回退静态档案
-  const catalog = (): Array<ModelProfile | CatalogModel> =>
-    dependencies.models?.list() ?? listModelProfiles().map((profile) => ({ ...profile, source: "builtin" as const }));
+  // 模型目录：registry（api/synced/manual 三向合并）缺省（测试注入面）时为空目录
+  const catalog = (): Array<ModelProfile | CatalogModel> => dependencies.models?.list() ?? [];
   const profileOf = (model: string, provider?: string): ModelProfile => dependencies.models?.get(model, provider) ?? getModelProfile(model);
   const ctx: RouteContext = {
     dependencies,

@@ -20,6 +20,13 @@ int main(void) {
     CHECK(owc_path_policy_check(&policy,"C:\\work\\src\\main.c",OWC_PATH_WRITE));
     CHECK(!owc_path_policy_check(&policy,"C:\\work\\README.md",OWC_PATH_WRITE));
     CHECK(!owc_path_policy_check(&policy,"C:\\work\\.secret\\key",OWC_PATH_READ));
+    {
+        const char *broad_write[]={"C:\\work"};
+        const char *deny_secret[]={"C:\\work\\.secret"};
+        owc_path_policy override={read_roots,1,broad_write,1,deny_secret,1};
+        CHECK(!owc_path_policy_check(&override,"C:\\work\\.secret\\key",OWC_PATH_WRITE));
+        CHECK(owc_path_policy_check(&override,"C:\\work\\src\\main.c",OWC_PATH_WRITE));
+    }
 #else
     CHECK(owc_path_is_within("/work/src/main.c","/work"));
     CHECK(owc_path_is_within("/work/src/main.c","/"));
@@ -27,6 +34,13 @@ int main(void) {
     CHECK(owc_path_policy_check(&policy,"/work/src/main.c",OWC_PATH_WRITE));
     CHECK(!owc_path_policy_check(&policy,"/work/README.md",OWC_PATH_WRITE));
     CHECK(!owc_path_policy_check(&policy,"/work/.secret/key",OWC_PATH_READ));
+    {
+        const char *broad_write[]={"/work"};
+        const char *deny_secret[]={"/work/.secret"};
+        owc_path_policy override={read_roots,1,broad_write,1,deny_secret,1};
+        CHECK(!owc_path_policy_check(&override,"/work/.secret/key",OWC_PATH_WRITE));
+        CHECK(owc_path_policy_check(&override,"/work/src/main.c",OWC_PATH_WRITE));
+    }
 #endif
     return 0;
 }

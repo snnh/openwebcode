@@ -24,6 +24,7 @@ release-assets/
 *.zip
 SHA256SUMS.txt
 /devnull-*
+.devnull-*
 
 # 依赖与编译输出
 node_modules/
@@ -33,3 +34,9 @@ web/dist/
 server/coverage/
 web/coverage/
 core/tests/__pycache__/
+**/coverage/
+scripts/
+examples/
+help/
+packaging/
+**/results/

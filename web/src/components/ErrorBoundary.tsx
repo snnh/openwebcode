@@ -10,7 +10,8 @@
  *
  * 兜底 UI 刻意不依赖任何 hook 与业务组件（可能正是它们失败），中英文案并列显示。
  */
-import { Component, type ErrorInfo, type ReactElement, type ReactNode } from "react";
+import { Component, useState, type ErrorInfo, type ReactElement, type ReactNode } from "react";
+import { writeClipboard } from "../lib/clipboard";
 import { crashReport, crashRecords, recordCrash } from "../lib/crash-log";
 
 export interface ErrorBoundaryProps {
@@ -58,14 +59,19 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 }
 
-/** 内置兜底卡片：不依赖 i18n/业务组件，双语文案并列。 */
+/** 内置兜底卡片：不依赖 i18n/业务组件，按文档语言选择标题，文案双语句子保留。 */
 function CrashFallback({ error, label, onRetry }: { error: Error; label?: string; onRetry: () => void }): ReactElement {
   const records = crashRecords();
   const last = records[records.length - 1];
+  const [copyState, setCopyState] = useState<"idle" | "ok" | "failed">("idle");
+  const english = typeof document !== "undefined" && document.documentElement.lang.toLowerCase().startsWith("en");
+  const title = english
+    ? (label ? `${label}: rendering failed` : "Rendering failed")
+    : (label ? `${label}渲染失败` : "界面渲染失败");
   return (
     <div className="crash-fallback" role="alert">
       <div className="crash-fallback-head">
-        <b>{label ? `${label}渲染失败` : "界面渲染失败"} · Rendering failed</b>
+        <b>{title}</b>
         <span className="crash-fallback-hint">
           对话与任务状态保存在服务端，刷新后不会丢失。Chat and task state live on the server — reloading is safe.
         </span>
@@ -77,9 +83,15 @@ function CrashFallback({ error, label, onRetry }: { error: Error; label?: string
         <button
           type="button"
           className="btn"
-          onClick={() => { void navigator.clipboard?.writeText(crashReport()).catch(() => undefined); }}
+          onClick={() => {
+            void writeClipboard(crashReport()).then((ok) => setCopyState(ok ? "ok" : "failed"));
+          }}
         >
-          复制诊断 · Copy diagnostics
+          {copyState === "ok"
+            ? "已复制 · Copied"
+            : copyState === "failed"
+              ? "复制失败 · Copy failed"
+              : "复制诊断 · Copy diagnostics"}
         </button>
       </div>
       {last && (

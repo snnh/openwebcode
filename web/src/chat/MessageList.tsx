@@ -18,15 +18,32 @@ import { CompactionRow } from "./cards/CompactionRow";
 import { ProducedFilesRow } from "./cards/ProducedFilesRow";
 
 /** 提取消息内 subagent/spawn_swarm（含历史旧名 spawn_task）工具调用关联的实时子代理运行（无则 undefined，保持 memo 稳定） */
-function liveRunsForMessage(message: ChatMessage, liveSubagents: Record<string, LiveSubagentRun>): LiveSubagentRun[] | undefined {
-  const callIds = new Set(
-    message.content
-      .filter((block) => block.type === "tool_call" && isSubagentToolCallName(block.name))
-      .map((block) => block.id),
-  );
-  if (callIds.size === 0) return undefined;
-  const runs = Object.values(liveSubagents).filter((run) => callIds.has(run.toolCallId));
-  return runs.length > 0 ? runs : undefined;
+function liveRunsForMessage(
+  message: ChatMessage,
+  liveByCallId: ReadonlyMap<string, LiveSubagentRun[]>,
+): LiveSubagentRun[] | undefined {
+  let runs: LiveSubagentRun[] | undefined;
+  for (const block of message.content) {
+    if (block.type !== "tool_call" || !isSubagentToolCallName(block.name) || !block.id) continue;
+    const matched = liveByCallId.get(block.id);
+    if (!matched) continue;
+    if (!runs) runs = [];
+    for (const run of matched) if (!runs.includes(run)) runs.push(run);
+  }
+  return runs;
+}
+
+/** 工具结果索引按值比较：消息数组重建但工具配对/结果引用未变时复用旧对象，避免击穿 MemoMessageCard。 */
+function sameToolIndex(a: ReturnType<typeof buildToolResultIndex>, b: ReturnType<typeof buildToolResultIndex>): boolean {
+  const aStatus = Object.keys(a.status);
+  if (aStatus.length !== Object.keys(b.status).length) return false;
+  for (const key of aStatus) if (a.status[key] !== b.status[key]) return false;
+  if (a.paired.size !== b.paired.size) return false;
+  for (const id of a.paired) if (!b.paired.has(id)) return false;
+  const aBlocks = Object.keys(a.blocks);
+  if (aBlocks.length !== Object.keys(b.blocks).length) return false;
+  for (const key of aBlocks) if (a.blocks[key] !== b.blocks[key]) return false;
+  return true;
 }
 
 /**
@@ -148,8 +165,27 @@ export function MessageList({
 
   // ===== 分组与配对表 =====
   const turns = useMemo(() => turnOf(messages), [messages]);
-  // 全会话工具结果索引：跨消息把 tool_result 并入调用行（结果在独立 tool 消息里）
-  const toolIndex = useMemo(() => buildToolResultIndex(messages), [messages]);
+  // 全会话工具结果索引：跨消息把 tool_result 并入调用行（结果在独立 tool 消息里）。
+  // 记住上一次索引对象，结构未变时返回同一引用（值比较），避免每次 messages 引用变化
+  // 都让 MemoMessageCard 的 previous.toolIndex === next.toolIndex 比较失败而全列表重渲。
+  const toolIndexRef = useRef<ReturnType<typeof buildToolResultIndex> | undefined>(undefined);
+  const toolIndex = useMemo(() => {
+    const next = buildToolResultIndex(messages);
+    const previous = toolIndexRef.current;
+    if (previous && sameToolIndex(previous, next)) return previous;
+    toolIndexRef.current = next;
+    return next;
+  }, [messages]);
+  // 实时子代理按 toolCallId 建一次索引：渲染每条消息时 O(1) 查表，避免 O(消息数 × 运行数)
+  const liveSubagentsByCall = useMemo(() => {
+    const index = new Map<string, LiveSubagentRun[]>();
+    for (const run of Object.values(liveSubagents)) {
+      const list = index.get(run.toolCallId);
+      if (list) list.push(run);
+      else index.set(run.toolCallId, [run]);
+    }
+    return index;
+  }, [liveSubagents]);
   // clear 分隔线定位：
   // - 优先按 uptoMessageId 锚定（/clear 时刻最后一条活动路径消息）：在窗口内 findIndex+1 即
   //   分隔线位置（其后的消息属于「清空之后」），与分页偏移无关、不受分支/retry 离路径消息
@@ -284,7 +320,7 @@ export function MessageList({
     if (isFullyPairedToolMessage(message, toolIndex)) {
       return <Fragment key={message.id}>{showDivider && clearedLocal === index ? divider : null}</Fragment>;
     }
-    const liveRuns = liveRunsForMessage(message, liveSubagents);
+    const liveRuns = liveRunsForMessage(message, liveSubagentsByCall);
     // shell 快捷命令的结果卡（user `!cmd` + tool_result 配对）附「发给 agent」按钮：命令文本取自前一条 user 消息
     const shellCmd = message.role === "tool" ? shellCommandOf(messages[index - 1]) : undefined;
     return (

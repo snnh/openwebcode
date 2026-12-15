@@ -2297,6 +2297,8 @@ export class AgentRunner {
           await this.runControl.maybeScheduleGoalContinuation(sessionId);
         } catch { /* 续跑调度失败不掩盖 run 结果；队列事件已由 enqueueFollowUp 发布 */ }
       }
+      // run 收尾（正常/失败/abort）：解除残留 waiter 并取消没有 waiter 的 pending 交互
+      await this.runControl.finishInteractions(sessionId).catch(() => undefined);
       this.settling.delete(sessionId);
       this.running.delete(sessionId);
       this.sessions.unpinMessages(sessionId);
@@ -2419,7 +2421,8 @@ export class AgentRunner {
     this.permissions.cancelSession(sessionId);
     // ask_user 挂起等待：与权限挂起同样主动解除，避免 signal 事件注册竞态导致永久挂起
     // （controller.abort() 触发 signal abort 事件，但 listener 可能在事件之后才注册而漏掉）。
-    this.runControl.cancelInteractionWaiters(sessionId);
+    // 同时把 persisted pending 交互标为 cancelled，避免无 waiter 的孤儿卡片永久常亮。
+    void this.runControl.finishInteractions(sessionId).catch(() => undefined);
     // 前台 `!cmd`（runShell）不进 running Map，其 controller 同样要响应停止
     const shell = this.shells.get(sessionId);
     shell?.abort();

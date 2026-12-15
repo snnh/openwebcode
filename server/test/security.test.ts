@@ -66,6 +66,9 @@ describe("remote listener security", () => {
     expect(() => loadConfig({ OWC_HOST: "0.0.0.0", OWC_ACCESS_TOKEN: "short" })).toThrow(/OWC_ACCESS_TOKEN/);
     const strict = loadConfig({ OWC_HOST: "0.0.0.0", OWC_ACCESS_TOKEN: "a".repeat(32), OWC_ALLOWED_ORIGINS: "https://owc.example.test" });
     expect(strict).toMatchObject({ host: "0.0.0.0", allowedOrigins: ["https://owc.example.test"] }); expect(strict.autoAllowSameOrigin).toBeUndefined();
+    // loopback + 显式 token 且未配置 origins：同样同源自动放行，避免浏览器带 Origin 的同源请求被 403
+    const loopToken = loadConfig({ OWC_HOST: "127.0.0.1", OWC_ACCESS_TOKEN: "a".repeat(32) });
+    expect(loopToken).toMatchObject({ host: "127.0.0.1", allowedOrigins: [], autoAllowSameOrigin: true });
   });
 
   it("退出登录同时清除 access token 与 TOTP cookie", async () => {

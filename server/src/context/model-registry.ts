@@ -2,13 +2,12 @@ import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeUtf8Atomically } from "../atomic-file.js";
 import { getUserAgent } from "../user-agent.js";
-import { fetchFollowingRedirects, withTimeout } from "../http-utils.js";
+import { fetchFollowingRedirects, readJsonLimited, withTimeout } from "../http-utils.js";
 import { assertPublicHostname, assertSafeWebUrl, type LookupAll } from "../net-guard.js";
 import { normalizeGeminiBaseURL } from "../providers/gemini-request.js";
 import { lookupModelMetadata, type ModelMetadata } from "./model-metadata.js";
 import {
   getModelProfile,
-  listModelProfiles,
   type EffortLevel,
   type ModelCapabilities,
   type ModelModality,
@@ -17,6 +16,9 @@ import {
   type ThinkingMode,
   type ThinkingStyle,
 } from "./model-profile.js";
+
+/** 模型目录响应上限：目录 JSON 通常数十 KB，8 MiB 防止失控端点打爆内存。 */
+const MAX_CATALOG_RESPONSE_BYTES = 8 * 1024 * 1024;
 
 type ModelSource = "builtin" | "api" | "synced" | "manual";
 
@@ -351,12 +353,11 @@ export class ModelRegistry {
   }
 
   /**
-   * 目录优先级：builtin -> synced -> manual（后者整档覆盖前者）。
+   * 目录优先级：api -> synced -> manual（后者整档覆盖前者）。
    * Provider API 自动发现条目仅用于填补空缺，不能盖过上述持久目录层。
    */
   list(): CatalogModel[] {
     const merged = new Map<string, CatalogModel>();
-    for (const profile of listModelProfiles()) merged.set(modelKey(profile.provider, profile.id), { ...profile, source: "builtin" });
     for (const [key, model] of this.apiModels) if (!merged.has(key)) merged.set(key, model);
     for (const [key, model] of this.syncedModels) merged.set(key, model);
     for (const [key, model] of this.manualModels) merged.set(key, model);
@@ -367,8 +368,7 @@ export class ModelRegistry {
   get(id: string, provider?: string): ModelProfile {
     if (provider) {
       const key = modelKey(provider, id);
-      return this.manualModels.get(key) ?? this.syncedModels.get(key) ?? this.apiModels.get(key) ??
-        listModelProfiles().find((item) => item.id === id && item.provider === provider) ?? getModelProfile(id);
+      return this.manualModels.get(key) ?? this.syncedModels.get(key) ?? this.apiModels.get(key) ?? getModelProfile(id);
     }
     // 无 provider 的解析需跨层遍历（同 id 多 provider），结果按 id 缓存——目录任一层变更时
     // invalidateResolved() 清空，语义与直接遍历一致。
@@ -391,7 +391,7 @@ export class ModelRegistry {
         if (model.id === id) return model;
       }
     }
-    return listModelProfiles().find((item) => item.id === id) ?? getModelProfile(id);
+    return getModelProfile(id);
   }
 
   /** 目录层（manual/synced/api）发生任何增删改后必须调用，否则 get(id) 会返回陈旧档案。 */
@@ -413,7 +413,7 @@ export class ModelRegistry {
 
   /**
    * 从已配置凭据的 provider 拉取模型列表。已成功 provider 的 api 条目整体替换；
-   * 失败 provider 保留旧条目并记录 error；manual/builtin 同名 id 跳过（永不覆盖）。
+   * 失败 provider 保留旧条目并记录 error；manual 同名 id 跳过（永不覆盖）。
    * 串行执行：设置热应用的后台刷新与手动刷新可能并发，tmp+rename 写同一文件会竞争。
    */
   refresh(credentials: ModelCredentials): Promise<RefreshReport> {
@@ -530,10 +530,9 @@ export class ModelRegistry {
     return run;
   }
 
-  /** 用拉取结果整体替换该 provider 的 api 条目；跳过 manual/builtin 同名 id。 */
+  /** 用拉取结果整体替换该 provider 的 api 条目；跳过 manual 同名 id。 */
   private replaceProviderEntries(provider: string, models: CatalogModel[]): { added: number; changed: boolean } {
-    const builtin = new Set(listModelProfiles().map((profile) => modelKey(profile.provider, profile.id)));
-    const known = new Set([...this.apiModels.keys(), ...this.syncedModels.keys(), ...this.manualModels.keys(), ...builtin]);
+    const known = new Set([...this.apiModels.keys(), ...this.syncedModels.keys(), ...this.manualModels.keys()]);
     const previous = [...this.apiModels.values()].filter((model) => model.provider === provider);
     for (const [key, model] of this.apiModels) {
       if (model.provider === provider) this.apiModels.delete(key);
@@ -541,7 +540,7 @@ export class ModelRegistry {
     let added = 0;
     for (const model of models) {
       const key = modelKey(model.provider, model.id);
-      if (this.manualModels.has(key) || builtin.has(key)) continue;
+      if (this.manualModels.has(key)) continue;
       if (!known.has(key)) added += 1;
       this.apiModels.set(key, normalizeCatalogModel(model, "api"));
     }
@@ -561,7 +560,7 @@ export class ModelRegistry {
   private async fetchJsonWith(url: string, headers: Record<string, string>, fetchImpl: typeof fetch, timeoutMs: number): Promise<unknown> {
     const response = await fetchImpl(url, { headers: { "User-Agent": getUserAgent(), ...headers }, signal: withTimeout(undefined, timeoutMs) });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return response.json();
+    return readJsonLimited(response, MAX_CATALOG_RESPONSE_BYTES);
   }
 
   private async fetchRemoteCatalogJson(url: string, fetchImpl: typeof fetch, timeoutMs: number): Promise<unknown> {
@@ -579,7 +578,7 @@ export class ModelRegistry {
       },
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return response.json();
+    return readJsonLimited(response, MAX_CATALOG_RESPONSE_BYTES);
   }
 
   private toCatalog(id: string, provider: string, displayName?: string, contextWindow?: number): CatalogModel {

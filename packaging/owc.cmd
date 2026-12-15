@@ -14,7 +14,7 @@ if not defined OWC_DATA_DIR (
         move "%LOCALAPPDATA%\openwebcode" "%USERPROFILE%\openwebcode" >nul 2>&1
         if errorlevel 1 robocopy "%LOCALAPPDATA%\openwebcode" "%USERPROFILE%\openwebcode" /E /MOVE >nul 2>&1
         if exist "%USERPROFILE%\openwebcode" (
-            echo migrated from %LOCALAPPDATA%\openwebcode> "%USERPROFILE%\openwebcode\.migrated-from-localappdata"
+            echo migrated from "%LOCALAPPDATA%\openwebcode"> "%USERPROFILE%\openwebcode\.migrated-from-localappdata"
         ) else (
             echo owc.cmd: warning: could not migrate data from "%LOCALAPPDATA%\openwebcode" to "%USERPROFILE%\openwebcode"; starting with a fresh data directory. 1>&2
         )
@@ -26,10 +26,12 @@ if exist "%OWC_HOME%\node\node.exe" (set "OWC_NODE=%OWC_HOME%\node\node.exe") el
     set "OWC_NODE=node"
 )
 rem "owc run ..." goes to the headless CLI; anything else starts the server.
-rem Node runtime defaults, mirroring the POSIX launcher: a preset NODE_OPTIONS wins
-rem (the heap limit is the user's own tuning), while --expose-gc is appended only when
-rem missing -- it just exposes global.gc and changes no GC policy, so adding it is safe.
-if "%NODE_OPTIONS%"=="" (set "NODE_OPTIONS=--expose-gc --max-old-space-size=2048") else (echo %NODE_OPTIONS% | find "--expose-gc" >nul || set "NODE_OPTIONS=%NODE_OPTIONS% --expose-gc")
+rem Node runtime defaults, mirroring the POSIX launcher (install.sh): append each
+rem flag only when missing (user's own NODE_OPTIONS tuning is preserved).  Avoid
+rem unquoted %NODE_OPTIONS% expansion so cmd metacharacters cannot inject commands.
+if not defined NODE_OPTIONS set "NODE_OPTIONS=--expose-gc --max-old-space-size=2048"
+if defined NODE_OPTIONS if "%NODE_OPTIONS:--expose-gc=%"=="%NODE_OPTIONS%" set "NODE_OPTIONS=%NODE_OPTIONS% --expose-gc"
+if defined NODE_OPTIONS if "%NODE_OPTIONS:--max-old-space-size=%"=="%NODE_OPTIONS%" set "NODE_OPTIONS=%NODE_OPTIONS% --max-old-space-size=2048"
 if /i "%~1"=="run" (set "OWC_TARGET=cli.js") else (set "OWC_TARGET=index.js")
 "%OWC_NODE%" "%OWC_HOME%\server\dist\%OWC_TARGET%" %*
 rem Keep the console visible on server failure (e.g. port already in use);

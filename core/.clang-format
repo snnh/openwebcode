@@ -15,4 +15,4 @@ ColumnLimit: 0
 AllowShortFunctionsOnASingleLine: All
 AllowShortIfStatementsOnASingleLine: true
 AllowShortBlocksOnASingleLine: Always
-SpaceAfterCStyleCast: true
+SpaceAfterCStyleCast: false

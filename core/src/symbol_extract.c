@@ -13,6 +13,7 @@
 typedef struct {
     size_t name_off;   /* byte offset of the name within the line */
     size_t name_len;
+    size_t line_off;   /* byte offset of the line start within the source text */
     size_t line;       /* 1-based line number */
     const char *kind;  /* static string */
 } raw_match;
@@ -801,6 +802,7 @@ int owc_symbol_extract(const char *language, const char *text, size_t length, si
                 if ((size_t)(line.end - line.s) <= OWC_SYMBOL_MAX_LINE &&
                     match_line(language, &line, &match)) {
                     match.line = line_no;
+                    match.line_off = (size_t)(line.s - text);
                     raw[raw_count++] = match;
                 }
                 line_no++;
@@ -812,14 +814,10 @@ int owc_symbol_extract(const char *language, const char *text, size_t length, si
     out = (owc_symbol_record *)calloc(raw_count ? raw_count : 1, sizeof(*out));
     if (!out) { free(raw); return -1; }
     for (i = 0; i < raw_count; i++) {
-        const char *line_start = NULL, *sig_start, *sig_end;
-        size_t sig_len, line_no = 1;
-        const char *cursor;
-        /* Re-locate the source line for the signature digest. */
-        for (cursor = text; line_no <= raw[i].line; cursor++) {
-            if (line_no == raw[i].line) { line_start = cursor; break; }
-            if (*cursor == '\n') line_no++;
-        }
+        const char *line_start, *sig_start, *sig_end;
+        size_t sig_len;
+        /* Use the offset recorded during the first pass (O(1) lookup). */
+        line_start = text + raw[i].line_off;
         sig_start = line_start;
         sig_end = line_start;
         while (sig_end < text + length && *sig_end != '\n') sig_end++;

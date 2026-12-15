@@ -107,10 +107,10 @@ export function ServerInfoSection(): ReactElement {
         >
           {refreshMutation.isPending ? t("检查中…", "Checking…") : t("立即检查", "Check now")}
         </button>
-        {latest?.isNewer && latest.htmlUrl ? (
+        {latest?.isNewer && latest.htmlUrl && /^https?:\/\//i.test(latest.htmlUrl) ? (
           <>
             {" "}
-            <a href={latest.htmlUrl} target="_blank" rel="noreferrer">{t("下载", "Download")}</a>
+            <a href={latest.htmlUrl} target="_blank" rel="noopener noreferrer">{t("下载", "Download")}</a>
           </>
         ) : null}
         {latest?.isNewer || applyState ? (

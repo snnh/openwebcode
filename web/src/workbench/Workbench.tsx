@@ -5,7 +5,7 @@
  * 布局偏好持久化在 layout.ts（旧 localStorage 键名沿用）。
  * BottomPanel（底部面板区）Phase 2 接入；F6 区域轮换随命令体系 Phase 3 接入。
  */
-import { useEffect, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, type ReactElement, type ReactNode } from "react";
 import type { Session } from "../lib/contracts";
 import { unreadCount } from "../lib/notifications";
 import { useStore } from "../app/store";
@@ -47,26 +47,48 @@ export function Workbench({ sessions, agentState, onShowChat, main }: WorkbenchP
   const sidebarVisible = isMobile
     ? layoutState.mobileSidebarOpen
     : isCompact ? layoutState.compactSidebarOpen : layoutState.sidebarVisible;
-  const closeSidebar = (): void => {
+  const closeSidebar = useCallback((): void => {
     if (isMobile) layout.setMobileSidebarOpen(false);
     else if (isCompact) layout.setCompactSidebarOpen(false);
-  };
+  }, [isMobile, isCompact]);
+  const sidebarRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!isMobile) layout.setMobileSidebarOpen(false);
   }, [isMobile]);
   useEffect(() => {
     if (!isCompact) layout.setCompactSidebarOpen(false);
   }, [isCompact]);
-  // 覆盖式抽屉：Esc 关闭（点击遮罩关闭由 backdrop 的 onClick 承担）
+  // 覆盖式抽屉：Esc 关闭、打开时焦点进入抽屉、Tab 在抽屉内循环、关闭后归还焦点
+  // （点击遮罩关闭由 backdrop 的 onClick 承担）。
   useEffect(() => {
     if (!sidebarOverlay || !sidebarVisible) return undefined;
+    const drawer = sidebarRef.current;
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    drawer?.focus();
+    const focusables = (): HTMLElement[] => Array.from(drawer?.querySelectorAll<HTMLElement>(
+      'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ) ?? []);
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
-      if (isMobile) layout.setMobileSidebarOpen(false);
-      else if (isCompact) layout.setCompactSidebarOpen(false);
+      if (event.key === "Escape") {
+        if (isMobile) layout.setMobileSidebarOpen(false);
+        else if (isCompact) layout.setCompactSidebarOpen(false);
+        return;
+      }
+      if (event.key !== "Tab" || !drawer) return;
+      const list = focusables();
+      if (list.length === 0) { event.preventDefault(); drawer.focus(); return; }
+      const first = list[0]!;
+      const last = list[list.length - 1]!;
+      const active = document.activeElement;
+      if (event.shiftKey) {
+        if (active === first || !drawer.contains(active)) { event.preventDefault(); last.focus(); }
+      } else if (active === last || !drawer.contains(active)) { event.preventDefault(); first.focus(); }
     };
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      previouslyFocused?.focus();
+    };
   }, [sidebarOverlay, sidebarVisible, isMobile, isCompact]);
   // 打开 Problems 侧栏视图即视为已查看，清除角标
   const problemsBadge = currentId ? problemsBadges[currentId] ?? 0 : 0;
@@ -92,10 +114,10 @@ export function Workbench({ sessions, agentState, onShowChat, main }: WorkbenchP
   };
 
   // 覆盖式抽屉：选中会话后收起侧栏（桌面常驻侧栏行为不变）
-  const selectSession = (id: string): void => {
+  const selectSession = useCallback((id: string): void => {
     ui.selectSession(id);
     if (sidebarOverlay) closeSidebar();
-  };
+  }, [sidebarOverlay, closeSidebar]);
 
   const railActions: RailActions = {
     activeView: layoutState.sidebarView,
@@ -135,7 +157,7 @@ export function Workbench({ sessions, agentState, onShowChat, main }: WorkbenchP
         <div className="wb-sidebar-backdrop" aria-hidden onClick={closeSidebar} />
       )}
       {sidebarVisible && (
-        <div className="wb-zone wb-sidebar" data-wb-zone="sidebar" tabIndex={-1} role="complementary" aria-label={t("侧边栏", "Sidebar")}>
+        <div ref={sidebarRef} className="wb-zone wb-sidebar" data-wb-zone="sidebar" tabIndex={-1} role="complementary" aria-label={t("侧边栏", "Sidebar")}>
           {sidebarOverlay && (
             <div className="wb-sidebar-mobile-bar">
               <span>{t("导航", "Navigation")}</span>

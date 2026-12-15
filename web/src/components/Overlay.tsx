@@ -10,11 +10,15 @@ const FOCUSABLE_SELECTOR = 'button:not([disabled]), a[href], input:not([disabled
 /**
  * 浮层对话框行为 hook：Esc 关闭、焦点循环、初始聚焦、焦点归还。
  * Esc 在 document capture 阶段拦截并 stopPropagation，避免触发全局快捷键（如 Esc 中断运行）。
+ * onClose 保存在 ref 中：调用方常传内联箭头，若放进 effect 依赖，父组件（如流式期间）每次
+ * 重渲都会卸载重装 effect，先归还焦点再重新聚焦，用户在对话框内的导航焦点会被反复拽回。
  */
 function useDialogFocus(
   ref: RefObject<HTMLElement | null>,
   { open, initialFocus, onClose }: { open: boolean; initialFocus?: string; onClose(): void },
 ): void {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
     if (!open) return undefined;
     const dialog = ref.current;
@@ -26,7 +30,7 @@ function useDialogFocus(
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === "Escape") {
         event.stopPropagation();
-        onClose();
+        onCloseRef.current();
         return;
       }
       // 焦点陷阱：Tab/Shift+Tab 在对话框内循环，不逃到遮罩下的页面（对齐 aria-modal 语义）
@@ -56,7 +60,7 @@ function useDialogFocus(
       document.removeEventListener("keydown", onKey, true);
       previouslyFocused?.focus();
     };
-  }, [ref, open, initialFocus, onClose]);
+  }, [ref, open, initialFocus]);
 }
 
 export function Overlay({ open, label, className, initialFocus, onClose, children }: {

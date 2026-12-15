@@ -620,10 +620,10 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
   const declaredEfforts = selectedModel?.capabilities.effort ?? [];
   // 未声明（两数组均空）= 默认声明一套档位兜底（不含 minimal/ultra；ultra 仅当模型目录显式声明后出现）。
   const thinkingUndeclared = supportedThinking.length === 0 && declaredEfforts.length === 0;
-  // 强度滑块是否显示：已声明 effort 子集，或对思考毫无声明（用默认档兜底）。
-  // 仅声明思考开关（thinking 非空但 effort 空，如 deepseek-reasoner）→ 不显示强度滑块。
+  // 强度分段控件是否显示：已声明 effort 子集，或对思考毫无声明（用默认档兜底）。
+  // 仅声明思考开关（thinking 非空但 effort 空，如 deepseek-reasoner）→ 不显示强度分段控件。
   const showEffortSlider = declaredEfforts.length > 0 || thinkingUndeclared;
-  // 已声明档位按强度规范序重排（声明顺序可能乱序，滑块必须 默认→低→…→对应档 递增）
+  // 已声明档位按强度规范序重排（声明顺序可能乱序，分段按钮必须 默认→低→…→对应档 递增）
   const effortLevels = declaredEfforts.length > 0
     ? EFFORT_ALL.filter((tier) => (declaredEfforts as readonly string[]).includes(tier))
     : EFFORT_DEFAULT_ALL;

@@ -310,7 +310,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     port: positiveInteger(env.OWC_PORT, 3210),
     ...(accessToken ? { accessToken } : {}),
     allowedOrigins,
-    ...(!isLoopbackHost(host) && allowedOrigins.length === 0 ? { autoAllowSameOrigin: true } : {}),
+    // allowedOrigins 留空时同源自动放行（含 loopback + 显式 token）：否则浏览器带 Origin 的
+    // 同源请求会 403，用户只能被迫放宽 origins 列表，反而削弱 CSRF 防线。
+    ...(allowedOrigins.length === 0 ? { autoAllowSameOrigin: true } : {}),
     corePath: env.OWC_CORE_PATH ?? defaultCorePath(),
     dataDir,
     coreRequestTimeoutMs: positiveInteger(env.OWC_CORE_REQUEST_TIMEOUT_MS, DEFAULT_CORE_REQUEST_TIMEOUT_MS),

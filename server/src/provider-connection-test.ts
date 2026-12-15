@@ -46,6 +46,18 @@ export async function testModelProviderConnection(
       ? { "User-Agent": getUserAgent(), ...(profile.apiKey ? { "x-goog-api-key": profile.apiKey } : {}) }
       : { "User-Agent": getUserAgent(), ...(profile.apiKey ? { authorization: `Bearer ${profile.apiKey}` } : {}) };
 
+  let target: URL;
+  try {
+    target = new URL(url);
+  } catch {
+    return { ok: false, error: "Base URL 格式无效" };
+  }
+  if (target.protocol !== "http:" && target.protocol !== "https:") {
+    return { ok: false, error: "Base URL 仅支持 http/https" };
+  }
+  if (isMetadataHost(target.hostname)) {
+    return { ok: false, error: "不允许连接链路本地/云元数据地址" };
+  }
   const started = Date.now();
   let response: Response;
   try {
@@ -71,6 +83,13 @@ export async function testModelProviderConnection(
   if (status >= 300 && status < 400) return { ok: false, error: `服务返回重定向（${status}），请检查 Base URL（不自动跟随跳转）` };
   if (status >= 500) return { ok: false, error: `服务商内部错误（${status}），请稍后重试` };
   return { ok: false, error: `服务返回异常状态（${status}）` };
+}
+
+/** 链路本地/云元数据主机：即使由已认证用户配置也拒绝连接，避免成为元数据探测点。 */
+function isMetadataHost(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  return host === "metadata.google.internal" || host === "metadata" ||
+    /^169\.254\./.test(host) || host === "fe80::" || host.startsWith("fe80:");
 }
 
 function isTimeoutError(error: unknown): boolean {

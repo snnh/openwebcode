@@ -56,12 +56,17 @@ usage() {
 EOF
 }
 
+contains_control_character() {
+    printf '%s' "$1" | LC_ALL=C grep -q '[[:cntrl:]]'
+}
+
 valid_absolute_dir() {
     [ -n "$1" ] && [ "$1" != "/" ] || return 1
     case "$1" in
         /*) ;;
         *) return 1 ;;
     esac
+    if contains_control_character "$1"; then return 1; fi
     return 0
 }
 
@@ -88,9 +93,12 @@ ask_yes_no() {
     done
 }
 
-IS_ROOT=${OWC_INSTALL_IS_ROOT:-}
+IS_ROOT=''
+if [ "${OWC_INSTALL_TEST_HOOKS:-0}" = "1" ] && [ -n "${OWC_INSTALL_IS_ROOT:-}" ]; then
+    # 测试钩子需显式 OWC_INSTALL_TEST_HOOKS=1 才生效（与 install.sh 同口径）
+    IS_ROOT=$OWC_INSTALL_IS_ROOT
+fi
 if [ -z "$IS_ROOT" ]; then
-    # OWC_INSTALL_IS_ROOT 仅作测试钩子（与 install.sh 相同）；正常使用勿设
     if [ "$(id -u)" -eq 0 ]; then IS_ROOT=1; else IS_ROOT=0; fi
 fi
 
