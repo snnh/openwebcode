@@ -39,6 +39,7 @@ $TSX scripts/bench/bench-context-build.mjs
 $TSX scripts/bench/bench-index-100k.mjs
 
 # 7. 浏览器渲染（Playwright，需先 npm run build --prefix web && npx playwright install chromium）
+#    Playwright 缓存浏览器版本不匹配时可用 OWC_CHROMIUM_PATH 指向已有 Chromium 可执行文件
 $TSX scripts/bench/browser/bench-browser-render.mjs
 
 # 8. 多会话内存 soak（本地；--expose-gc 才能测出清空缓存后的真实堆）

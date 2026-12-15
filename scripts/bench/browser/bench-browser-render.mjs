@@ -67,8 +67,11 @@ const address = app.server.address();
 const serverBase = `http://127.0.0.1:${address.port}`;
 console.log(`Server 已启动：${serverBase}`);
 
-// 启动浏览器
-const browser = await chromium.launch({ args: ["--enable-precise-memory-info"] });
+// 启动浏览器；OWC_CHROMIUM_PATH 可指向已安装的 Chromium/Chrome（Playwright 版本与缓存浏览器不匹配时使用）
+const browser = await chromium.launch({
+  executablePath: process.env.OWC_CHROMIUM_PATH || undefined,
+  args: ["--enable-precise-memory-info"],
+});
 const page = await browser.newPage({ viewport: { width: WINDOW_WIDTH, height: WINDOW_HEIGHT } });
 
 /**
