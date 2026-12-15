@@ -37,7 +37,7 @@ const CACHE_TONE_THRESHOLDS = { good: 0.6, warn: 0.3 } as const;
 type CacheTone = "good" | "warn" | "bad";
 
 /** rate 为 null 的调用方不渲染 pill，这里只处理有数情形。 */
-export function cacheRateTone(rate: number | null): CacheTone {
+function cacheRateTone(rate: number | null): CacheTone {
   if (rate === null || rate >= CACHE_TONE_THRESHOLDS.good) return "good";
   return rate >= CACHE_TONE_THRESHOLDS.warn ? "warn" : "bad";
 }
