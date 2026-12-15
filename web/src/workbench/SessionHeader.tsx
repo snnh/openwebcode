@@ -72,7 +72,7 @@ function FitSelect({ children, ...props }: SelectHTMLAttributes<HTMLSelectElemen
       >
         {children}
       </select>
-      <Icon name="chevron-down" size={10} />
+      <Icon name="chevron-down" size={12} />
     </span>
   );
 }
@@ -314,7 +314,7 @@ export function SessionHeader({ session, agentState, costSummary, windowUsage, l
       className="mode-switch preset-switch"
       title={t(`本会话 Agent 预设：${presetActiveName}（点击切换；会话级覆盖优先于全局默认）`, `Agent preset for this session: ${presetActiveName} (click to switch; session overrides beat the global default)`)}
     >
-      <Icon name="layers" size={11} />
+      <Icon name="layers" size={13} />
       <FitSelect
         aria-label={t("Agent 预设", "Agent preset")}
         value={session.preset ?? ""}
@@ -347,7 +347,7 @@ export function SessionHeader({ session, agentState, costSummary, windowUsage, l
           disabled={busy || configPending || checkpointPending}
           onClick={onCreateCheckpoint}
         >
-          <Icon name="history" size={12} /> {checkpointPending ? t("创建中…", "Creating…") : t("手动快照", "Snapshot now")}
+          <Icon name="history" size={13} /> {checkpointPending ? t("创建中…", "Creating…") : t("手动快照", "Snapshot now")}
         </button>
       )}
       <a
@@ -491,7 +491,7 @@ export function SessionHeader({ session, agentState, costSummary, windowUsage, l
           {/* 本机会话固定 off 沙盒：不提供切换（服务端也拒绝变更） */}
           {session.kind !== "local" && (
           <label className={`mode-switch sandbox-mode-switch ${(session.sandboxMode ?? "appcontainer") === "off" ? "advisory" : "enforced"}`} title={t("切换当前会话的命令执行沙盒", "Change the command sandbox for this session")}>
-            <Icon name="box" size={11} />
+            <Icon name="box" size={13} />
             <span>{t("沙盒", "Sandbox")}</span>
             <FitSelect
               aria-label={t("沙盒模式", "Sandbox mode")}
@@ -513,7 +513,7 @@ export function SessionHeader({ session, agentState, costSummary, windowUsage, l
           </label>
           )}
           <label className="mode-switch shell-backend-switch" title={t("选择当前会话命令使用的解释器", "Choose the command shell for this session")}>
-            <Icon name="terminal" size={11} />
+            <Icon name="terminal" size={13} />
             <span>Shell</span>
             <FitSelect
               aria-label={t("Shell 后端", "Shell backend")}
@@ -527,7 +527,7 @@ export function SessionHeader({ session, agentState, costSummary, windowUsage, l
             </FitSelect>
           </label>
           <label className="mode-switch python-env-switch" title={t("选择当前会话 bash 的虚拟环境（Python）", "Choose the virtual environment (Python) for bash in this session")}>
-            <Icon name="layers" size={11} />
+            <Icon name="layers" size={13} />
             <span>{t("虚拟环境", "Env")}</span>
             <FitSelect
               aria-label={t("虚拟环境", "Virtual environment")}
@@ -541,7 +541,7 @@ export function SessionHeader({ session, agentState, costSummary, windowUsage, l
             </FitSelect>
           </label>
           <label className="mode-switch node-env-switch" title={t("选择当前会话 bash 的 Node 环境", "Choose the Node environment for bash in this session")}>
-            <Icon name="layers" size={11} />
+            <Icon name="layers" size={13} />
             <span>{t("Node 环境", "Node")}</span>
             <FitSelect
               aria-label={t("Node 环境", "Node environment")}
@@ -556,7 +556,7 @@ export function SessionHeader({ session, agentState, costSummary, windowUsage, l
             </FitSelect>
           </label>
           <label className="mode-switch snapshot-mode-switch" title={t("自动模式会在每轮用户消息前创建检查点", "Automatic mode creates a checkpoint before each user turn")}>
-            <Icon name="history" size={11} />
+            <Icon name="history" size={13} />
             <span>{t("快照", "Snapshot")}</span>
             <FitSelect
               aria-label={t("快照模式", "Snapshot mode")}

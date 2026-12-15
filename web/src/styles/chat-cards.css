@@ -67,7 +67,8 @@
   background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius) var(--radius) var(--radius-xs) var(--radius);
-  padding: var(--sp-8) var(--sp-12);
+  padding: 9px 13px;
+  box-shadow: var(--shadow-card);
   font-size: var(--text-m);
   line-height: var(--lh-normal);
 }
@@ -675,10 +676,10 @@
   align-items: center;
   gap: 6px;
   padding: 5px var(--sp-8);
-  background: var(--surface-card);
+  background: var(--surface-floating);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-2);
   color: var(--text-2);
   font-size: var(--text-s);
 }
@@ -733,7 +734,8 @@ article.message.conv-search-active { outline: 2px solid color-mix(in srgb, var(-
   color: var(--text-2);
 }
 .markdown table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 10px; }
-.markdown th, .markdown td { border: 1px solid var(--border); padding: 5px 10px; font-size: var(--text-s); }
+.markdown th, .markdown td { border: 0; border-bottom: 1px solid var(--border-subtle); padding: 6px 10px; font-size: var(--text-s); }
+.markdown th { color: var(--text-2); font-weight: var(--fw-600); background: var(--surface-subtle); }
 .markdown .katex { font-size: 1.04em; }
 .markdown .katex-display { max-width: 100%; margin: 12px 0; padding: 3px 0; overflow-x: auto; overflow-y: hidden; }
 .markdown .katex-display > .katex { min-width: max-content; }
@@ -745,7 +747,7 @@ article.message.conv-search-active { outline: 2px solid color-mix(in srgb, var(-
 }
 .code-block {
   margin: 10px 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius);
   background: var(--code-bg);
   overflow-x: auto;

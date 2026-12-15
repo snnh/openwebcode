@@ -4,7 +4,7 @@
 
 .composer {
   background: var(--surface-canvas);
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-subtle);
   padding: 10px var(--gutter) var(--sp-12);
 }
 /* 输入区大圆角卡片：与消息列同宽同轴，textarea 融入其中。 */
@@ -12,19 +12,19 @@
   width: 100%;
   max-width: var(--content-max);
   margin: 0 auto;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-l);
   background: var(--surface-floating);
-  padding: 10px 14px 10px;
+  padding: 10px 12px 9px;
   display: flex;
   flex-direction: column;
   gap: 5px;
-  box-shadow: var(--shadow-2);
-  transition: border-color 0.15s var(--ease-standard), box-shadow 0.15s var(--ease-standard);
+  box-shadow: var(--shadow-card);
+  transition: border-color var(--dur-2) var(--ease-standard), box-shadow var(--dur-2) var(--ease-standard);
 }
 .composer-card:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 11%, transparent), var(--shadow-2);
+  box-shadow: 0 0 0 3px var(--focus-ring-soft), var(--shadow-card);
 }
 .composer-toolbar {
   display: flex;
@@ -39,8 +39,8 @@
 .composer-permission .composer-menu-btn { color: var(--amber); }
 .composer-send {
   flex: 0 0 auto;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -84,13 +84,13 @@
 /* ================= Composer 配置弹层（权限/模式/模型） ================= */
 .composer-menu { position: relative; display: inline-flex; }
 .composer-menu-btn {
-  min-height: 24px;
-  padding: 0 var(--sp-8);
+  min-height: 28px;
+  padding: 0 8px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   border: 1px solid transparent;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-s);
   background: transparent;
   color: var(--text-2);
   font-size: var(--text-xs);
@@ -98,7 +98,7 @@
   transition: color var(--dur-1) var(--ease-standard), border-color var(--dur-1) var(--ease-standard), background-color var(--dur-1) var(--ease-standard);
 }
 .composer-menu-btn:hover,
-.composer-menu-btn.open { color: var(--text); border-color: var(--border-subtle); background: var(--surface-hover); }
+.composer-menu-btn.open { color: var(--text); border-color: transparent; background: var(--surface-hover); }
 .composer-menu-btn.active { color: var(--text); }
 /* .composer-menu-badge 仅作窄屏隐藏的功能钩子，视觉样式由 .pill 提供 */
 /* 模型按钮文字：模型名可收缩省略，思考程度与模型名同色同字号，仅以「 · 」分隔 */
@@ -136,7 +136,7 @@
   flex-direction: column;
   padding: 6px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-l);
   background: var(--surface-floating);
   box-shadow: var(--shadow-2);
 }
@@ -147,7 +147,7 @@
 .popover-menu:not(.popover-menu-anchored) { visibility: hidden; }
 /* 模型弹层：上滚动（分组列表）+ 下固定（能力/思考/更多） */
 .popover-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-.popover-fixed { flex: 0 0 auto; border-top: 1px solid var(--border); margin-top: 4px; padding-top: 2px; }
+.popover-fixed { flex: 0 0 auto; border-top: 1px solid var(--border-subtle); margin-top: 4px; padding-top: 2px; }
 .popover-fixed > .popover-section:first-child { margin-top: 0; padding-top: 0; border-top: none; }
 .popover-fixed > .popover-section:first-child:last-child { padding-bottom: 0; }
 .popover-item {
@@ -164,15 +164,15 @@
   text-align: left;
   cursor: pointer;
 }
-.popover-item:hover { background: var(--accent-soft); }
-.popover-item.selected { background: var(--accent-soft); }
+.popover-item:hover { background: var(--surface-hover); }
+.popover-item.selected { background: var(--accent-soft); color: var(--text); }
 .popover-item.disabled { cursor: default; color: var(--text-3); }
 .popover-item-check { flex: 0 0 16px; display: inline-flex; justify-content: center; color: var(--accent); padding-top: 1px; }
 .popover-item-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .popover-item-label { font-weight: var(--fw-500); display: inline-flex; align-items: center; gap: 6px; }
 .popover-item-desc { font-size: var(--text-xs); color: var(--text-3); white-space: normal; }
-.popover-section + .popover-section { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
-.popover-section-label { font-size: var(--text-xs); color: var(--text-3); display: block; margin: 2px 8px 6px; }
+.popover-section + .popover-section { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border-subtle); }
+.popover-section-label { font-size: var(--text-2xs); font-weight: var(--fw-600); color: var(--text-3); display: block; margin: 2px 8px 6px; }
 .popover-toggle {
   display: flex;
   align-items: center;
@@ -195,7 +195,7 @@
   border-radius: 999px;
   background: var(--surface-inset);
   border: 1px solid var(--border);
-  transition: background 0.15s ease;
+  transition: background var(--dur-2) var(--ease-standard), border-color var(--dur-2) var(--ease-standard);
 }
 .toggle-switch .toggle-knob::after {
   content: "";
@@ -226,13 +226,13 @@
   font-weight: var(--fw-600);
   cursor: pointer;
 }
-.popover-group-header:hover { background: var(--accent-soft); }
+.popover-group-header:hover { background: var(--surface-hover); color: var(--text); }
 .popover-group-chevron { display: inline-flex; transition: transform 0.15s ease; }
 .popover-group-chevron.collapsed { transform: rotate(-90deg); }
 .popover-group-name { flex: 1; text-align: left; }
 .popover-group-count { color: var(--text-3); font-weight: var(--fw-400); }
 /* 思考开关行与程度滑块（模型弹层底部固定区） */
-.popover-thinking-row { display: flex; align-items: center; justify-content: space-between; padding: 0 8px; cursor: pointer; }
+.popover-thinking-row { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; cursor: pointer; }
 .popover-thinking-row .popover-section-label { margin: 2px 0 4px; }
 .thinking-slider { padding: 0 8px 6px; }
 .thinking-slider.disabled { opacity: 0.5; }
@@ -268,7 +268,7 @@
 
 /* ================= 输入框 / 提示 / 编辑横幅 ================= */
 .composer-input { display: flex; gap: 8px; align-items: flex-end; position: relative; }
-.composer-hint { margin-top: 6px; color: var(--text-3); font-size: var(--text-xs); display: flex; align-items: baseline; gap: 8px; }
+.composer-hint { margin-top: 4px; color: var(--text-3); font-size: var(--text-2xs); line-height: 1.45; display: flex; align-items: flex-start; gap: 8px; }
 .composer-hint-text { flex: 1; min-width: 0; }
 .composer-hint-dismiss {
   flex: none;
@@ -438,7 +438,7 @@
 .popover-advanced { display: flex; flex-direction: column; gap: 6px; padding: 0 8px; }
 .popover-select-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .popover-select-row .popover-section-label { margin: 0; }
-.popover-select-row .input { width: 132px; height: 26px; padding: 0 6px; font-size: var(--text-xs); }
+.popover-select-row .input { width: 132px; min-height: 30px; height: 30px; padding: 0 24px 0 8px; font-size: var(--text-xs); }
 .popover-check-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .popover-check-row .popover-section-label { margin: 0; }
 .popover-inline-note { margin: 2px 8px 6px; font-size: var(--text-2xs); color: var(--text-3); line-height: 1.4; }

@@ -52,13 +52,13 @@
   align-items: center;
   gap: 6px;
   min-height: 46px;
-  padding: 8px 10px;
+  padding: 8px 12px;
 }
 .brand { font-size: var(--text-m); font-weight: var(--fw-600); letter-spacing: -0.01em; margin-right: auto; }
 .brand b { color: var(--accent); font-weight: var(--fw-600); }
 /* 顶部一行：固定品牌 + 搜索 / 新建等图标；搜索展开时整行让给输入框 */
 .sessions-head-actions { display: flex; align-items: center; gap: 0; margin-left: auto; flex: none; }
-.sessions-head-actions .icon-btn { width: 26px; height: 26px; }
+.sessions-head-actions .icon-btn { width: 28px; height: 28px; }
 .sessions-head-actions .icon-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
 .sessions-view > header.searching { gap: 4px; }
 /* 会话行只让出「状态 + 置顶 + 更多」的空间；待回答角标出现时再增加一档。 */
@@ -149,7 +149,7 @@
   right: 0;
   z-index: var(--z-menu);
   width: 184px;
-  padding: 5px;
+  padding: 4px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface-floating);
@@ -166,8 +166,8 @@
   align-items: center;
   gap: 9px;
   width: 100%;
-  min-height: 34px;
-  padding: 7px 9px;
+  min-height: 32px;
+  padding: 6px 9px;
   border-radius: var(--radius-s);
   color: var(--text-2);
   font-size: var(--text-xs);
@@ -203,7 +203,7 @@
 /* ================= 分组 / 归档 / 多选批量 ================= */
 .session-group { display: flex; flex-direction: column; }
 .session-group + .session-group { margin-top: 4px; }
-.session-group-header { display: flex; align-items: center; gap: 2px; padding: 0 6px 0 4px; }
+.session-group-header { display: flex; align-items: center; gap: 2px; padding: 0 8px 0 6px; }
 .session-group-toggle {
   flex: 1 1 auto;
   min-width: 0;
@@ -217,8 +217,8 @@
   text-align: left;
   cursor: pointer;
 }
-.session-group-toggle:hover { color: var(--text); background: var(--surface-inset); }
-.session-group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-600); letter-spacing: 0.02em; }
+.session-group-toggle:hover { color: var(--text); background: var(--surface-hover); }
+.session-group-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--fw-600); }
 .session-group-count { flex: none; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .session-group-actions { display: inline-flex; align-items: center; gap: 2px; flex: none; opacity: 0; }
 .session-group:hover .session-group-actions, .session-group-actions:focus-within { opacity: 1; }
@@ -290,9 +290,9 @@
 .rail-search-wrap > svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); pointer-events: none; }
 .rail-search {
   width: 100%;
-  min-height: 34px;
+  min-height: 32px;
   margin: 0;
-  padding: 7px 10px 7px 30px;
+  padding: 6px 10px 6px 30px;
 }
 /* 主操作独占一行，次级入口另起一行右对齐：窄侧栏也不会挤压「新建会话」。 */
 .sessions-view footer {

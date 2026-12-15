@@ -26,7 +26,7 @@
   align-items: center;
   padding: var(--sp-8) 0;
   background: var(--surface-subtle);
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--border-subtle);
 }
 .activity-bar-top { display: flex; flex-direction: column; gap: 4px; }
 .activity-bar-bottom { margin-top: auto; display: flex; flex-direction: column; gap: 4px; }
@@ -35,11 +35,11 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 38px;
+  height: 38px;
   border-radius: var(--radius-s);
   color: var(--text-3);
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition: background-color var(--dur-1) var(--ease-standard), color var(--dur-1) var(--ease-standard);
 }
 .activity-btn::before {
   content: "";
@@ -125,7 +125,7 @@
   flex-direction: column;
   min-height: 0;
   background: var(--surface-card);
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--border-subtle);
   position: relative;
 }
 .sessions-view nav {
@@ -149,9 +149,9 @@
   justify-content: center;
   gap: 1px;
 }
-.session-link { transition: background-color 0.15s var(--ease-standard), box-shadow 0.15s var(--ease-standard); }
+.session-link { transition: background-color var(--dur-1) var(--ease-standard), box-shadow var(--dur-1) var(--ease-standard); }
 .session-link:hover { background: var(--surface-hover); }
-.session-item.active .session-link { background: var(--surface-active); box-shadow: inset 2px 0 0 var(--accent); }
+.session-item.active .session-link { background: var(--surface-selected); box-shadow: inset 2px 0 0 var(--accent); }
 .session-title {
   font-size: var(--text-s);
   font-weight: var(--fw-500);
@@ -186,7 +186,8 @@
 .sessions-view footer {
   display: flex;
   padding: var(--sp-8) var(--sp-12);
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface-subtle);
 }
 .sessions-new-btn { flex: 1; justify-content: center; }
 
@@ -208,9 +209,9 @@
   align-items: stretch;
   justify-content: space-between;
   gap: var(--sp-8);
-  padding: 10px var(--sp-16) 9px;
+  padding: 12px 18px 10px;
   background: var(--surface-card);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-subtle);
   position: relative;
 }
 .job-title { flex: 1 1 180px; min-width: 0; }
@@ -317,6 +318,7 @@
   white-space: nowrap;
 }
 .job-info-btn:hover { text-decoration: underline; }
+.job-info-btn.open { color: var(--text); }
 .job-info-state { display: inline-flex; align-items: center; gap: 5px; font-family: var(--font-mono); font-size: var(--text-xs); line-height: normal; color: var(--accent); white-space: nowrap; }
 .job-info-state.danger { color: var(--danger); }
 .job-info-state.danger .info-dot { background: var(--danger); }
@@ -331,7 +333,7 @@
   justify-content: space-between;
   gap: var(--sp-12);
   min-width: 0;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--border-subtle);
   padding-top: var(--sp-8);
 }
 .job-actions-group { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-4); min-width: 0; }
@@ -363,19 +365,23 @@
   flex: 0 0 auto;
   align-items: center;
   gap: 5px;
-  min-height: 24px;
-  padding: 0 var(--sp-8);
+  min-height: 30px;
+  padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-s);
   background: transparent;
   color: var(--text-2);
   font-size: var(--text-xs);
   white-space: nowrap;
   transition: color var(--dur-1) var(--ease-standard), border-color var(--dur-1) var(--ease-standard), background-color var(--dur-1) var(--ease-standard);
 }
-.mode-switch:hover { color: var(--text); border-color: var(--border-subtle); background: var(--surface-hover); }
+.mode-switch > span { color: var(--text-3); font-size: var(--text-2xs); }
+.mode-switch > svg { color: var(--text-3); }
+.mode-switch:hover { color: var(--text); border-color: transparent; background: var(--surface-hover); }
+.mode-switch:hover > span, .mode-switch:hover > svg { color: var(--text-2); }
 .mode-switch.enforced { color: var(--text-2); }
 .mode-switch.advisory { color: var(--amber); }
+.mode-switch.advisory > span, .mode-switch.advisory > svg { color: var(--amber); }
 .mode-switch select {
   min-width: 0;
   max-width: 240px;
@@ -384,8 +390,8 @@
   border-radius: var(--radius-s);
   outline: 0;
   background: none;
-  color: inherit;
-  font-size: var(--text-2xs);
+  color: var(--text);
+  font-size: var(--text-xs);
   cursor: pointer;
   appearance: none;
   -webkit-appearance: none;
@@ -407,10 +413,10 @@
   left: 22px;
   right: 22px;
   z-index: var(--z-sticky);
-  background: var(--surface-card);
+  background: var(--surface-floating);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-2);
   max-height: 320px;
   overflow-y: auto;
   margin-top: var(--sp-4);
@@ -474,7 +480,7 @@
   display: flex;
   align-items: center;
   background: var(--surface-card);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border-subtle);
 }
 .subagent-tabs-row .subagent-tabs { flex: 1 1 auto; min-width: 0; background: none; border-bottom: none; }
 .todo-chip {
@@ -496,7 +502,7 @@
   white-space: nowrap;
 }
 .todo-chip summary::-webkit-details-marker { display: none; }
-.todo-chip summary:hover { background: var(--surface-inset); color: var(--text); }
+.todo-chip summary:hover { background: var(--surface-hover); color: var(--text); }
 .todo-chip[open] summary { color: var(--accent); }
 .todo-chip ul {
   position: absolute;
@@ -567,9 +573,9 @@
   max-width: 720px;
   width: 100%;
   background: var(--surface-card);
-  border: 1px solid var(--border);
-  border-radius: 20px;
-  box-shadow: var(--shadow-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow-card);
   padding: var(--sp-32);
   text-align: center;
   position: relative;
@@ -582,7 +588,7 @@
   min-height: 28px;
   padding: var(--sp-4) 10px;
   border: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-s);
   background: var(--accent-soft);
   font-family: var(--font-mono); font-size: calc(10px * var(--ui-scale)); font-weight: 700; line-height: normal;
   letter-spacing: 0.14em;
@@ -613,21 +619,21 @@
   text-align: left;
   transition: color 0.15s var(--ease-standard), border-color 0.15s var(--ease-standard), background-color 0.15s var(--ease-standard);
 }
-.empty-example-chip:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.empty-example-chip:hover { border-color: var(--border-strong); color: var(--text); background: var(--surface-card); }
 .recent-item {
   display: flex;
   flex-direction: column;
   gap: 3px;
   width: 100%;
   text-align: left;
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-l);
+  background: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
   padding: var(--sp-12) 14px;
   margin-bottom: var(--sp-8);
-  transition: border-color 0.15s var(--ease-standard), background-color 0.15s var(--ease-standard), transform 0.15s var(--ease-standard);
+  transition: border-color var(--dur-1) var(--ease-standard), background-color var(--dur-1) var(--ease-standard);
 }
-.recent-item:hover { border-color: var(--accent); background: var(--accent-soft); transform: translateY(-1px); }
+.recent-item:hover { border-color: var(--border-strong); background: var(--surface-subtle); }
 
 /* 首次使用引导（无服务商时的快速开始） */
 .empty-guide { margin: 0 0 22px; text-align: left; }
@@ -647,7 +653,7 @@
   text-align: left;
   cursor: pointer;
 }
-.empty-guide-step:hover { border-color: var(--accent); }
+.empty-guide-step:hover { border-color: var(--border-strong); background: var(--surface-subtle); }
 .empty-guide-num {
   counter-increment: empty-step;
   display: inline-flex;
@@ -665,11 +671,11 @@
 
 /* ================= 基础对话框（确认/新建会话共用外壳） ================= */
 .session-dialog {
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-subtle);
   border-radius: var(--radius-l);
   background: var(--surface-floating);
   color: var(--text);
-  padding: 22px;
+  padding: 20px 22px;
   width: min(440px, 92vw);
   max-height: 86vh;
   max-height: 86dvh;
@@ -756,6 +762,8 @@
     /* 抽屉全高固定：顶/底都让开安全区（底部「新建会话」不压 Home 指示条） */
     padding-top: env(safe-area-inset-top);
     padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
     background: var(--surface-floating);
     border-right: 1px solid var(--border);
     animation: mobile-nav-in var(--dur-2) var(--ease-enter);
@@ -867,6 +875,17 @@
   /* 超窄屏底部状态项再省一档：只留状态点 + 模型名 */
   /* 空状态卡片降档：超窄屏减小内边距，内容不贴边 */
   .empty-card { padding: 24px 18px; }
+}
+
+/* HarmonyOS 纵向断点：横向窗口（高宽比 < 0.8，如 1280×720）压缩纵向装饰与留白 */
+@media (min-aspect-ratio: 5/4) and (max-height: 700px) {
+  .job-header { padding-top: 8px; padding-bottom: 7px; gap: 6px; }
+  .job-actions { padding-top: 6px; }
+  .composer { padding-top: 6px; padding-bottom: 8px; }
+  .composer-hint { display: none; }
+  .panel-tabs { min-height: 32px; }
+  .settings-content-header { min-height: 52px; }
+  .empty-state { padding-top: 20px; padding-bottom: 20px; gap: 16px; }
 }
 
 /* ================= 动效降级 ================= */

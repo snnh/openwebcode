@@ -43,9 +43,9 @@
 .load-more-btn {
   background: var(--surface-card); color: var(--text-2); border: 1px solid var(--border);
   border-radius: var(--radius-s); padding: 4px 14px; font-size: var(--text-xs); cursor: pointer;
-  transition: background 0.15s;
+  transition: background var(--dur-1) var(--ease-standard), border-color var(--dur-1) var(--ease-standard);
 }
-.load-more-btn:hover:not(:disabled) { background: var(--surface-inset); }
+.load-more-btn:hover:not(:disabled) { background: var(--surface-subtle); border-color: var(--border-strong); color: var(--text); }
 .load-more-btn:disabled { opacity: 0.6; cursor: default; }
 
 /* 回到底部：脱离跟随时浮在滚动区右下角；可见期间滚动区补足底部内边距（见上），
@@ -59,14 +59,14 @@
   align-items: center;
   gap: 6px;
   padding: 7px 14px;
-  border-radius: 999px;
-  background: var(--surface-card);
+  border-radius: var(--radius);
+  background: var(--surface-floating);
   border: 1px solid var(--border);
-  box-shadow: var(--shadow-1);
+  box-shadow: var(--shadow-2);
   color: var(--text-2);
   font-size: var(--text-xs);
 }
-.scroll-bottom:hover { color: var(--accent); border-color: var(--accent); }
+.scroll-bottom:hover { color: var(--text); border-color: var(--border-strong); background: var(--surface-subtle); }
 /* 待回答区出现时上移，避开新加的接缝分隔线与其投影（两者叠一起会显得浮钮压着卡片） */
 .workbench:has(> .pending-zone > *) .scroll-bottom { bottom: 18px; }
 
