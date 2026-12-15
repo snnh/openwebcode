@@ -18,7 +18,6 @@ import { deriveActivityInfo, live, useHiddenSubagentTasks, useLiveActivityEntry,
 import { deriveRestoredCompactions, mergeCompactionMarkers } from "../lib/compaction";
 import { auxViews } from "../workbench/aux-views";
 import { layout } from "../workbench/layout";
-import { TimelineProgressStrip } from "./TimelineProgressStrip";
 import { configErrorMessage } from "../lib/config-error";
 import { activeTimelineTree } from "../lib/timeline";
 import { ui } from "../app/ui-store";
@@ -516,7 +515,11 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
         runs={subagentRuns}
         selected={selectedSubagentTab}
         {...(terminalOpen ? { terminal: { selected: terminalSelected } } : {})}
-        {...(!timelineEnabled || timelineAllowTodo ? (todos.data && todos.data.length > 0 ? { todoItems: todos.data } : {}) : {})}
+        {...(activeTimeline && timelineEnabled && openTimeline
+          ? { timelineTree: activeTimeline, timelineDecimals, onOpenTimeline: openTimeline }
+          : (!timelineEnabled || timelineAllowTodo) && todos.data && todos.data.length > 0
+            ? { todoItems: todos.data }
+            : {})}
         onSelect={onSelectTab}
         onClose={(toolCallId) => subagentTabs.closeTab(sessionId, toolCallId)}
         onSelectTerminal={onSelectTerminal}
@@ -599,9 +602,6 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
           />
         )}
       </div>
-      {timelineEnabled && activeTimeline && (
-        <TimelineProgressStrip tree={activeTimeline} decimals={timelineDecimals} onOpen={openTimeline} />
-      )}
       <Composer
         session={current}
         running={running}

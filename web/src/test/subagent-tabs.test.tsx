@@ -50,6 +50,17 @@ describe("SubagentTabStrip", () => {
     fireEvent.click(items[1]!); expect(onSelect).toHaveBeenCalledWith("call-2");
     fireEvent.click(screen.getAllByRole("button", { name: "关闭标签 #2 explore · 改 tsconfig" })[0]!); expect(onClose).toHaveBeenCalledWith("call-2");
   });
+  it("有任务树时时间线 chip 取代 Todo chip；无任务树时仍显示 Todo", () => {
+    const todoItems = [{ content: "写测试", status: "pending" as const }];
+    const timelineTree = { id: "t1", title: "计划", description: "", tasks: [], createdAt: "2026-01-01T00:00:00.000Z" };
+    const { container, rerender } = render(<SubagentTabStrip tabs={[]} runs={{}} selected={undefined} todoItems={todoItems} timelineTree={timelineTree} onOpenTimeline={() => undefined} onSelect={() => undefined} onClose={() => undefined} />);
+    expect(container.querySelector(".timeline-chip")).not.toBeNull();
+    expect(container.querySelector(".todo-chip:not(.timeline-chip)")).toBeNull();
+    expect(screen.queryByText(/任务清单/)).toBeNull();
+    rerender(<SubagentTabStrip tabs={[]} runs={{}} selected={undefined} todoItems={todoItems} onSelect={() => undefined} onClose={() => undefined} />);
+    expect(container.querySelector(".timeline-chip")).toBeNull();
+    expect(screen.getByText("任务清单 · 0/1")).toBeInTheDocument();
+  });
 });
 describe("SubagentTabView", () => {
   it("组头显示完成/失败/运行中统计与生效模型（去重）；终态行显示结论摘要并可复制结论，运行中的行不显示摘要", async () => {

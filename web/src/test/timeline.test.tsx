@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { TimelinePanel } from "../panels/TimelinePanel";
-import { TimelineProgressStrip } from "../chat/TimelineProgressStrip";
+import { TimelineChip } from "../chat/TimelineChip";
 import type { TimelineTask, TimelineTree, TimelineView } from "../lib/contracts";
 import { measureTimelineTree } from "../lib/timeline";
 import { renderWithClient } from "./helpers/with-client";
@@ -33,14 +33,19 @@ function tree(tasks: TimelineTask[]): TimelineTree {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe("Timeline 进度条", () => {
-  it("3:1 权重得到 75%，任务条显示标题与百分比", () => {
+describe("Timeline 标签条入口 chip", () => {
+  it("3:1 权重得到 75%，chip 显示「时间线 · 75.00%」，展开含树标题、待办与打开面板按钮", () => {
     const tasks = [task("done", { status: "done", done: [1, 1], weight: 3 }), task("next", { title: "Next" })];
+    const onOpen = vi.fn();
     expect(measureTimelineTree(tasks).progress).toBeCloseTo(0.75);
-    renderWithClient(<TimelineProgressStrip tree={tree(tasks)} onOpen={() => undefined} />);
-    expect(screen.getByText("75.00%")).toBeInTheDocument();
+    renderWithClient(<TimelineChip tree={tree(tasks)} onOpen={onOpen} />);
+    const summary = screen.getByText("时间线 · 75.00%");
+    expect(summary).toBeInTheDocument();
+    fireEvent.click(summary);
     expect(screen.getByText("Fix cache")).toBeInTheDocument();
     expect(screen.getByText("Next")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "打开时间线面板" }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
   });
 });
 

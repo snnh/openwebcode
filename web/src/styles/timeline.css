@@ -1,63 +1,48 @@
 /* Timeline：任务树、加权进度条与面板。 */
 
-.timeline-strip {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 0 var(--gutter) 6px;
-  padding: 7px 10px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-s);
-  background: var(--surface-card);
-  color: var(--text-2);
-  text-align: left;
-  transition: border-color var(--dur-1) var(--ease-standard), background-color var(--dur-1) var(--ease-standard);
-}
-
-.timeline-strip:hover,
-.timeline-strip:focus-visible {
-  border-color: var(--border-strong);
-  background: var(--surface-subtle);
-}
-
-.timeline-strip-head,
-.timeline-strip-current {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  font-size: var(--text-xs);
-}
-
-.timeline-strip-head b {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text);
-  font-size: var(--text-s);
-  font-weight: var(--fw-600);
-}
-
-.timeline-strip-head > svg:last-child {
-  margin-left: auto;
-  color: var(--text-3);
-}
-
-.timeline-strip-percent {
+.timeline-chip summary { gap: 6px; }
+.timeline-chip-label { font-size: var(--text-xs); color: var(--text-2); white-space: nowrap; }
+.timeline-chip summary:hover .timeline-chip-label,
+.timeline-chip[open] .timeline-chip-label { color: var(--text); }
+.timeline-chip-bar {
+  display: inline-flex;
+  width: 56px;
+  height: 4px;
   flex: none;
-  color: var(--text-2);
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-}
-
-.timeline-strip-current {
-  color: var(--text-3);
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  border-radius: 999px;
+  background: var(--surface-inset);
 }
+.timeline-chip-bar > i { display: block; height: 100%; min-width: 0; }
+.timeline-chip-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: var(--z-panel);
+  width: min(320px, calc(100vw - 24px));
+  max-height: 50vh;
+  overflow-y: auto;
+  padding: 10px;
+  display: grid;
+  gap: 8px;
+  background: var(--surface-floating);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-2);
+  font-size: var(--text-s);
+  color: var(--text-2);
+}
+.timeline-chip-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.timeline-chip-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: var(--fw-600); }
+.timeline-chip-percent { flex: none; font-family: var(--font-mono); font-size: var(--text-2xs); color: var(--text-2); }
+.timeline-chip-legend { margin: 0; }
+.timeline-chip-tasks { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.timeline-chip-tasks li { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.timeline-chip-task-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.timeline-chip-empty, .timeline-chip-more { margin: 0; font-size: var(--text-xs); color: var(--text-3); }
+.timeline-chip-open { justify-self: end; }
 
-.timeline-strip-bar,
+.timeline-chip-bar,
 .plan-timeline-bar {
   display: flex;
   width: 100%;
@@ -67,7 +52,7 @@
   background: var(--surface-inset);
 }
 
-.timeline-strip-bar > i,
+.timeline-chip-bar > i,
 .plan-timeline-bar > i {
   display: block;
   height: 100%;
@@ -402,7 +387,6 @@
 .plan-timeline-empty p { margin: 0; font-size: var(--text-s); }
 
 @media (max-width: 560px) {
-  .timeline-strip { margin-inline: 8px; }
   .plan-timeline-create { flex-wrap: wrap; }
   .plan-timeline-create .input { flex-basis: 100%; }
   .plan-timeline-task-create > .input:first-child { flex-basis: 100%; }

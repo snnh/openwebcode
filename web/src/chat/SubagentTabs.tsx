@@ -6,12 +6,13 @@
  *   当前成员以 SubagentThread 渲染与主对话同款的消息流（任务/正文/思考/工具调用/工具结果）。
  */
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import type { LiveSubagentRun, TodoItem } from "../lib/contracts";
+import type { LiveSubagentRun, TimelineTree, TodoItem } from "../lib/contracts";
 import { snippet } from "../lib/subagent-runs";
 import type { SubagentTab } from "../hooks/use-subagent-tabs";
 import { groupSubagentRuns } from "../panels/SubagentsPanel";
 import { SubagentRoleBadge, SubagentRunStats, SubagentStatusChip } from "./SubagentRunCard";
 import { SubagentThread } from "./SubagentThread";
+import { TimelineChip } from "./TimelineChip";
 import { Icon } from "../components/Icon";
 import { useI18n } from "../i18n";
 import { shortModelName } from "../lib/model-name";
@@ -55,7 +56,7 @@ function subagentTabStatus(runs: Record<string, LiveSubagentRun>, toolCallId: st
  * 主区标签条：「主对话」+ 终端 + 子代理标签。
  * 运行中且未选中的标签用琥珀色吸引注意；关闭标签只影响视图，不影响子代理运行。
  */
-export function SubagentTabStrip({ tabs, runs, selected, terminal, todoItems, onSelect, onClose, onSelectTerminal, onCloseTerminal }: {
+export function SubagentTabStrip({ tabs, runs, selected, terminal, todoItems, timelineTree, timelineDecimals, onOpenTimeline, onSelect, onClose, onSelectTerminal, onCloseTerminal }: {
   /** 当前会话的子代理标签（toolCallId 键控，按创建顺序） */
   tabs: SubagentTab[];
   /** 当前会话合并后的子代理运行（状态指示用） */
@@ -64,8 +65,12 @@ export function SubagentTabStrip({ tabs, runs, selected, terminal, todoItems, on
   selected: string | undefined;
   /** 终端标签：存在则渲染在「主对话」之后；selected 表示当前选中终端 */
   terminal?: { selected: boolean };
-  /** 任务清单（标签栏右端折叠 chip；空/无则不渲染） */
+  /** 任务清单（标签栏右端折叠 chip；时间线有任务树时由时间线 chip 取代，不渲染） */
   todoItems?: TodoItem[];
+  /** 时间线入口（主区标签条右端的可展开 chip；有任务树时显示，替代旧输入框上方进度条） */
+  timelineTree?: TimelineTree;
+  timelineDecimals?: number;
+  onOpenTimeline?(): void;
   onSelect(toolCallId?: string): void;
   onClose(toolCallId: string): void;
   onSelectTerminal?(): void;
@@ -186,7 +191,9 @@ export function SubagentTabStrip({ tabs, runs, selected, terminal, todoItems, on
           </ul>
         </details>
       )}
-      {todoItems && todoItems.length > 0 && (
+      {timelineTree && onOpenTimeline ? (
+        <TimelineChip tree={timelineTree} {...(timelineDecimals !== undefined ? { decimals: timelineDecimals } : {})} onOpen={onOpenTimeline} />
+      ) : todoItems && todoItems.length > 0 && (
         <details className="todo-chip">
           <summary>
             {t("任务清单", "Task list")} · {todoDone}/{todoItems.length}

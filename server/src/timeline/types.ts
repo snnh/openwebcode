@@ -147,7 +147,7 @@ const DEFAULT_TIMELINE_CONFIG: TimelineConfig = {
   maxTasks: 500,
   maxTrees: 30,
   progressDecimals: 2,
-  autoOpenPanel: true,
+  autoOpenPanel: false,
   reportMaxTokens: 1200,
   reportIntervalMinutes: 0,
 };
