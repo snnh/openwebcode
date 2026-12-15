@@ -202,8 +202,8 @@ button, a, [role="button"], summary, select, .icon-btn {
   overflow-y: auto;
   background: var(--surface-floating);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-2);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow-overlay);
   z-index: var(--z-overlay);
 }
 .composer-popup button {
@@ -297,9 +297,9 @@ html[data-motion="reduced"] .panel-state-spinner { animation: none; opacity: 0.7
   align-items: center;
   gap: 12px;
   background: var(--surface-floating);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow-overlay);
   padding: 10px 12px 10px 14px;
   font-size: var(--text-s);
   line-height: var(--lh-normal);

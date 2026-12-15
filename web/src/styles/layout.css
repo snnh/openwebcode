@@ -25,7 +25,8 @@
   flex-direction: column;
   align-items: center;
   padding: var(--sp-8) 0;
-  background: var(--surface-subtle);
+  /* 与侧栏共用同一导航表面，活动栏只是窄轨道而不是另一块浮起的灰条 */
+  background: var(--surface-card);
   border-right: 1px solid var(--border-subtle);
 }
 .activity-bar-top { display: flex; flex-direction: column; gap: 4px; }
@@ -88,9 +89,9 @@
   flex-direction: column;
   overflow-y: auto;
   padding: calc(var(--sp-8) + env(safe-area-inset-top)) 0 calc(var(--sp-8) + env(safe-area-inset-bottom));
-  background: var(--surface-floating);
-  border-right: 1px solid var(--border);
-  box-shadow: var(--shadow-3);
+  background: var(--surface-card);
+  border-right: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-overlay);
   outline: none;
 }
 @keyframes mobile-nav-in { from { transform: translateX(-100%); opacity: 0; } }
@@ -151,7 +152,7 @@
 }
 .session-link { transition: background-color var(--dur-1) var(--ease-standard), box-shadow var(--dur-1) var(--ease-standard); }
 .session-link:hover { background: var(--surface-hover); }
-.session-item.active .session-link { background: var(--surface-selected); box-shadow: inset 2px 0 0 var(--accent); }
+.session-item.active .session-link { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
 .session-title {
   font-size: var(--text-s);
   font-weight: var(--fw-500);
@@ -187,7 +188,7 @@
   display: flex;
   padding: var(--sp-8) var(--sp-12);
   border-top: 1px solid var(--border-subtle);
-  background: var(--surface-subtle);
+  background: var(--surface-card);
 }
 .sessions-new-btn { flex: 1; justify-content: center; }
 
@@ -415,8 +416,8 @@
   z-index: var(--z-sticky);
   background: var(--surface-floating);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-2);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow-overlay);
   max-height: 320px;
   overflow-y: auto;
   margin-top: var(--sp-4);
@@ -519,8 +520,8 @@
   gap: 6px;
   background: var(--surface-floating);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-2);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow-overlay);
   font-size: var(--text-s);
   color: var(--text-2);
 }
@@ -671,7 +672,7 @@
 
 /* ================= 基础对话框（确认/新建会话共用外壳） ================= */
 .session-dialog {
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
   border-radius: var(--radius-l);
   background: var(--surface-floating);
   color: var(--text);
@@ -764,8 +765,8 @@
     padding-bottom: env(safe-area-inset-bottom);
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
-    background: var(--surface-floating);
-    border-right: 1px solid var(--border);
+    background: var(--surface-card);
+    border-right: 1px solid var(--border-subtle);
     animation: mobile-nav-in var(--dur-2) var(--ease-enter);
   }
   .wb-sidebar .sessions-view { width: 100%; height: auto; flex: 1 1 0; min-height: 0; border-right: 0; }
@@ -912,9 +913,9 @@
     width: min(360px, 44vw);
     z-index: var(--z-drawer);
     flex-direction: column;
-    background: var(--surface-floating);
-    border-right: 1px solid var(--border);
-    box-shadow: var(--shadow-3);
+    background: var(--surface-card);
+    border-right: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-overlay);
     animation: mobile-nav-in var(--dur-2) var(--ease-enter);
   }
   .wb-sidebar .sessions-view,

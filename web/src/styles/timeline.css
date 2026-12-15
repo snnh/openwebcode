@@ -29,8 +29,8 @@
   gap: 8px;
   background: var(--surface-floating);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-2);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow-overlay);
   font-size: var(--text-s);
   color: var(--text-2);
 }
@@ -143,11 +143,11 @@
   flex-direction: column;
   gap: 2px;
   min-width: 188px;
-  padding: 4px;
+  padding: 6px;
   background: var(--surface-floating);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-2);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow-overlay);
 }
 
 .plan-timeline-menu-item {

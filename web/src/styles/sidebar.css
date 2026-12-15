@@ -13,7 +13,7 @@
   flex-direction: column;
   min-height: 0;
   background: var(--surface-card);
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--border-subtle);
   position: relative;
 }
 .sidebar-views-header {
@@ -149,11 +149,11 @@
   right: 0;
   z-index: var(--z-menu);
   width: 184px;
-  padding: 4px;
+  padding: 6px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-l);
   background: var(--surface-floating);
-  box-shadow: var(--shadow-2);
+  box-shadow: var(--shadow-overlay);
   animation: session-menu-in var(--dur-1) var(--ease-enter);
 }
 @keyframes session-menu-in { from { opacity: 0; transform: translateY(-3px); } }
@@ -179,7 +179,7 @@
 .session-menu-item.danger { color: var(--danger); }
 .session-menu-item.danger:hover { background: var(--danger-bg); }
 .session-menu-item > svg:last-child:not(:first-child) { margin-left: auto; }
-.session-menu-separator { height: 1px; margin: 4px; background: var(--border); }
+.session-menu-separator { height: 1px; margin: 4px 2px; background: var(--border-subtle); }
 .session-more-menu .session-move { display: block; }
 .session-more-menu .session-move-menu {
   position: static;
@@ -247,10 +247,10 @@
   margin: 0;
   padding: var(--sp-4);
   list-style: none;
-  background: var(--surface-card);
+  background: var(--surface-floating);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-1);
+  border-radius: var(--radius-l);
+  box-shadow: var(--shadow-overlay);
 }
 .session-move-menu li { display: flex; }
 .session-move-menu button {
@@ -262,7 +262,7 @@
   color: var(--text-2);
   text-align: left;
 }
-.session-move-menu button:hover { background: var(--surface-inset); color: var(--text); }
+.session-move-menu button:hover { background: var(--surface-hover); color: var(--text); }
 .session-move-new { padding: 4px 4px 2px; }
 .session-move-new .input { width: 100%; padding: 4px 6px; font-size: var(--text-xs); }
 /* 批量操作条：多选模式下固定在搜索框之下 */
@@ -326,7 +326,7 @@
   color: var(--text-2);
 }
 .file-row:hover { background: var(--surface-hover); color: var(--text); }
-.file-row.active { background: var(--surface-active); color: var(--text); box-shadow: inset 1px 0 0 var(--accent); }
+.file-row.active { background: var(--accent-soft); color: var(--text); box-shadow: inset 1px 0 0 var(--accent); }
 .file-row.dir { font-weight: var(--fw-500); color: var(--text); }
 .tree-arrow { display: inline-flex; align-items: center; width: 12px; color: var(--text-3); flex-shrink: 0; }
 .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

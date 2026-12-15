@@ -143,7 +143,6 @@
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-l);
   background: var(--surface-card);
-  box-shadow: var(--shadow-card);
 }
 .settings-search-wrap { position: relative; display: block; color: var(--text-3); }
 .settings-search-wrap svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--text-3); }
@@ -155,7 +154,6 @@
   border-radius: var(--radius);
   background: var(--surface-card);
   border-color: var(--border-subtle);
-  box-shadow: var(--shadow-card);
 }
 .settings-dialog .settings-search:hover:not(:disabled) { border-color: var(--border); }
 .settings-nav-empty { padding: 8px 10px; }
@@ -613,10 +611,10 @@ details.catalog-edit-form:not([open]) > :not(summary) { display: none; }
 .scene-popover-panel {
   width: 220px;
   padding: var(--sp-8) var(--sp-12);
-  border-radius: var(--radius);
+  border-radius: var(--radius-l);
   background: var(--surface-floating);
   border: 1px solid var(--border);
-  box-shadow: var(--shadow-2);
+  box-shadow: var(--shadow-overlay);
   display: flex;
   flex-direction: column;
   gap: 2px;

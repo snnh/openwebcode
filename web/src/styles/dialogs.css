@@ -119,7 +119,7 @@
   width: min(680px, 90vw);
   max-height: 80vh;
   padding: 0;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border);
   border-radius: var(--radius-l);
   background: var(--surface-floating);
   box-shadow: var(--shadow-3);

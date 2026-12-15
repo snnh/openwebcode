@@ -138,7 +138,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-l);
   background: var(--surface-floating);
-  box-shadow: var(--shadow-2);
+  box-shadow: var(--shadow-overlay);
 }
 /* 锚定态：JS 测量触发按钮位置后改 fixed，left/top 由内联样式给出；
    specificity 与 .composer-menu-right .popover-menu 持平且位置更靠后，覆盖其 right:0 */
