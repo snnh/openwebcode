@@ -14,12 +14,13 @@ import { shortModelName } from "../lib/model-name";
 
 /** 通用弹层：透明遮罩点击 / Esc 关闭；以触发按钮（父容器 .composer-menu）为锚 fixed 定位并 clamp 进视口。
  *  role=dialog 用于含表单控件的模型配置弹层（打开聚焦、Esc 还焦触发按钮）；role=menu 用于纯选项菜单。 */
-function Popover({ open, onClose, children, role = "menu", label, onContentKeyDown }: {
+function Popover({ open, onClose, children, role = "menu", label, className, onContentKeyDown }: {
   open: boolean;
   onClose(): void;
   children: ReactNode;
   role?: "menu" | "dialog";
   label?: string;
+  className?: string;
   onContentKeyDown?: (event: ReactKeyboardEvent<HTMLDivElement>) => void;
 }): ReactElement | null {
   const menuRef = useRef<HTMLDivElement>(null);
@@ -88,6 +89,19 @@ function Popover({ open, onClose, children, role = "menu", label, onContentKeyDo
       ?? menu.querySelector<HTMLElement>('button:not([disabled]), select:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
     if (target) {
       target.focus({ preventScroll: true });
+      // 当前模型可能位于很长的分组列表底部：focus 的 preventScroll 会保留浏览器滚到顶部，
+      // 手动把选中项滚进列表视口（只调整内部滚动容器，不带动页面）。
+      const scroller = target.closest<HTMLElement>(".popover-scroll");
+      if (scroller) {
+        const itemRect = target.getBoundingClientRect();
+        const viewportRect = scroller.getBoundingClientRect();
+        const padding = 8;
+        if (itemRect.top < viewportRect.top + padding) {
+          scroller.scrollTop -= viewportRect.top + padding - itemRect.top;
+        } else if (itemRect.bottom > viewportRect.bottom - padding) {
+          scroller.scrollTop += itemRect.bottom - (viewportRect.bottom - padding);
+        }
+      }
       focusedRef.current = true;
     }
   }, [open, role, position]);
@@ -98,7 +112,7 @@ function Popover({ open, onClose, children, role = "menu", label, onContentKeyDo
       <div className="popover-overlay" aria-hidden onClick={() => onCloseRef.current()} />
       <div
         ref={menuRef}
-        className={`popover-menu${position ? " popover-menu-anchored" : ""}`}
+        className={`popover-menu${className ? ` ${className}` : ""}${position ? " popover-menu-anchored" : ""}`}
         role={role}
         {...(label ? { "aria-label": label } : {})}
         style={position ? { left: position.left, top: position.top } : undefined}
@@ -412,7 +426,7 @@ export function ModelMenu({ current, selectableModels, selectionUnavailable, eff
           {currentReasoningMode === "pro" ? <span className="model-menu-btn-thinking"> · Pro</span> : null}
         </span>
       </button>
-      <Popover open={open} onClose={() => setOpen(false)} role="dialog" label={t("模型与推理配置", "Model and reasoning")} onContentKeyDown={onDialogKeyDown}>
+      <Popover open={open} onClose={() => setOpen(false)} role="dialog" label={t("模型与推理配置", "Model and reasoning")} className="model-popover" onContentKeyDown={onDialogKeyDown}>
         <div className="popover-scroll">
           <div className="popover-section">
             {selectionUnavailable && current.model ? (

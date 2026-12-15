@@ -5,6 +5,7 @@ import { makeModelProfile } from "./helpers/fixtures";
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 const baseProps: Omit<Parameters<typeof ModelMenu>[0], "selectableModels"> & { selectableModels: ReturnType<typeof makeModelProfile>[] } = {
@@ -45,6 +46,27 @@ describe("ModelMenu 可访问性", () => {
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("打开时把列表深处的当前模型滚入弹层视口", async () => {
+    const manyModels = Array.from({ length: 58 }, (_, index) =>
+      makeModelProfile({ id: `model-${index}`, provider: "api1" }),
+    );
+    render(<ModelMenu {...baseProps} selectableModels={manyModels} current={{ provider: "api1", model: "model-42" }} />);
+    const rect = (top: number, height: number) => ({
+      x: 0, y: top, top, bottom: top + height, height, left: 0, right: 300, width: 300,
+      toJSON: () => ({}),
+    } as DOMRect);
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains("popover-scroll")) return rect(100, 200);
+      if (this.getAttribute("aria-pressed") === "true") return rect(520, 40);
+      return rect(0, 0);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "模型与推理配置" }));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 800)); });
+    const menu = screen.getByRole("dialog", { name: "模型与推理配置" });
+    expect(menu).toHaveClass("model-popover");
+    expect(menu.querySelector(".popover-scroll")!.scrollTop).toBeGreaterThan(0);
   });
 
   it("持续思考开启时禁用思考开关/档位并显示原因", async () => {

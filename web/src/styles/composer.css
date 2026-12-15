@@ -145,6 +145,8 @@
 .popover-menu.popover-menu-anchored { position: fixed; right: auto; bottom: auto; }
 /* 未测量首帧不闪旧位置（测量在打开当帧的 effect 内同步完成，正常不可见） */
 .popover-menu:not(.popover-menu-anchored) { visibility: hidden; }
+/* 模型弹层：固定常用宽度，避免窄屏按内容缩窄后能力徽章多行换行 */
+.popover-menu.model-popover { width: min(360px, calc(100vw - 24px)); }
 /* 模型弹层：上滚动（分组列表）+ 下固定（能力/思考/更多） */
 .popover-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .popover-fixed { flex: 0 0 auto; border-top: 1px solid var(--border-subtle); margin-top: 4px; padding-top: 2px; }
@@ -396,7 +398,9 @@
   }
   /* 弹层窄屏收边：min-width 不再顶出视口（弹层锚定触发按钮，形态接近底栏弹层） */
   .composer-popup { max-width: calc(100vw - 32px); }
-  .composer-menu .popover-menu { max-width: calc(100vw - 24px); max-height: 72vh; }
+  .composer-menu .popover-menu { max-width: calc(100vw - 24px); max-height: min(86dvh, calc(100dvh - 16px)); }
+  /* 模型弹层优先保证模型列表可浏览：固定区在小屏上设高度上限，不足时内部滚动，避免把列表压到一行 */
+  .model-popover .popover-fixed { max-height: max(140px, calc(86dvh - 200px)); overflow-y: auto; overscroll-behavior: contain; }
   /* 窄屏隐藏配置计数徽章（功能入口保留，视觉降噪） */
   .composer-menu-badge { display: none; }
 }
@@ -421,13 +425,40 @@
   .popover-menu .popover-group-header { min-height: 40px; }
   .popover-menu .popover-select-row,
   .popover-menu .popover-check-row,
-  .popover-menu .popover-thinking-row { min-height: 44px; }
-  .popover-menu .popover-select-row .input { height: 40px; font-size: var(--text-s); }
-  .popover-menu .toggle-switch { min-width: 44px; min-height: 44px; align-items: center; justify-content: center; }
-  .popover-menu .popover-thinking { padding-bottom: 4px; }
-  .popover-menu .thinking-slider-row { flex-wrap: wrap; row-gap: 4px; }
-  .popover-menu .thinking-cells { order: 3; flex: 1 0 100%; gap: 4px; }
-  .popover-menu .thinking-cell { height: 32px; }
+  .popover-menu .popover-thinking-row { min-height: 38px; }
+  .popover-menu .popover-select-row .input { height: 32px; font-size: var(--text-xs); }
+  .popover-menu .toggle-switch { min-width: 40px; min-height: 40px; align-items: center; justify-content: center; }
+  .popover-menu .popover-thinking { padding-bottom: 2px; }
+  .popover-menu .thinking-slider { padding-bottom: 2px; }
+  .popover-menu .thinking-slider-row { gap: 6px; }
+  .popover-menu .thinking-cells { gap: 3px; }
+  /* 思考档位保留 28px 触控命中区，但视觉改成 8px 细条，避免大色块占满弹层 */
+  .popover-menu .thinking-cell {
+    position: relative;
+    height: 28px;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+  }
+  .popover-menu .thinking-cell::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 50%;
+    height: 8px;
+    transform: translateY(-50%);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    background: var(--surface-inset);
+    transition: background 0.12s ease, border-color 0.12s ease;
+  }
+  .popover-menu .thinking-cell.filled::before { background: var(--accent); border-color: var(--accent); }
+  .popover-menu .thinking-cell:hover:not(:disabled)::before { border-color: var(--accent); }
+  .popover-menu .thinking-cell:focus-visible { outline: none; }
+  .popover-menu .thinking-cell:focus-visible::before { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .model-popover .popover-footer { padding: 0 2px; }
+  .model-popover .popover-more { padding: 4px 8px; }
 }
 
 .composer-model-cycle {
