@@ -7,7 +7,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const baseProps = {
+const baseProps: Omit<Parameters<typeof ModelMenu>[0], "selectableModels"> & { selectableModels: ReturnType<typeof makeModelProfile>[] } = {
   current: { provider: "anthropic", model: "claude-opus-4-8" },
   selectableModels: [
     makeModelProfile(),
@@ -19,7 +19,7 @@ const baseProps = {
   thinkingOn: true,
   currentEffort: "high",
   defaultOnValue: "mode:adaptive",
-  thinkingBadge: ["高", "High"] as [string, string],
+  thinkingBadge: ["高", "High"],
   thinkingControlSupported: true,
   currentServiceTier: undefined,
   currentReasoningMode: undefined,
@@ -30,7 +30,7 @@ const baseProps = {
   onSelectReasoningMode: vi.fn(),
   onTogglePersistentReasoning: vi.fn(),
   onOpenModelSettings: vi.fn(),
-} as const;
+};
 
 describe("ModelMenu 可访问性", () => {
   it("模型弹层为 dialog：打开聚焦当前模型、Esc 关闭并还焦触发按钮", async () => {
