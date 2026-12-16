@@ -336,6 +336,10 @@ export class ExtensionManager {
         result.productSections = persona.productSections;
         result.promptStyle = persona.promptStyle ?? "classic";
         result.projectContext = persona.projectContext ?? "content";
+        if (result.promptStyle === "standard") {
+          result.askTendency = persona.askTendency ?? "autonomous";
+          if (persona.askTendencyPrompt) result.askTendencyPrompt = persona.askTendencyPrompt;
+        }
       }
     }
     return result;

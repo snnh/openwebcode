@@ -40,6 +40,8 @@ function mergeBuiltinOverride(builtin: AgentPreset, user: AgentPreset): AgentPre
     ...(user.promptStyle !== undefined ? { promptStyle: user.promptStyle } : builtin.promptStyle !== undefined ? { promptStyle: builtin.promptStyle } : {}),
     ...(user.projectContext !== undefined ? { projectContext: user.projectContext } : builtin.projectContext !== undefined ? { projectContext: builtin.projectContext } : {}),
     ...(user.externalTools !== undefined ? { externalTools: user.externalTools } : builtin.externalTools !== undefined ? { externalTools: builtin.externalTools } : {}),
+    ...(user.askTendency !== undefined ? { askTendency: user.askTendency } : builtin.askTendency !== undefined ? { askTendency: builtin.askTendency } : {}),
+    ...(user.askTendencyPrompt !== undefined ? { askTendencyPrompt: user.askTendencyPrompt } : builtin.askTendencyPrompt !== undefined ? { askTendencyPrompt: builtin.askTendencyPrompt } : {}),
     ...(user.toolDescriptions !== undefined
       ? { toolDescriptions: { ...(builtin.toolDescriptions ?? {}), ...user.toolDescriptions } }
       : builtin.toolDescriptions !== undefined

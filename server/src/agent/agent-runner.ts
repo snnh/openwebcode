@@ -97,6 +97,7 @@ import type { PromptHookResult } from "../extensions/types.js";
 import { decodeProcessOutputChunks } from "./output-decoder.js";
 import { userMessageText } from "./message-placeholder.js";
 import { buildSystemPrompt, isoDate } from "./prompts/prompt-builder.js";
+import { buildAskTendencySection } from "./prompts/ask-tendency.js";
 import { PI_BASE_SYSTEM_PROMPT } from "./prompts/pi-base.js";
 import { loadPromptOverride, type PromptOverride } from "./prompts/prompt-overrides.js";
 import { RunStore, type AgentRunSnapshot, type AgentRunState } from "./run-store.js";
@@ -777,14 +778,20 @@ function planFullReminder(toolsEnabled: boolean): string {
   // 两分支都点名「写/执行工具仍列出但会被拒」：模型看到完整工具表时不再无效调用写工具。
   const rejection = " Write and exec tools remain listed but are rejected in plan mode — use only read-only tools.";
   if (toolsEnabled) {
-    return "You are in PLAN mode (read-only). Investigate with read-only tools, write a step-by-step implementation plan, then call exit_plan_mode exactly once with the full plan to request user approval. Only after approval may you execute it." + rejection;
+    return [
+      "You are in PLAN mode (read-only). Stay in plan mode until exit_plan_mode succeeds or the user switches the session mode. Imperative language to implement changes means plan the implementation, not execute it. A user's conversational agreement — including an answer confirming something you asked — approves nothing and does not end plan mode; fold the confirmed decision into the plan and submit it through exit_plan_mode.",
+      "Explore first with read-only tools; prefer existing functions and patterns over new machinery. Resolve discoverable facts by inspection; use ask_user only for user-owned choices or material ambiguity inspection cannot answer." + rejection,
+      "Make the plan decision-complete: state the goal and success criteria; group implementation changes by subsystem; identify public API, schema, and data-flow changes; cover edge cases, failure modes, tests, acceptance criteria, and explicit assumptions. Keep it concise enough to review but detailed enough to implement without design decisions.",
+      "When ready, call exit_plan_mode exactly once with the complete plan markdown, starting with a # title. Make exit_plan_mode the only and final tool call in that response; do not paste the plan as a plain reply or ask \"should I proceed?\" in prose or via ask_user. If the plan is rejected, incorporate the feedback and call exit_plan_mode again. If the review channel is unavailable or aborted, stay in plan mode and ask the user to switch modes manually; do not implement.",
+      "Do not use todo_write or Timeline mutation tools to track this planning phase; the plan belongs in exit_plan_mode.",
+    ].join("\n\n");
   }
-  return "You are in PLAN mode. Assess the available conversation context and output a step-by-step implementation plan for the user to review before execution." + rejection;
+  return "You are in PLAN mode. Assess the available conversation context and prepare a decision-complete implementation plan for the user to review before execution. A user's conversational agreement does not end plan mode; only approval of exit_plan_mode (or the user switching modes) does." + rejection;
 }
 
 /** 长工具循环中的稀疏重申（距上次注入 ≥2 assistant 轮次时），防止只读规则在长探索中淡化。 */
 function planSparseReminder(): string {
-  return "Plan mode still active (full rules in the earlier reminder): investigate with read-only tools, then call exit_plan_mode exactly once with the finished plan. Write and exec tools remain rejected until the plan is approved.";
+  return "Plan mode still active (full rules in the earlier reminder): stay read-only, investigate with read-only tools, resolve discoverable facts by inspection, and submit a decision-complete plan through exit_plan_mode as the only and final tool call in that response. Conversational agreement does not approve or end plan mode; write and exec tools remain rejected until the plan is approved. If rejected, incorporate the feedback and resubmit.";
 }
 
 /** 模式关闭后的一次性提醒：历史里残留的 plan 引导不再生效，模型可正常执行写/执行工具。 */
@@ -1972,17 +1979,18 @@ export class AgentRunner {
         }
 
         const timelineToolsActive = timelineOn && toolsEnabled && availableToolNames.has("timeline_tasks");
-
+        const askUserAvailable = availableToolNames.has("ask_user");
+        const swarmSection = availableToolNames.has("spawn_swarm")
+          ? "## Parallel exploration\nspawn_swarm is enabled: when a task fans out into many independent subtasks of the same kind, launch them in one spawn_swarm call instead of serial subagent calls. " +
+            "Members coordinate via the shared discussion board (swarm_board_post/swarm_board_read/swarm_wait): structured kinds, private messages (to=<member>), replies (replyTo), and swarm_wait to block on a reply. " +
+            "Mix model roles per item (cheap/fast for bulk fan-out, balanced/premium for review). Pass synthesize for a final no-tool LLM round merging conclusions into a structured report (off by default, one extra LLM call)."
+          : "";
         const baseProductSections = [
           workDisciplineSection(availableToolNames),
           communicationSection(this.defaultLanguage),
-          availableToolNames.has("ask_user") ? ASK_USER_PROMPT_SECTION : "",
+          askUserAvailable ? ASK_USER_PROMPT_SECTION : "",
           timelineToolsActive ? TIMELINE_PROMPT_SECTION : "",
-          availableToolNames.has("spawn_swarm")
-            ? "## Parallel exploration\nspawn_swarm is enabled: when a task fans out into many independent subtasks of the same kind, launch them in one spawn_swarm call instead of serial subagent calls. " +
-              "Members coordinate via the shared discussion board (swarm_board_post/swarm_board_read/swarm_wait): structured kinds, private messages (to=<member>), replies (replyTo), and swarm_wait to block on a reply. " +
-              "Mix model roles per item (cheap/fast for bulk fan-out, balanced/premium for review). Pass synthesize for a final no-tool LLM round merging conclusions into a structured report (off by default, one extra LLM call)."
-            : "",
+          swarmSection,
         ];
 
         // prompt.beforeBuild 钩子（agent-presets 等）：不缓存——结果依赖实时扩展配置，
@@ -2003,11 +2011,20 @@ export class AgentRunner {
         // 身份行优先级：Agent 预设 身份（transformPrompt）> identity 覆盖文件 > 默认行
         const effectiveIdentity = promptTransform.identity ?? promptOverride?.identityOverride;
 
+        const standardStyle = promptTransform.promptStyle === "standard";
+        const standardCapabilitySections = [
+          askUserAvailable ? buildAskTendencySection(promptTransform.askTendency ?? "autonomous", promptTransform.askTendencyPrompt) : "",
+          timelineToolsActive ? TIMELINE_PROMPT_SECTION : "",
+          swarmSection,
+        ];
+        const resolvedProductSections = standardStyle
+          ? [...(promptTransform.productSections ?? []), ...standardCapabilitySections]
+          : (promptTransform.productSections ?? baseProductSections);
         const system = buildSystemPrompt({
           cwd: session.cwd,
           tools,
           ...(effectiveIdentity ? { identity: effectiveIdentity } : {}),
-          productSections: [...(promptTransform.prependSections ?? []), ...(promptTransform.productSections ?? baseProductSections)],
+          productSections: [...(promptTransform.prependSections ?? []), ...resolvedProductSections],
           // 首轮精简提示词：跳过安全边界段，第二轮起恢复；精简形态始终带核心安全边界（预设不可移除）
           finalConstraints: minimalPromptTurn ? [] : [SAFETY_BOUNDARY_SECTION],
           // 首轮精简提示词：跳过技能/代理/角色段（skillsSection），第二轮起恢复

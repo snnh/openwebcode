@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState, type ReactElement } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api";
-import type { PresetCategory, PresetDetail, PresetInput, PresetPromptStyle, PresetToolGroup, PresetToolInfo } from "../../lib/contracts";
+import type { PresetAskTendency, PresetCategory, PresetDetail, PresetInput, PresetPromptStyle, PresetToolGroup, PresetToolInfo } from "../../lib/contracts";
 import { useI18n } from "../../i18n";
 import { ui } from "../../app/ui-store";
 import { presetLabel } from "../../lib/preset-labels";
@@ -104,6 +104,13 @@ export function PresetPreview({ id }: { id: string }): ReactElement | null {
       <p className="settings-note">
         {[
           preset.promptStyle === "standard" ? t("提示词：标准形态", "Prompt: standard") : "",
+          preset.promptStyle === "standard"
+            ? (() => {
+              const label = ASK_TENDENCY_LABEL[preset.askTendency ?? "autonomous"] ?? ASK_TENDENCY_LABEL.autonomous;
+              return t(`询问倾向：${label.zh}`, `Asking tendency: ${label.en}`);
+            })()
+            : "",
+          preset.askTendencyPrompt?.trim() ? t("倾向提示词：已自定义", "Tendency prompt: custom") : "",
           preset.promptStyle === "minimal" ? t("提示词：精简形态", "Prompt: minimal") : "",
           tools,
           preset.hideBuiltIns.length > 0 ? t(`隐藏 ${preset.hideBuiltIns.length} 个内置工具`, `${preset.hideBuiltIns.length} built-in tools hidden`) : "",
@@ -165,6 +172,17 @@ export function DeletePresetButton({ id, name, overridden = false, onDeleted }: 
   );
 }
 
+const ASK_TENDENCIES: Array<{ value: PresetAskTendency; zh: string; en: string; descZh: string; descEn: string }> = [
+  { value: "frequent", zh: "频繁询问", en: "Frequent", descZh: "应问尽问 · 能问就问：有可确认的假设、偏好或选择就先问。", descEn: "Ask whenever possible: clarify assumptions, preferences, and choices before proceeding." },
+  { value: "user-first", zh: "用户优先", en: "User-first", descZh: "优先用户判断：出现问题、歧义或多方案先询问，不擅自决定；符合意图的常规工作可自行继续。", descEn: "Prioritize user judgment: ask on problems, ambiguity, or options; continue routine work that matches intent." },
+  { value: "autonomous", zh: "自主操作", en: "Autonomous", descZh: "保持自主推进：仅在实质影响工作或缺失关键信息时询问。", descEn: "Proceed autonomously; ask only when a material decision or missing detail blocks progress." },
+  { value: "wishful", zh: "许愿式编程", en: "Wishful programming", descZh: "仅硬阻塞时询问，自行决策并交付完整可验证结果。", descEn: "Ask only on hard blockers; make decisions and deliver a complete, verified result." },
+];
+
+const ASK_TENDENCY_LABEL: Record<PresetAskTendency, { zh: string; en: string }> = Object.fromEntries(
+  ASK_TENDENCIES.map((item) => [item.value, { zh: item.zh, en: item.en }]),
+) as Record<PresetAskTendency, { zh: string; en: string }>;
+
 export interface PresetDraft {
   id: string;
   name: string;
@@ -176,6 +194,8 @@ export interface PresetDraft {
   compactToolcallsPrompt: string;
   aliasesText: string;
   promptStyle: PresetPromptStyle;
+  askTendency?: PresetAskTendency;
+  askTendencyPrompt?: string;
 }
 
 const PROMPT_STYLES: Array<{ value: PresetPromptStyle; zh: string; en: string }> = [
@@ -195,6 +215,8 @@ const EMPTY_DRAFT: PresetDraft = {
   compactToolcallsPrompt: "",
   aliasesText: "[]",
   promptStyle: "classic",
+  askTendency: "autonomous",
+  askTendencyPrompt: "",
 };
 
 function draftFromSource(source?: PresetDetail): PresetDraft {
@@ -210,6 +232,8 @@ function draftFromSource(source?: PresetDetail): PresetDraft {
     compactToolcallsPrompt: source.compactToolcallsPrompt ?? "",
     aliasesText: JSON.stringify(source.aliases, null, 2),
     promptStyle: source.promptStyle ?? "classic",
+    askTendency: source.askTendency ?? "autonomous",
+    askTendencyPrompt: source.askTendencyPrompt ?? "",
   };
 }
 
@@ -243,6 +267,12 @@ export function buildPresetInput(
     identity: draft.identity,
     basePrompt: draft.basePrompt,
     promptStyle: draft.promptStyle,
+    ...(draft.promptStyle === "standard"
+      ? {
+        askTendency: draft.askTendency ?? "autonomous",
+        ...(draft.askTendencyPrompt?.trim() ? { askTendencyPrompt: draft.askTendencyPrompt } : {}),
+      }
+      : {}),
     allowedBuiltIns: draft.promptStyle === "classic" ? [] : [...new Set(["bash", ...options.allowedBuiltIns])],
     externalTools: options.externalTools,
     aliases: options.aliases,
@@ -428,6 +458,41 @@ export function PresetCreator({ source, onSaved, autoOpen = false, onOpened }: {
           {PROMPT_STYLES.map((style) => <option key={style.value} value={style.value}>{t(style.zh, style.en)}</option>)}
         </select>
       </label>
+      {draft.promptStyle === "standard" && (
+        <>
+          <label className="settings-field">
+            <span>{t("询问倾向", "Asking tendency")}</span>
+            <select
+              className="input"
+              value={draft.askTendency ?? "autonomous"}
+              onChange={(event) => setDraft((previous) => ({ ...previous, askTendency: event.target.value as PresetAskTendency }))}
+              aria-label={t("询问倾向", "Asking tendency")}
+            >
+              {ASK_TENDENCIES.map((item) => <option key={item.value} value={item.value}>{t(item.zh, item.en)}</option>)}
+            </select>
+          </label>
+          <p className="settings-note">
+            {(() => { const item = ASK_TENDENCIES.find((entry) => entry.value === (draft.askTendency ?? "autonomous")) ?? ASK_TENDENCIES[2]!; return t(item.descZh, item.descEn); })()}
+          </p>
+          <label className="settings-field">
+            <span>{t("倾向风格提示词（可选）", "Tendency style prompt (optional)")}</span>
+            <textarea
+              className="input"
+              rows={4}
+              value={draft.askTendencyPrompt ?? ""}
+              onChange={(event) => setDraft((previous) => ({ ...previous, askTendencyPrompt: event.target.value }))}
+              placeholder={t("留空使用所选倾向的内置风格段；填写后仅替换风格段，通用约束仍由核心追加；不要添加标题", "Leave empty for the selected tendency's built-in style paragraph; overrides only the style paragraph, shared constraints are still appended; do not add a heading")}
+            />
+          </label>
+          {(draft.askTendencyPrompt ?? "").trim() !== "" && (
+            <div className="dialog-actions">
+              <button type="button" className="btn small" onClick={() => setDraft((previous) => ({ ...previous, askTendencyPrompt: "" }))}>
+                {t("恢复默认倾向提示词", "Reset tendency prompt")}
+              </button>
+            </div>
+          )}
+        </>
+      )}
       {draft.promptStyle !== "classic" && (
         <>
           <div className="preset-tool-groups" data-testid="preset-tool-groups">

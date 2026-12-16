@@ -443,5 +443,6 @@ describe("Timeline 调度与工具增强", () => {
     expect(TIMELINE_PROMPT_SECTION).toContain("nearest ancestor");
     expect(TIMELINE_PROMPT_SECTION).toContain("subagents");
     expect(TIMELINE_PROMPT_SECTION).toContain("timeline_read annotation=<id>");
+    expect(TIMELINE_PROMPT_SECTION).toContain("difficulty, uncertainty, or remaining work is not blocked");
   });
 });

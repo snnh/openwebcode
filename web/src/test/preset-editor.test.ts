@@ -65,5 +65,35 @@ describe("预设编辑器提交体", () => {
     expect(standard.allowedBuiltIns).toEqual(["bash", "timeline_read"]);
     expect(standard.externalTools).toBe(true);
     expect(standard.productSections).toEqual(["products"]);
+    expect(standard.askTendency).toBe("autonomous");
+    expect(standard.askTendencyPrompt).toBeUndefined();
+  });
+
+  it("仅 standard 风格提交 askTendency 与自定义倾向风格提示词", () => {
+    const standard = buildPresetInput(source, {
+      ...draft,
+      promptStyle: "standard",
+      askTendency: "wishful",
+      askTendencyPrompt: "CUSTOM STYLE",
+    }, { aliases: [], allowedBuiltIns: ["ask_user"], externalTools: true });
+    expect(standard).toMatchObject({ askTendency: "wishful", askTendencyPrompt: "CUSTOM STYLE" });
+
+    const minimal = buildPresetInput(source, {
+      ...draft,
+      promptStyle: "minimal",
+      askTendency: "frequent",
+      askTendencyPrompt: "IGNORED",
+    }, { aliases: [], allowedBuiltIns: ["read_file"], externalTools: true });
+    expect(minimal).not.toHaveProperty("askTendency");
+    expect(minimal).not.toHaveProperty("askTendencyPrompt");
+
+    const cleared = buildPresetInput(source, {
+      ...draft,
+      promptStyle: "standard",
+      askTendency: "user-first",
+      askTendencyPrompt: "   ",
+    }, { aliases: [], allowedBuiltIns: ["ask_user"], externalTools: true });
+    expect(cleared).toMatchObject({ askTendency: "user-first" });
+    expect(cleared).not.toHaveProperty("askTendencyPrompt");
   });
 });

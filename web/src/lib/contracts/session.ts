@@ -91,6 +91,7 @@ export interface SessionDetail extends Session {
 export type PresetCategory = "standard" | "minimal" | "mimicry" | "custom";
 export type PresetPromptStyle = "classic" | "minimal" | "standard";
 export type PresetProjectContext = "first-turn" | "paths" | "content" | "none";
+export type PresetAskTendency = "frequent" | "user-first" | "autonomous" | "wishful";
 
 /** Agent 预设摘要（清单/生效标识；overridden = 内置预设存在用户覆盖，当前生效的是合并版）。 */
 export interface PresetSummary {
@@ -116,6 +117,10 @@ export interface PresetDetail extends PresetSummary {
   /** 项目上下文：paths=全局记忆注入+工作区文件只列路径；content=经典全量；none=不注入；
    * first-turn=首轮全量（不含项目记忆），后续仅列工作区约定文件路径。 */
   projectContext?: PresetProjectContext;
+  /** 询问倾向（仅 promptStyle=standard 生效）；缺省为 autonomous。 */
+  askTendency?: PresetAskTendency;
+  /** 自定义倾向风格段（仅 promptStyle=standard 生效）；只替换风格段，通用约束仍由核心追加。 */
+  askTendencyPrompt?: string;
   /** 是否允许扩展/MCP 工具进入工具表。 */
   externalTools?: boolean;
   /** 逐工具描述覆盖（键为内置工具名）。 */
@@ -156,6 +161,8 @@ export interface PresetInput {
   hideBuiltIns?: string[];
   promptStyle?: PresetPromptStyle;
   projectContext?: PresetProjectContext;
+  askTendency?: PresetAskTendency;
+  askTendencyPrompt?: string;
   externalTools?: boolean;
   toolDescriptions?: Record<string, string>;
   aliases?: PresetAlias[];

@@ -71,6 +71,7 @@ describe("Agent 预设：标准模式", () => {
       promptStyle: "standard",
       projectContext: "first-turn",
       externalTools: true,
+      askTendency: "autonomous",
       identity: "You are an AI agent powered by OpenWebCode.",
     });
     expect(standard?.allowedBuiltIns).toEqual(expect.arrayContaining([
@@ -87,6 +88,9 @@ describe("Agent 预设：标准模式", () => {
     expect(standard?.basePrompt).toContain("Use read_media when an image, video, or audio file is part of the task.");
     expect(standard?.basePrompt).toContain("use timeline_tree and timeline_tasks");
     expect(standard?.basePrompt).toContain("show file paths as `path:line` when useful.");
+    expect(standard?.basePrompt).toContain("Prefer direct, simple solutions; prefer existing functions and patterns over new machinery.");
+    expect(standard?.basePrompt).toContain("do not duplicate a running background job's work");
+    expect(standard?.basePrompt).not.toContain("Ask the user only when the answer materially changes the work");
 
     await expect(listPresets(dataDir)).resolves.toEqual(expect.arrayContaining([
       expect.objectContaining({ id: "standard", name: "标准", category: "standard", builtin: true }),
@@ -355,6 +359,7 @@ describe("Agent 预设 REST", () => {
       expect(transformed).toMatchObject({
         promptStyle: "standard",
         projectContext: "first-turn",
+        askTendency: "autonomous",
         identity: "You are an AI agent powered by OpenWebCode.",
       });
       const tools = await app.inject({ method: "GET", url: "/api/extensions/agent-presets/tools" });
@@ -429,5 +434,34 @@ describe("Agent 预设：内置覆盖的显式清空语义", () => {
     expect(minimalDetail?.allowedBuiltIns).toEqual([]);
     // 但未声明 promptStyle 仍按 minimal 校验，必须保留 bash。
     await expect(saveUserPreset(dataDir, { ...minimal, ...{ promptStyle: undefined }, allowedBuiltIns: ["read_file"] })).rejects.toThrow("must keep \"bash\"");
+  });
+});
+
+
+describe("Agent 预设：询问倾向字段", () => {
+  it("standard 风格预设保存/读取 askTendency 与自定义倾向提示词；旧覆盖继承内置默认", async () => {
+    const dataDir = await root();
+    const standard = BUILTIN_PRESETS.find((preset) => preset.id === "standard")!;
+    await saveUserPreset(dataDir, {
+      ...standard,
+      askTendency: "wishful",
+      askTendencyPrompt: "CUSTOM ASK STYLE",
+    });
+    expect(await getPreset(dataDir, "standard")).toMatchObject({
+      askTendency: "wishful",
+      askTendencyPrompt: "CUSTOM ASK STYLE",
+    });
+
+    // 旧覆盖文件没有 askTendency 字段：继承内置 standard 的 autonomous。
+    await writeFile(path.join(presetsDir(dataDir), "standard.json"), JSON.stringify({
+      id: "standard", name: "Old override", identity: "You are custom.", basePrompt: "Custom baseline.",
+    }));
+    expect(await getPreset(dataDir, "standard")).toMatchObject({ askTendency: "autonomous" });
+
+    await expect(saveUserPreset(dataDir, {
+      ...standard,
+      askTendency: "frequent",
+      askTendencyPrompt: "x".repeat(4001),
+    })).rejects.toThrow(/askTendencyPrompt exceeds 4000 characters/);
   });
 });

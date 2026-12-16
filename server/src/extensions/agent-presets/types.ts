@@ -12,6 +12,8 @@ export interface PresetAlias {
 }
 
 export type PresetCategory = "standard" | "minimal" | "mimicry" | "custom";
+export const ASK_TENDENCIES = ["frequent", "user-first", "autonomous", "wishful"] as const;
+export type AskTendency = (typeof ASK_TENDENCIES)[number];
 
 export interface AgentPreset {
   id: string;
@@ -34,6 +36,10 @@ export interface AgentPreset {
   projectContext?: "first-turn" | "paths" | "content" | "none";
   /** 是否允许扩展/MCP 工具进入工具表；精简模式默认 false，经典/拟态默认 true。 */
   externalTools?: boolean;
+  /** 询问倾向（仅 promptStyle=standard 生效）：frequent=能问就问、user-first=用户优先、autonomous=自主操作（默认）、wishful=许愿式编程。 */
+  askTendency?: AskTendency;
+  /** 自定义倾向风格段（仅 promptStyle=standard 生效）；只替换风格段，通用约束仍由核心追加。 */
+  askTendencyPrompt?: string;
   aliases: PresetAlias[];
   /** 逐工具描述覆盖（不改名也能改描述），键为内置工具名。 */
   toolDescriptions?: Record<string, string>;

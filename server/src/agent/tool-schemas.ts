@@ -210,7 +210,9 @@ export const ASK_USER_PROMPT_SECTION = [
 export const EXIT_PLAN_MODE_TOOL: ProviderTool = {
   name: "exit_plan_mode",
   description:
-    "Submit the finished implementation plan for user approval and exit plan mode. Call exactly once when the plan is complete. " +
+    "Submit the finished implementation plan for user approval and exit plan mode. Call exactly once when the plan is complete, as the only and final tool call in that response. " +
+    "The plan must be decision-complete (goal and success criteria, grouped changes, API/schema/data-flow changes, edge cases, tests, acceptance criteria, assumptions). " +
+    "Do not paste the plan as a plain reply or ask whether to proceed via prose/ask_user; a conversational agreement does not approve the plan. " +
     "The user may approve it, approve an edited version, or reject it with feedback; the tool result carries the decision. " +
     "Do not call any write tool before the plan is approved.",
   inputSchema: {

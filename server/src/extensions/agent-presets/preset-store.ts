@@ -1,7 +1,7 @@
 import { mkdir, readdir, readFile, unlink } from "node:fs/promises";
 import path from "node:path";
 import { writeUtf8Atomically } from "../../atomic-file.js";
-import type { AgentPreset, PresetAlias } from "./types.js";
+import { ASK_TENDENCIES, type AgentPreset, type PresetAlias } from "./types.js";
 import { PRESET_TOOL_NAMES } from "./tool-catalog.js";
 
 /** 预设 id 只接受文件名安全字符（一个文件一个预设，id 即文件名）。 */
@@ -85,6 +85,10 @@ function parsePreset(raw: unknown, fallbackId: string): AgentPreset | undefined 
   const projectContext = record.projectContext === "first-turn" || record.projectContext === "paths" || record.projectContext === "content" || record.projectContext === "none"
     ? record.projectContext
     : undefined;
+  const askTendency = typeof record.askTendency === "string" && (ASK_TENDENCIES as readonly string[]).includes(record.askTendency)
+    ? record.askTendency as AgentPreset["askTendency"]
+    : undefined;
+  const askTendencyPrompt = optionalPrompt(record.askTendencyPrompt);
   const allowedBuiltIns = optionalStrings(record.allowedBuiltIns);
   const toolDescriptions = stringRecord(record.toolDescriptions);
   const preset: AgentPreset = {
@@ -100,6 +104,8 @@ function parsePreset(raw: unknown, fallbackId: string): AgentPreset | undefined 
     ...(promptStyle ? { promptStyle } : {}),
     ...(projectContext ? { projectContext } : {}),
     ...(typeof record.externalTools === "boolean" ? { externalTools: record.externalTools } : {}),
+    ...(askTendency ? { askTendency } : {}),
+    ...(askTendencyPrompt ? { askTendencyPrompt } : {}),
     aliases: aliases.filter((alias): alias is PresetAlias => Boolean(alias)),
     ...(toolDescriptions ? { toolDescriptions } : {}),
     ...(Array.isArray(record.firstTurnOnlyTools) ? { firstTurnOnlyTools: strings(record.firstTurnOnlyTools) } : {}),
@@ -115,6 +121,9 @@ function parsePreset(raw: unknown, fallbackId: string): AgentPreset | undefined 
 
 /** 保存时严格校验工具名；加载旧文件时宽松（兼容旧预设形状）。 */
 function validatePresetTools(preset: AgentPreset): void {
+  if (preset.askTendencyPrompt !== undefined && preset.askTendencyPrompt.length > 4000) {
+    throw new Error("askTendencyPrompt exceeds 4000 characters");
+  }
   const allowed = new Set<string>(PRESET_TOOL_NAMES);
   // spawn_task 是 subagent 的旧名，保存时拒绝新写。
   const bad = (name: string, field: string): void => {

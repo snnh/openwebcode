@@ -188,6 +188,9 @@ export interface PromptHookResult {
   basePromptOverride?: string;
   productSections?: string[];
   prependSections?: string[];
+  /** 标准风格专属：询问倾向与可选的自定义倾向风格段。 */
+  askTendency?: "frequent" | "user-first" | "autonomous" | "wishful";
+  askTendencyPrompt?: string;
 }
 
 export interface HostRequest {
