@@ -11,6 +11,7 @@ import type { ExecRequest } from "../core-client.js";
 import { loadPromptOverride, loadScopedPromptOverride, writeGlobalPromptOverride, writeProjectPromptOverride, type PromptOverrideWriteBody } from "../agent/prompts/prompt-overrides.js";
 import { INIT_COMMAND_PROMPT } from "../agent/prompts/init-prompt.js";
 import { PI_BASE_SYSTEM_PROMPT, PI_PROMPT_VERSION } from "../agent/prompts/pi-base.js";
+import { BUILTIN_PRESETS } from "../extensions/agent-presets/builtin-presets.js";
 import { COMPACT_OVERVIEW_SYSTEM, COMPACT_TOOLCALLS_SYSTEM } from "../context/compactor.js";
 import { applyCacheSavings } from "../usage-log.js";
 import type { RouteContext } from "./route-context.js";
@@ -25,8 +26,11 @@ export function registerMiscRoutes(app: FastifyInstance, ctx: RouteContext): voi
     // 内存 cwd 集（SessionStore 维护，create/delete/import 同步），不再每次全量 list()
     return sessions.hasSessionCwd(cwd);
   };
+  const standardPreset = BUILTIN_PRESETS.find((preset) => preset.id === "standard");
   const promptView = (override: Awaited<ReturnType<typeof loadPromptOverride>>) => ({
     builtinBase: PI_BASE_SYSTEM_PROMPT,
+    standardBase: standardPreset?.basePrompt ?? "",
+    standardIdentity: standardPreset?.identity ?? "",
     builtinInitPrompt: INIT_COMMAND_PROMPT,
     builtinCompactOverviewPrompt: COMPACT_OVERVIEW_SYSTEM,
     builtinCompactToolcallsPrompt: COMPACT_TOOLCALLS_SYSTEM,

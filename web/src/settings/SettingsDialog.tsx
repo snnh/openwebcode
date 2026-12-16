@@ -67,7 +67,7 @@ const SETTINGS_GROUPS: Array<{ id: string; zh: string; en: string; tabs: Setting
       { id: "context", zh: "上下文", en: "Context", descriptionZh: "自动压缩水位与 agent 运行参数", descriptionEn: "Auto-compaction threshold and agent runtime limits", icon: "compress" },
       { id: "web", zh: "联网服务", en: "Web services", descriptionZh: "联网搜索与抓取服务商配置", descriptionEn: "Web search and fetch provider profiles", icon: "search" },
       { id: "pricing", zh: "模型定价", en: "Pricing", descriptionZh: "管理 token 价格、计费币种与汇率", descriptionEn: "Manage token prices, billing currencies, and exchange rates", icon: "chart" },
-      { id: "prompt", zh: "提示词", en: "Prompt", descriptionZh: "覆盖系统提示词基线与追加自定义指令", descriptionEn: "Override the system prompt baseline and append custom instructions", icon: "wrench" },
+      { id: "prompt", zh: "提示词", en: "Prompt", descriptionZh: "查看生效顺序，配置提示词覆盖与追加指令", descriptionEn: "Review precedence and configure prompt overrides and custom instructions", icon: "wrench" },
     ],
   },
   {
@@ -393,7 +393,7 @@ export function SettingsDialog(): ReactElement | null {
           )}
           {activeTab === "prompt" && (
             <section>
-              <PromptSection {...(currentSession.data?.cwd ? { sessionCwd: currentSession.data.cwd } : {})} onDirtyChange={reportDirty} />
+              <PromptSection {...(currentSession.data?.cwd ? { sessionCwd: currentSession.data.cwd } : {})} onDirtyChange={reportDirty} onOpenAgentPresets={() => selectTab("agentPresets")} />
             </section>
           )}
           {activeTab === "notifications" && (

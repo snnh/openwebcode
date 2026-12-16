@@ -314,6 +314,9 @@ export interface ServerMetrics {
 
 export interface PromptOverrideView {
   builtinBase: string;
+  /** 内置标准预设的身份行与基线（默认预设；可被用户预设覆盖）。 */
+  standardIdentity?: string;
+  standardBase?: string;
   /** 服务端始终返回；声明为可选以兼容旧的测试桩 */
   builtinInitPrompt?: string;
   builtinCompactOverviewPrompt?: string;

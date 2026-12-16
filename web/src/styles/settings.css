@@ -354,6 +354,18 @@
 .prompt-section .notice { margin: 0; font-size: var(--text-s); color: var(--accent); }
 .prompt-section .error { margin: 0; font-size: var(--text-s); color: var(--danger); }
 .prompt-section .dialog-actions { justify-content: flex-start; }
+.prompt-section .settings-card-body { display: flex; flex-direction: column; gap: 10px; }
+.prompt-scope-bar { display: flex; flex-direction: column; gap: 6px; }
+.prompt-scope-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.prompt-precedence { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.prompt-precedence li { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-s); background: var(--surface-subtle); font-size: var(--text-xs); line-height: var(--lh-normal); }
+.prompt-precedence b { color: var(--text); font-weight: var(--fw-600); }
+.prompt-precedence span { color: var(--text-3); }
+.prompt-note { margin: 0; padding: 8px 10px; border-left: 2px solid var(--accent); color: var(--text-2); font-size: var(--text-xs); line-height: var(--lh-normal); }
+.prompt-preset-link { display: flex; justify-content: flex-start; }
+.prompt-save-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.prompt-save-row .dialog-actions { align-items: center; }
+.prompt-dirty { color: var(--amber); font-size: var(--text-xs); }
 .server-settings-group { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
 .server-settings-group h4 {
   margin: 0;
