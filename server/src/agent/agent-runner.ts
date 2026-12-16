@@ -44,6 +44,7 @@ import {
 } from "./sub-agent.js";
 import {
   bashTool,
+  ASK_USER_PROMPT_SECTION,
   ASK_USER_TOOL,
   CODE_SEARCH_TOOL,
   CRON_CREATE_TOOL,
@@ -103,7 +104,7 @@ import { PersistentShellManager, PersistentShellUnavailableError } from "./persi
 import { coreExecShell, resolveShell, type ResolvedShell } from "./shell-detect.js";
 import { wrapCommandWithSessionEnv } from "./session-env.js";
 import type { QueueItem } from "./message-queue.js";
-import type { InteractionKind, InteractionRequest } from "./interaction-coordinator.js";
+import type { InteractionKind, InteractionQuestion, InteractionRequest } from "./interaction-coordinator.js";
 import { RunControl } from "./run-control.js";
 import { MemorySectionBuilder } from "./memory-section.js";
 export { SteeringError } from "./run-control.js";
@@ -607,32 +608,55 @@ function builtInTools(options: {
 
 /** ask_user 校验后的单题规格（options 已确认 2-4 项、label 非空）。 */
 interface AskUserQuestionSpec {
+  id: string;
   question: string;
   header?: string;
   type: InteractionKind;
   options?: Array<{ label: string; description?: string }>;
 }
 
-/** ask_user 输入校验：1-4 题；select 类型必须 2-4 个非空 label 选项；confirm/text 不得携带 options（拒绝而非忽略，避免歧义）。 */
+const ASK_USER_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
+const MAX_ASK_QUESTION = 2000;
+const MAX_ASK_HEADER = 80;
+const MAX_ASK_LABEL = 200;
+const MAX_ASK_DESCRIPTION = 1000;
+
+/** ask_user 输入校验：1-4 题；id 可选（缺省生成 q1..q4 并保证唯一）；select 类型必须 2-4 个非空 label 选项；confirm/text 不得携带 options。 */
 function parseAskUserQuestions(input: Record<string, unknown>): AskUserQuestionSpec[] {
   const raw = input.questions;
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > 4) throw new Error("ask_user requires 1-4 questions");
+  const usedIds = new Set<string>();
   return raw.map((entry, index) => {
     const at = `questions[${index}]`;
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error(`ask_user ${at} must be an object`);
     const record = entry as Record<string, unknown>;
     const question = typeof record.question === "string" ? record.question.trim() : "";
     if (!question) throw new Error(`ask_user ${at} requires a non-empty question`);
+    if (question.length > MAX_ASK_QUESTION) throw new Error(`ask_user ${at} question exceeds ${MAX_ASK_QUESTION} characters`);
     const type = record.type;
     if (type !== "confirm" && type !== "single_select" && type !== "multi_select" && type !== "text") {
       throw new Error(`ask_user ${at} type must be confirm|single_select|multi_select|text`);
     }
+    if (record.id !== undefined && typeof record.id !== "string") throw new Error(`ask_user ${at} id must be a string`);
+    let id: string;
+    if (typeof record.id === "string") {
+      id = record.id.trim();
+      if (!ASK_USER_ID.test(id)) throw new Error(`ask_user ${at} id is invalid`);
+      if (usedIds.has(id)) throw new Error(`ask_user duplicate question id: ${id}`);
+    } else {
+      let sequence = index + 1;
+      while (usedIds.has(`q${sequence}`)) sequence += 1;
+      id = `q${sequence}`;
+    }
+    usedIds.add(id);
     if (record.header !== undefined && typeof record.header !== "string") throw new Error(`ask_user ${at} header must be a string`);
-    const header = record.header === undefined ? {} : { header: record.header as string };
+    const headerText = typeof record.header === "string" ? record.header.trim() : "";
+    if (headerText.length > MAX_ASK_HEADER) throw new Error(`ask_user ${at} header exceeds ${MAX_ASK_HEADER} characters`);
+    const header = headerText ? { header: headerText } : {};
     const select = type === "single_select" || type === "multi_select";
     if (!select) {
       if (record.options !== undefined) throw new Error(`ask_user ${at} of type ${type} must not carry options`);
-      return { question, type, ...header };
+      return { id, question, type, ...header };
     }
     if (!Array.isArray(record.options) || record.options.length < 2 || record.options.length > 4) {
       throw new Error(`ask_user ${at} of type ${type} requires 2-4 options`);
@@ -642,32 +666,74 @@ function parseAskUserQuestions(input: Record<string, unknown>): AskUserQuestionS
       const recordOption = option as Record<string, unknown>;
       const label = typeof recordOption.label === "string" ? recordOption.label.trim() : "";
       if (!label) throw new Error(`ask_user ${at} options[${optionIndex}] requires a non-empty label`);
+      if (label.length > MAX_ASK_LABEL) throw new Error(`ask_user ${at} options[${optionIndex}] label exceeds ${MAX_ASK_LABEL} characters`);
       if (recordOption.description !== undefined && typeof recordOption.description !== "string") throw new Error(`ask_user ${at} options[${optionIndex}] description must be a string`);
-      return recordOption.description === undefined ? { label } : { label, description: recordOption.description as string };
+      const description = typeof recordOption.description === "string" ? recordOption.description.trim() : "";
+      if (description.length > MAX_ASK_DESCRIPTION) throw new Error(`ask_user ${at} options[${optionIndex}] description exceeds ${MAX_ASK_DESCRIPTION} characters`);
+      return description ? { label, description } : { label };
     });
-    return { question, type, ...header, options };
+    return { id, question, type, ...header, options };
   });
 }
 
-/** 交互原始回答 → 工具结果：confirm 布尔；select 为选中项 label 数组（web 提交 opt-<index> id 或 other:<自定义文本>，REST 直提 label 亦可）；text 字符串。 */
-function normalizeAskUserAnswer(spec: AskUserQuestionSpec, answer: unknown): unknown {
-  if (spec.type === "confirm") return answer === true;
-  if (spec.type === "text") return typeof answer === "string" ? answer : "";
-  const ids = Array.isArray(answer) ? answer : typeof answer === "string" ? [answer] : [];
+/** 跳过哨兵：用户显式跳过问题（非取消、非授权）。 */
+function isSkipAnswer(answer: unknown): boolean {
+  return Boolean(answer && typeof answer === "object" && !Array.isArray(answer) && (answer as Record<string, unknown>).skipped === true);
+}
+
+interface AskUserResult {
+  id: string;
+  question: string;
+  type: InteractionKind;
+  skipped?: true;
+  answer?: unknown;
+  selected?: string[];
+  custom?: string;
+}
+
+/** 交互原始回答 → 结构化工具结果：confirm 布尔；select 为选中项 label 数组（同时保留 answer 兼容）；text 字符串；跳过只带 skipped。 */
+function normalizeAskUserAnswer(spec: AskUserQuestionSpec, raw: unknown): AskUserResult {
+  const base = { id: spec.id, question: spec.question, type: spec.type };
+  if (isSkipAnswer(raw)) return { ...base, skipped: true };
+  if (spec.type === "confirm") return { ...base, answer: raw === true };
+  if (spec.type === "text") return { ...base, answer: typeof raw === "string" ? raw : "" };
+  const ids = Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : [];
   const labels: string[] = [];
+  const customs: string[] = [];
   for (const id of ids) {
     if (typeof id !== "string") continue;
-    // 「其他」选项回答：other:<自定义文本> → 剥离前缀返回纯文本；空文本丢弃
+    // 「其他」选项回答：other:<自定义文本> → 剥离前缀；空文本丢弃
     if (id.startsWith("other:")) {
       const custom = id.slice("other:".length);
-      if (custom) labels.push(custom);
+      if (custom) {
+        labels.push(custom);
+        customs.push(custom);
+      }
       continue;
     }
     const match = /^opt-(\d+)$/.exec(id);
     const option = match ? spec.options?.[Number(match[1])] : undefined;
     labels.push(option ? option.label : id);
   }
-  return labels;
+  return {
+    ...base,
+    answer: labels,
+    selected: labels,
+    ...(customs.length > 0 ? { custom: customs.join("\n") } : {}),
+  };
+}
+
+/** 从单题/批量回答载荷中取出当前题目的原始回答。 */
+function askUserAnswerFor(specs: readonly AskUserQuestionSpec[], answer: unknown, spec: AskUserQuestionSpec): unknown {
+  if (isSkipAnswer(answer)) return answer;
+  if (specs.length === 1) return answer;
+  if (!answer || typeof answer !== "object" || Array.isArray(answer)) return undefined;
+  const record = answer as Record<string, unknown>;
+  const nested = record.answers;
+  if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+    return (nested as Record<string, unknown>)[spec.id];
+  }
+  return record[spec.id];
 }
 
 /** exit_plan_mode 交互回答 → 决定：approve（按原文执行）/ edit（按用户改后文本执行）/ reject（附意见保持 plan 模式）。 */
@@ -1910,6 +1976,7 @@ export class AgentRunner {
         const baseProductSections = [
           workDisciplineSection(availableToolNames),
           communicationSection(this.defaultLanguage),
+          availableToolNames.has("ask_user") ? ASK_USER_PROMPT_SECTION : "",
           timelineToolsActive ? TIMELINE_PROMPT_SECTION : "",
           availableToolNames.has("spawn_swarm")
             ? "## Parallel exploration\nspawn_swarm is enabled: when a task fans out into many independent subtasks of the same kind, launch them in one spawn_swarm call instead of serial subagent calls. " +
@@ -3189,7 +3256,7 @@ export class AgentRunner {
   }
 
   async listInteractions(sessionId: string): Promise<InteractionRequest[]> { return this.runControl.listInteractions(sessionId); }
-  async createInteraction(sessionId: string, input: { runId: string; toolCallId?: string; kind: InteractionKind; title: string; prompt: string; options?: Array<{ id: string; label: string; description?: string }> }): Promise<InteractionRequest> {
+  async createInteraction(sessionId: string, input: { runId: string; toolCallId?: string; kind: InteractionKind; title: string; prompt: string; options?: Array<{ id: string; label: string; description?: string }>; allowOther?: boolean; questions?: InteractionQuestion[] }): Promise<InteractionRequest> {
     return this.runControl.createInteraction(sessionId, input);
   }
   async respondInteraction(sessionId: string, id: string, answer: unknown): Promise<InteractionRequest | undefined> {
@@ -4206,33 +4273,58 @@ export class AgentRunner {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
       void this.state(sessionId, "tool_running");
       try {
-        const questions = parseAskUserQuestions(input);
+        const specs = parseAskUserQuestions(input);
         const runId = this.runs.get(sessionId)?.id ?? "";
-        const results: Array<{ question: string; type: InteractionKind; answer: unknown }> = [];
-        for (const spec of questions) {
-          // 逐题串行发问：每题经 InteractionCoordinator 落盘 + interaction.requested 事件，REST respond 恢复
-          const interaction = await this.createInteraction(sessionId, {
-            runId,
-            toolCallId,
+        const batch = specs.length > 1;
+        const optionsOf = (spec: AskUserQuestionSpec): Array<{ id: string; label: string; description?: string }> | undefined =>
+          spec.options?.map((option, index) => ({
+            id: `opt-${index}`,
+            label: option.label,
+            ...(option.description === undefined ? {} : { description: option.description }),
+          }));
+        const first = specs[0]!;
+        const firstOptions = optionsOf(first);
+        const questions: InteractionQuestion[] = specs.map((spec) => {
+          const options = optionsOf(spec);
+          const select = spec.type === "single_select" || spec.type === "multi_select";
+          return {
+            id: spec.id,
+            ...(spec.header ? { header: spec.header } : {}),
+            question: spec.question,
             kind: spec.type,
-            title: spec.header ?? spec.question,
-            prompt: spec.question,
-            ...(spec.options
-              ? { options: spec.options.map((option, index) => ({ id: `opt-${index}`, label: option.label, ...(option.description === undefined ? {} : { description: option.description }) })) }
-              : {}),
-            // 选择题自动附加「其他」选项：UI 渲染「其他」+ 自定义文本输入框，回答以 other:<文本> 表示
-            ...(spec.type === "single_select" || spec.type === "multi_select" ? { allowOther: true } : {}),
-          });
-          void this.state(sessionId, "waiting_permission");
-          const outcome = await this.runControl.waitForInteractionAnswer(sessionId, interaction.id, signal);
-          void this.state(sessionId, "tool_running");
-          if (outcome.cancelled) {
-            this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId, result: { cancelled: true } } });
-            return { type: "tool_result", toolCallId, content: JSON.stringify({ cancelled: true }), isError: false };
-          }
-          results.push({ question: spec.question, type: spec.type, answer: normalizeAskUserAnswer(spec, outcome.answer) });
+            ...(options ? { options } : {}),
+            ...(select ? { allowOther: true } : {}),
+          };
+        });
+        const interaction = await this.createInteraction(sessionId, {
+          runId,
+          toolCallId,
+          kind: first.type,
+          title: batch ? `${specs.length} questions` : (first.header ?? first.question),
+          prompt: batch ? specs.map((spec) => spec.question).join("\n") : first.question,
+          ...(batch
+            ? { questions }
+            : {
+              ...(firstOptions ? { options: firstOptions } : {}),
+              // 选择题自动附加「其他」选项：UI 渲染「其他」+ 自定义文本输入框，回答以 other:<文本> 表示
+              ...(first.type === "single_select" || first.type === "multi_select" ? { allowOther: true } : {}),
+            }),
+        });
+        void this.state(sessionId, "waiting_permission");
+        const outcome = await this.runControl.waitForInteractionAnswer(sessionId, interaction.id, signal);
+        void this.state(sessionId, "tool_running");
+        if (outcome.cancelled) {
+          this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId, result: { cancelled: true } } });
+          return { type: "tool_result", toolCallId, content: JSON.stringify({ cancelled: true }), isError: false };
         }
-        this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId, result: { answered: results.length } } });
+        const results = specs.map((spec) => normalizeAskUserAnswer(spec, askUserAnswerFor(specs, outcome.answer, spec)));
+        const skipped = results.filter((item) => item.skipped === true).length;
+        this.events.publish({
+          source: "agent",
+          type: "tool.end",
+          sessionId,
+          payload: { toolCallId, result: { answered: results.length - skipped, skipped, total: results.length } },
+        });
         return { type: "tool_result", toolCallId, content: JSON.stringify(results), isError: false };
       } catch (error) {
         const content = errorMessage(error);

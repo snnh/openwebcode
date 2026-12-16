@@ -351,6 +351,7 @@ Rules: be brief; keep file paths, command names and error strings verbatim; neve
               items: {
                 type: "object",
                 properties: {
+                  id: { type: "string", description: "Optional stable question id; generated when omitted and echoed in the result." },
                   question: { type: "string", description: "The question to ask; must be unique across the call." },
                   header: { type: "string", description: "Short label shown on the question card." },
                   type: { type: "string", enum: ["confirm", "single_select", "multi_select", "text"] },
@@ -732,6 +733,7 @@ Popular sections usually written in \`AGENTS.md\`:
               items: {
                 type: "object",
                 properties: {
+                  id: { type: "string", description: "Optional stable question id; generated when omitted and echoed in the result." },
                   question: { type: "string", description: "The question to ask; must be unique across the call." },
                   header: { type: "string", description: "Short label shown on the question card." },
                   type: { type: "string", enum: ["confirm", "single_select", "multi_select", "text"] },
@@ -954,6 +956,7 @@ Keep it small: short bullets only; file paths, commands and error text verbatim;
               items: {
                 type: "object",
                 properties: {
+                  id: { type: "string", description: "Optional stable question id; generated when omitted and echoed in the result." },
                   question: { type: "string", description: "The question to ask." },
                   header: { type: "string", description: "Short label shown on the question card." },
                   type: { type: "string", enum: ["confirm", "single_select", "multi_select", "text"] },
@@ -1431,6 +1434,7 @@ Be concise, structured, and focused on helping the next LLM seamlessly continue 
               items: {
                 type: "object",
                 properties: {
+                  id: { type: "string", description: "Optional stable question id; generated when omitted and echoed in the result." },
                   question: { type: "string", description: "The question to ask." },
                   header: { type: "string", description: "Short label shown on the question card." },
                   type: { type: "string", enum: ["confirm", "single_select", "multi_select", "text"] },

@@ -153,11 +153,12 @@ export const TEST_RUNNER_TOOL: ProviderTool = {
 export const ASK_USER_TOOL: ProviderTool = {
   name: "ask_user",
   description:
-    "Ask the user structured questions mid-run and wait for the answers. Use when a decision or missing detail " +
-    "materially changes the work. 1-4 questions, asked sequentially; select types require 2-4 options. " +
-    "single_select/multi_select questions automatically gain an extra \"其他\" (Other) option with a free-text input: " +
-    "if the user picks it, the typed text is returned as that question's answer. " +
-    "The tool result carries each question and the user's answer.",
+    "Ask the user 1-4 structured questions mid-run and wait for the answers. Use when a decision or missing detail " +
+    "materially changes the work and cannot be discovered from the code or context; ask in one call instead of repeating " +
+    "the question in prose. For choice questions, list your recommended option first and append \"(Recommended)\" to its " +
+    "label, and explain trade-offs in option descriptions. Select questions require 2-4 distinct options and automatically " +
+    "gain an extra \"其他\" (Other) free-text option. Users may skip a question: a skipped answer is not approval or consent. " +
+    "The tool result lists each question's id, type, normalized answer/selected labels, and skipped flag.",
   inputSchema: {
     type: "object",
     properties: {
@@ -168,9 +169,10 @@ export const ASK_USER_TOOL: ProviderTool = {
         items: {
           type: "object",
           properties: {
-            question: { type: "string" },
-            header: { type: "string", description: "Short label shown on the question card." },
-            type: { type: "string", enum: ["confirm", "single_select", "multi_select", "text"] },
+            id: { type: "string", description: "Optional stable question id (1-80 characters: letters, digits, '.', '_', ':', '-'; unique within this call); generated when omitted and echoed in the result." },
+            question: { type: "string", description: "The question to ask, at most 2000 characters." },
+            header: { type: "string", description: "Short label shown on the question card, at most 80 characters." },
+            type: { type: "string", enum: ["confirm", "single_select", "multi_select", "text"], description: "confirm = yes/no; single_select/multi_select require 2-4 options; text = free text." },
             options: {
               type: "array",
               minItems: 2,
@@ -178,8 +180,8 @@ export const ASK_USER_TOOL: ProviderTool = {
               items: {
                 type: "object",
                 properties: {
-                  label: { type: "string" },
-                  description: { type: "string" },
+                  label: { type: "string", description: "Option label, at most 200 characters; put \"(Recommended)\" on the recommended choice." },
+                  description: { type: "string", description: "Optional trade-off explanation, at most 1000 characters." },
                 },
                 required: ["label"],
                 additionalProperties: false,
@@ -195,6 +197,14 @@ export const ASK_USER_TOOL: ProviderTool = {
     additionalProperties: false,
   },
 };
+
+/** ask_user 工具可用时的共享提问规范（产品段，不改标准预设静态 basePrompt）。 */
+export const ASK_USER_PROMPT_SECTION = [
+  "## Asking the user",
+  "Use ask_user when a decision or missing detail materially changes the work and cannot be discovered from the repository or context. Ask all needed questions in one call instead of repeating the question in prose.",
+  "For choice questions, put your recommended option first and append \"(Recommended)\" to its label; explain trade-offs in option descriptions. Select questions require 2-4 distinct options and automatically include an \"Other\" free-text choice.",
+  "A skipped answer is not approval or consent: continue without treating it as a yes. Do not repeatedly ask the same skipped question.",
+].join("\n");
 
 /** plan 模式专属：提交完整实施计划请求用户批准（仅主 agent、仅 plan 模式下发；子代理不可见）。 */
 export const EXIT_PLAN_MODE_TOOL: ProviderTool = {

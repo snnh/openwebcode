@@ -6,11 +6,22 @@ import { serializeByKey } from "../sessions/store-utils.js";
 
 export type InteractionKind = "confirm" | "single_select" | "multi_select" | "text" | "plan_approval";
 type InteractionStatus = "pending" | "answered" | "cancelled";
+/** 批量 ask_user 的单个问题（问题 id 与工具结果中的 id 对应）。 */
+export interface InteractionQuestion {
+  id: string;
+  header?: string;
+  question: string;
+  kind: InteractionKind;
+  options?: Array<{ id: string; label: string; description?: string }>;
+  allowOther?: boolean;
+}
 export interface InteractionRequest {
   id: string; sessionId: string; runId: string; toolCallId?: string; kind: InteractionKind;
   title: string; prompt: string; options?: Array<{ id: string; label: string; description?: string }>;
   /** 选择题（single_select/multi_select）附加「其他」选项：UI 渲染「其他」+ 自定义文本输入框，回答以 other:<文本> 表示。 */
   allowOther?: boolean;
+  /** 一次 ask_user 的 1-4 个问题；多题时 UI 渲染批量卡，回答为 { answers: { [id]: ... } } 或 { skipped: true }。 */
+  questions?: InteractionQuestion[];
   status: InteractionStatus; createdAt: string; answer?: unknown; answeredAt?: string;
 }
 interface Document { version: 1; items: InteractionRequest[]; }

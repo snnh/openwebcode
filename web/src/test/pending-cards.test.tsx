@@ -123,3 +123,100 @@ describe("待回答区必须包在 ChatActions Provider 内（白屏回归）", 
     view.unmount();
   });
 });
+
+describe("ask_user 交互卡体验增强", () => {
+  it("选项说明独立展示并高亮推荐项；跳过提交显式跳过哨兵；confirm 的「否」与「跳过」语义分离", () => {
+    const onRespond = vi.fn();
+    const withDescription = interaction({
+      options: [
+        { id: "a", label: "A 方案 (Recommended)", description: "改动最小，风险低" },
+        { id: "b", label: "B 方案", description: "收益更高，但改动较大" },
+      ],
+    });
+    const view = render(<InteractionCard item={withDescription} onRespond={onRespond} collapsed={false} onToggleCollapse={() => undefined} />);
+    expect(screen.getByText("改动最小，风险低")).toBeInTheDocument();
+    expect(screen.getByText("收益更高，但改动较大")).toBeInTheDocument();
+    expect(screen.getByLabelText(/A 方案/).closest("label")).toHaveClass("recommended");
+    expect(screen.getByLabelText(/B 方案/).closest("label")).not.toHaveClass("recommended");
+    fireEvent.click(screen.getByRole("button", { name: "跳过" }));
+    expect(onRespond).toHaveBeenCalledWith({ skipped: true });
+    view.unmount();
+
+    const confirm = render(<InteractionCard item={interaction({ kind: "confirm", title: "继续吗", prompt: "是否继续执行？", options: undefined })} onRespond={onRespond} collapsed={false} onToggleCollapse={() => undefined} />);
+    expect(screen.getByRole("button", { name: "确认" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "否" }));
+    expect(onRespond).toHaveBeenLastCalledWith(false);
+    fireEvent.click(screen.getByRole("button", { name: "跳过" }));
+    expect(onRespond).toHaveBeenLastCalledWith({ skipped: true });
+    confirm.unmount();
+  });
+
+  it("批量问题一次渲染并提交 answers 映射，带题号与分组标题；可整体跳过", () => {
+    const onRespond = vi.fn();
+    const batch = interaction({
+      id: "batch-1",
+      kind: "single_select",
+      title: "2 questions",
+      prompt: "执行顺序？\n发布方式？",
+      options: undefined,
+      questions: [
+        { id: "q-order", header: "执行顺序", question: "执行顺序？", kind: "single_select", options: [{ id: "opt-0", label: "先易后难" }, { id: "opt-1", label: "先难后易" }], allowOther: true },
+        { id: "q-note", header: "发布方式", question: "发布方式？", kind: "text" },
+      ],
+    });
+    const view = render(<InteractionCard item={batch} onRespond={onRespond} collapsed={false} onToggleCollapse={() => undefined} />);
+    expect(screen.getByText("1/2")).toBeInTheDocument();
+    expect(screen.getByText("执行顺序")).toBeInTheDocument();
+    expect(screen.getByRole("group", { name: "发布方式" })).toBeInTheDocument();
+    const submit = screen.getByRole("button", { name: "提交回答" });
+    expect(submit).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(/先易后难/));
+    fireEvent.change(screen.getByLabelText("发布方式？"), { target: { value: "灰度发布" } });
+    expect(submit).not.toBeDisabled();
+    fireEvent.click(submit);
+    expect(onRespond).toHaveBeenCalledWith({ answers: { "q-order": "opt-0", "q-note": "灰度发布" } });
+    fireEvent.click(screen.getByRole("button", { name: "跳过" }));
+    expect(onRespond).toHaveBeenLastCalledWith({ skipped: true });
+    view.unmount();
+  });
+
+  it("多选「其他」输入自动勾选；提交失败显示错误并保留答案与可重试状态", async () => {
+    const onRespond = vi.fn()
+      .mockRejectedValueOnce(new Error("网络失败"))
+      .mockResolvedValueOnce(undefined);
+    const multi = interaction({
+      kind: "multi_select",
+      title: "选项目",
+      prompt: "要保留哪些？",
+      allowOther: true,
+      options: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
+    });
+    render(<InteractionCard item={multi} onRespond={onRespond} collapsed={false} onToggleCollapse={() => undefined} />);
+    fireEvent.change(screen.getByLabelText("其他回答"), { target: { value: "自定义项" } });
+    fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
+    expect(onRespond).toHaveBeenCalledWith(["other:自定义项"]);
+    expect(await screen.findByRole("alert")).toHaveTextContent("网络失败");
+    expect(screen.getByLabelText("其他回答")).toHaveValue("自定义项");
+    expect(screen.getByRole("button", { name: "提交回答" })).not.toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "提交回答" }));
+    expect(onRespond).toHaveBeenCalledTimes(2);
+  });
+
+  it("键盘：输入控件上 Enter（文本域 Ctrl/Cmd+Enter）提交，纯文本域 Enter 不误提交", () => {
+    const onRespond = vi.fn();
+    const view = render(<InteractionCard item={interaction()} onRespond={onRespond} collapsed={false} onToggleCollapse={() => undefined} />);
+    fireEvent.click(screen.getByLabelText(/A 按上表易→难/));
+    fireEvent.keyDown(screen.getByLabelText(/A 按上表易→难/), { key: "Enter" });
+    expect(onRespond).toHaveBeenCalledWith("a");
+    view.unmount();
+
+    const textOnRespond = vi.fn();
+    render(<InteractionCard item={interaction({ kind: "text", title: "说明", prompt: "补充说明", options: undefined })} onRespond={textOnRespond} collapsed={false} onToggleCollapse={() => undefined} />);
+    const textarea = screen.getByLabelText("回答");
+    fireEvent.change(textarea, { target: { value: "细节" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(textOnRespond).not.toHaveBeenCalled();
+    fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
+    expect(textOnRespond).toHaveBeenCalledWith("细节");
+  });
+});

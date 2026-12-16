@@ -540,6 +540,33 @@
 .interaction-card { --pending-card-bg: var(--surface-card); margin: 8px 22px; padding: 12px; border: 1px solid var(--accent); border-radius: var(--radius); background: var(--surface-card); max-width: min(100%, var(--content-max)); }
 .interaction-card p { margin: 6px 0; color: var(--text-2); }
 .interaction-card label { display: block; margin: 6px 0; }
+.interaction-options { display: flex; flex-direction: column; gap: 4px; }
+.interaction-confirm-options { display: flex; flex-wrap: wrap; gap: 6px; }
+/* 选项：单选/多选控件与「标签 + 独立说明行」横向对齐；推荐项按末尾 (Recommended) 约定轻高亮 */
+.interaction-card .interaction-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+}
+.interaction-card .interaction-option:hover { background: var(--surface-hover); }
+.interaction-card .interaction-option.recommended { border-color: var(--accent); background: var(--accent-soft); }
+.interaction-card .interaction-option input { flex: none; margin-top: 3px; }
+.interaction-option-content { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.interaction-option-label { color: var(--text); }
+.interaction-option.recommended .interaction-option-label { font-weight: var(--fw-600); }
+.interaction-option-description { color: var(--text-3); font-size: var(--text-2xs); line-height: var(--lh-normal); }
+.interaction-question + .interaction-question { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border-subtle); }
+.interaction-question-head { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; color: var(--text-3); font-size: var(--text-2xs); }
+.interaction-question-index { font-family: var(--font-mono); }
+.interaction-question-header { color: var(--text-2); font-weight: var(--fw-600); }
+.interaction-question-prompt { margin: 6px 0; }
+.interaction-error { margin: 6px 0 0; color: var(--danger); font-size: var(--text-xs); }
+.interaction-skip { color: var(--text-2); }
 /* 「其他」行：选项 + 紧跟的输入框同行布局（窄屏允许换行，输入框保底宽度） */
 .interaction-card .interaction-other { display: flex; align-items: center; gap: 8px; margin: 6px 0; flex-wrap: wrap; }
 .interaction-card .interaction-other label { margin: 0; white-space: nowrap; }

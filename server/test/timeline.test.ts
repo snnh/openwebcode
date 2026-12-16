@@ -319,3 +319,129 @@ describe("Timeline 讨论", () => {
     expect(view.annotations?.some((item) => item.id === replied.annotation.id && item.author === "agent")).toBe(true);
   });
 });
+
+
+describe("Timeline 调度与工具增强", () => {
+  it("有效优先级沿父链继承并驱动 pull 排序、总数与 next 状态", async () => {
+    const { store, sessionId } = await sessionStore();
+    const service = new TimelineService(store, undefined, () => ({ maxTasks: 50 }), () => true);
+    const treeId = await service.createTree(sessionId, "Priority plan");
+    await service.patchTasks(sessionId, treeId, [
+      { id: "group", title: "Group", priority: "P1" },
+      { id: "child-inherit", parent: "group", title: "Inherited" },
+      { id: "child-p0", parent: "group", title: "Urgent", priority: "P0" },
+      { id: "other-p2", title: "Later", priority: "P2" },
+      { id: "waiting", title: "Waiting", status: "paused", note: "hold for now" },
+    ]);
+    const pull = async (input: Record<string, unknown> = {}) => JSON.parse((await service.executeTool("timeline_pull", sessionId, input)).content) as {
+      tree: string | null; next: string; total: number; hasMore: boolean;
+      tasks: Array<{ id: string; priority: string | null; effectivePriority: string | null }>;
+      priorities: Array<{ priority: string; total: number }>; trees?: unknown; counts: Record<string, number>;
+    };
+    const first = await pull();
+    expect(first.next).toBe("work");
+    expect(first.total).toBe(3);
+    expect(first.tasks.map((item) => item.id)).toEqual(["child-p0", "child-inherit", "other-p2"]);
+    expect(first.tasks.find((item) => item.id === "child-inherit")).toMatchObject({ priority: null, effectivePriority: "P1" });
+    expect(first.tasks.find((item) => item.id === "child-p0")).toMatchObject({ priority: "P0", effectivePriority: "P0" });
+    expect(first.priorities.map((bucket) => bucket.priority)).toEqual(["P0", "P1", "P2"]);
+    const limited = await pull({ limit: 1 });
+    expect(limited.tasks).toHaveLength(1);
+    expect(limited.hasMore).toBe(true);
+
+    await service.patchTasks(sessionId, treeId, [
+      { id: "child-p0", status: "done", note: "done urgent" },
+      { id: "child-inherit", status: "done", note: "done inherited" },
+      { id: "other-p2", status: "done", note: "done later" },
+    ]);
+    const paused = await pull();
+    expect(paused.next).toBe("paused");
+    expect(paused.tasks).toEqual([]);
+
+    await service.patchTasks(sessionId, treeId, [{ id: "waiting", status: "blocked", note: "dependency missing" }]);
+    const blocked = await pull();
+    expect(blocked.next).toBe("recheck-blocked");
+    expect(blocked.tasks.map((item) => item.id)).toEqual(["waiting"]);
+
+    await service.patchTasks(sessionId, treeId, [{ id: "waiting", status: "done", note: "unblocked and done" }]);
+    const done = await pull();
+    expect(done.next).toBe("done");
+    expect(done.total).toBe(0);
+
+    await service.removeTree(sessionId, treeId);
+    const plan = await pull();
+    expect(plan).toMatchObject({ tree: null, next: "plan", total: 0, tasks: [] });
+    expect(plan.trees).toEqual([]);
+  });
+
+  it("timeline_read 支持 report/annotation 单读并返回有效优先级与开放评论数", async () => {
+    const { store, sessionId } = await sessionStore();
+    const complete = vi.fn(async () => ({ text: "# Report\n\nOk." }));
+    const service = new TimelineService(store, undefined, () => ({ maxTasks: 50 }), () => true, { configured: true, complete });
+    const treeId = await service.createTree(sessionId, "Read plan");
+    await service.patchTasks(sessionId, treeId, [
+      { id: "group", title: "Group", priority: "P1" },
+      { id: "leaf", parent: "group", title: "Leaf", status: "active", note: "working" },
+    ]);
+    const annotation = await service.annotate(sessionId, treeId, "leaf", "Please check edge cases");
+    const report = await service.generateReport(sessionId, treeId);
+
+    const parse = async (input: Record<string, unknown>) => JSON.parse((await service.executeTool("timeline_read", sessionId, input)).content) as {
+      report?: { id: string }; annotation?: { id: string; taskId: string | null }; task?: { id: string; effectivePriority: string | null; openAnnotations: number };
+      tree?: { leaves: Array<{ id: string; effectivePriority: string | null }> } | null;
+      tasks?: Array<{ id: string; effectivePriority: string | null; openAnnotations: number }>;
+      measures?: Array<{ effectivePriority: string | null }>;
+      total?: number;
+    };
+
+    const reportRead = await parse({ report: report.id });
+    expect(reportRead.report?.id).toBe(report.id);
+    expect(reportRead.tree?.leaves.find((item) => item.id === "leaf")?.effectivePriority).toBe("P1");
+
+    const annotationRead = await parse({ annotation: annotation.id });
+    expect(annotationRead.annotation?.id).toBe(annotation.id);
+    expect(annotationRead.task).toMatchObject({ id: "leaf", effectivePriority: "P1", openAnnotations: 1 });
+
+    const taskRead = await parse({ task: "leaf" });
+    expect(taskRead.tasks?.[0]).toMatchObject({ id: "leaf", effectivePriority: "P1", openAnnotations: 1 });
+    expect(taskRead.measures?.[0]?.effectivePriority).toBe("P1");
+
+    await expect(parse({ report: report.id, task: "leaf" })).rejects.toThrow(/cannot be combined/);
+    await expect(parse({ annotation: "missing" })).rejects.toThrow(/Unknown Timeline annotation/);
+  });
+
+  it("renderContext 按有效优先级输出开放叶子、评论读取指引与检查点提醒", async () => {
+    const { store, sessionId } = await sessionStore();
+    const service = new TimelineService(store, undefined, () => ({ maxTasks: 50 }), () => true);
+    const empty = await service.renderContext(sessionId, false);
+    expect(empty).toContain("timeline_pull");
+
+    const treeId = await service.createTree(sessionId, "Context plan");
+    await service.patchTasks(sessionId, treeId, [
+      { id: "group", title: "Group", priority: "P1" },
+      { id: "inherited", parent: "group", title: "Inherited work", status: "active", note: "running" },
+      { id: "urgent", title: "Urgent work", priority: "P0", status: "pending", note: "queued" },
+    ]);
+    const annotation = await service.annotate(sessionId, treeId, "inherited", "Check integration");
+    const context = await service.renderContext(sessionId, true);
+    expect(context.indexOf("Urgent work")).toBeLessThan(context.indexOf("Inherited work"));
+    expect(context).toContain("[P0]");
+    expect(context).toContain("[P1]");
+    expect(context).toContain(annotation.id);
+    expect(context).toContain("timeline_read annotation=");
+    expect(context).toContain("timeline_pull");
+  });
+
+  it("工具描述与 Timeline 提示词覆盖优先级、关闭前检查与委派回流", async () => {
+    const { TIMELINE_PROMPT_SECTION, TIMELINE_TOOLS } = await import("../src/agent/timeline-tools.js");
+    const byName = new Map(TIMELINE_TOOLS.map((tool) => [tool.name, tool.description]));
+    expect(byName.get("timeline_pull")).toContain("effective priority");
+    expect(byName.get("timeline_pull")).toContain("final answer");
+    expect(byName.get("timeline_read")).toContain("report/annotation");
+    expect(byName.get("timeline_tasks")).toContain("Atomically");
+    expect(TIMELINE_PROMPT_SECTION).toContain("timeline_pull");
+    expect(TIMELINE_PROMPT_SECTION).toContain("nearest ancestor");
+    expect(TIMELINE_PROMPT_SECTION).toContain("subagents");
+    expect(TIMELINE_PROMPT_SECTION).toContain("timeline_read annotation=<id>");
+  });
+});

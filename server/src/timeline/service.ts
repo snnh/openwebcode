@@ -3,9 +3,10 @@ import type { EventBus } from "../events/event-bus.js";
 import type { SessionStore } from "../sessions/session-store.js";
 import { serializeByKey } from "../sessions/store-utils.js";
 import { measureTree, treeMeasure } from "./progress.js";
-import { applyTaskPatches, parseTaskPatches } from "./tasks.js";
+import { applyTaskPatches, effectivePriorityMap, parseTaskPatches, priorityRank } from "./tasks.js";
 import {
   readTimelineConfig,
+  TIMELINE_PRIORITIES,
   TIMELINE_STATUSES,
   type TimelineConfig,
   type TimelineAnnotation,
@@ -241,9 +242,41 @@ function leafTasks(tree: TimelineTree): TimelineTask[] {
   return tree.tasks.filter((task) => task.status !== "retired" && !tree.tasks.some((child) => child.parent === task.id && child.status !== "retired"));
 }
 
-function taskSummary(task: TimelineTask): string {
+function taskSummary(task: TimelineTask, effectivePriority: TimelinePriority | null = task.priority): string {
   const status = task.status === "done" ? "done" : task.status;
-  return `- [${status}] ${task.title}${task.done[1] > 1 ? ` (${task.done[0]}/${task.done[1]})` : ""}${task.note ? ` — ${task.note}` : ""}`;
+  return `- [${status}]${effectivePriority ? ` [${effectivePriority}]` : ""} ${task.title}${task.done[1] > 1 ? ` (${task.done[0]}/${task.done[1]})` : ""}${task.note ? ` — ${task.note}` : ""}`;
+}
+
+function openAnnotationCounts(view: TimelineView, treeId: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const annotation of view.annotations ?? []) {
+    if (annotation.treeId !== treeId || annotation.author !== "user" || annotation.resolved || !annotation.taskId) continue;
+    counts.set(annotation.taskId, (counts.get(annotation.taskId) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function compareTaskPriority(
+  a: TimelineTask,
+  b: TimelineTask,
+  priorities: ReadonlyMap<string, TimelinePriority | null>,
+): number {
+  return priorityRank(priorities.get(a.id)) - priorityRank(priorities.get(b.id))
+    || Number(b.status === "active") - Number(a.status === "active")
+    || a.createdAt.localeCompare(b.createdAt)
+    || a.id.localeCompare(b.id);
+}
+
+function decorateTask(
+  task: TimelineTask,
+  priorities: ReadonlyMap<string, TimelinePriority | null>,
+  openAnnotations: ReadonlyMap<string, number>,
+): Record<string, unknown> {
+  return {
+    ...task,
+    effectivePriority: priorities.get(task.id) ?? null,
+    openAnnotations: openAnnotations.get(task.id) ?? 0,
+  };
 }
 
 function reportStats(tree: TimelineTree): TimelineReportStats {
@@ -261,14 +294,15 @@ function reportStats(tree: TimelineTree): TimelineReportStats {
 }
 
 function reportPrompt(tree: TimelineTree, stats: TimelineReportStats): string {
-  const priority = (task: TimelineTask): number => task.priority === "P0" ? 0 : task.priority === "P1" ? 1 : task.priority === "P2" ? 2 : task.priority === "P3" ? 3 : 4;
+  const priorities = effectivePriorityMap(tree.tasks);
   const tasks = [...tree.tasks]
     .filter((task) => task.status !== "retired")
-    .sort((a, b) => priority(a) - priority(b) || Number(b.status === "active") - Number(a.status === "active") || a.createdAt.localeCompare(b.createdAt))
+    .sort((a, b) => compareTaskPriority(a, b, priorities))
     .slice(0, 40)
     .map((task) => {
+      const effectivePriority = priorities.get(task.id) ?? null;
       const parts = [
-        `- [${task.status}] ${task.title}${task.priority ? ` (${task.priority})` : ""}${task.done[1] > 1 ? ` (${task.done[0]}/${task.done[1]})` : ""}`,
+        `- [${task.status}]${effectivePriority ? ` [${effectivePriority}]` : ""} ${task.title}${task.done[1] > 1 ? ` (${task.done[0]}/${task.done[1]})` : ""}`,
       ];
       if (task.note) parts.push(`  note: ${task.note}`);
       if (task.details) parts.push(`  details: ${task.details.slice(0, 700)}`);
@@ -560,6 +594,8 @@ export class TimelineService {
 
   private overview(view: TimelineView, tree: TimelineTree): Record<string, unknown> {
     const measure = treeMeasure(tree.tasks);
+    const priorities = effectivePriorityMap(tree.tasks);
+    const openAnnotations = openAnnotationCounts(view, tree.id);
     const leaves = tree.tasks.filter((task) => task.status !== "retired" && !tree.tasks.some((child) => child.parent === task.id && child.status !== "retired"));
     return {
       tree: tree.id,
@@ -576,9 +612,39 @@ export class TimelineService {
         weight: task.weight,
         note: task.note,
         priority: task.priority,
+        effectivePriority: priorities.get(task.id) ?? null,
+        openAnnotations: openAnnotations.get(task.id) ?? 0,
       })),
       trees: view.trees.map(({ id, title }) => ({ id, title })),
     };
+  }
+
+  /** Cross-tree runnable workload by effective priority (P0–P3). */
+  private priorityBuckets(view: TimelineView): Array<Record<string, unknown>> {
+    const buckets = new Map<TimelinePriority, { active: number; pending: number; blocked: number; paused: number }>();
+    for (const tree of view.trees) {
+      const priorities = effectivePriorityMap(tree.tasks);
+      for (const task of leafTasks(tree)) {
+        if (task.status !== "active" && task.status !== "pending" && task.status !== "blocked" && task.status !== "paused") continue;
+        const priority = priorities.get(task.id);
+        if (!priority) continue;
+        const bucket = buckets.get(priority) ?? { active: 0, pending: 0, blocked: 0, paused: 0 };
+        bucket[task.status] += 1;
+        buckets.set(priority, bucket);
+      }
+    }
+    return TIMELINE_PRIORITIES.flatMap((priority) => {
+      const bucket = buckets.get(priority);
+      if (!bucket) return [];
+      return [{
+        priority,
+        active: bucket.active,
+        pending: bucket.pending,
+        blocked: bucket.blocked,
+        paused: bucket.paused,
+        total: bucket.active + bucket.pending + bucket.blocked + bucket.paused,
+      }];
+    });
   }
 
   async annotate(sessionId: string, treeId: string | undefined, taskId: string | undefined, bodyValue: unknown): Promise<TimelineAnnotation> {
@@ -694,29 +760,58 @@ export class TimelineService {
       }
       case "timeline_pull": {
         const view = await this.getView(sessionId);
-        const tree = input.tree !== undefined && typeof input.tree === "string"
+        if (input.tree !== undefined && typeof input.tree !== "string") throw new Error("timeline_pull tree must be a string");
+        const tree = input.tree !== undefined
           ? view.trees.find((item) => item.id === input.tree)
           : view.trees.find((item) => item.id === view.activeTreeId);
-        if (!tree) throw new Error(input.tree !== undefined ? "Unknown task tree" : "No active task tree");
-        const leaves = leafTasks(tree);
+        if (input.tree !== undefined && !tree) throw new Error("Unknown task tree");
         const limit = input.limit === undefined ? 12 : typeof input.limit === "number" && Number.isInteger(input.limit) ? Math.max(1, Math.min(50, input.limit)) : (() => { throw new Error("timeline_pull limit must be an integer 1–50"); })();
+        const emptyCounts = { active: 0, pending: 0, blocked: 0, paused: 0, done: 0 };
+        if (!tree) {
+          return {
+            content: JSON.stringify({
+              tree: null,
+              title: null,
+              progress: 0,
+              next: "plan",
+              counts: emptyCounts,
+              total: 0,
+              tasks: [],
+              hasMore: false,
+              priorities: this.priorityBuckets(view),
+              trees: view.trees.map(({ id, title }) => ({ id, title })),
+            }),
+          };
+        }
+        const leaves = leafTasks(tree);
+        const priorities = effectivePriorityMap(tree.tasks);
         const work = leaves.filter((task) => task.status === "active" || task.status === "pending");
         const blocked = leaves.filter((task) => task.status === "blocked");
-        const candidates = (work.length > 0 ? work : blocked)
-          .sort((a, b) => (a.priority ?? "P4").localeCompare(b.priority ?? "P4") || Number(b.status === "active") - Number(a.status === "active"));
+        const paused = leaves.filter((task) => task.status === "paused");
+        const candidates = [...(work.length > 0 ? work : blocked)].sort((a, b) => compareTaskPriority(a, b, priorities));
+        const next = work.length > 0
+          ? "work"
+          : blocked.length > 0
+            ? "recheck-blocked"
+            : paused.length > 0
+              ? "paused"
+              : leaves.length === 0
+                ? "plan"
+                : "done";
         return {
           content: JSON.stringify({
             tree: tree.id,
             title: tree.title,
             progress: treeMeasure(tree.tasks).progress,
-            next: work.length > 0 ? "work" : blocked.length > 0 ? "recheck-blocked" : "done",
+            next,
             counts: {
               active: leaves.filter((task) => task.status === "active").length,
               pending: leaves.filter((task) => task.status === "pending").length,
               blocked: blocked.length,
-              paused: leaves.filter((task) => task.status === "paused").length,
+              paused: paused.length,
               done: leaves.filter((task) => task.status === "done").length,
             },
+            total: candidates.length,
             tasks: candidates.slice(0, limit).map((task) => ({
               id: task.id,
               parent: task.parent,
@@ -725,8 +820,10 @@ export class TimelineService {
               done: task.done,
               note: task.note,
               priority: task.priority,
+              effectivePriority: priorities.get(task.id) ?? null,
             })),
             hasMore: candidates.length > limit,
+            priorities: this.priorityBuckets(view),
           }),
         };
       }
@@ -740,6 +837,51 @@ export class TimelineService {
       case "timeline_read": {
         const view = await this.getView(sessionId);
         if (input.tree !== undefined && typeof input.tree !== "string") throw new Error("timeline_read tree must be a string");
+        const hasReport = input.report !== undefined;
+        const hasAnnotation = input.annotation !== undefined;
+        if (hasReport || hasAnnotation) {
+          if (hasReport && typeof input.report !== "string") throw new Error("timeline_read report must be a string");
+          if (hasAnnotation && typeof input.annotation !== "string") throw new Error("timeline_read annotation must be a string");
+          if (hasReport && hasAnnotation) throw new Error("timeline_read accepts either report or annotation, not both");
+          if (input.task !== undefined || input.status !== undefined || input.limit !== undefined) {
+            throw new Error("timeline_read report/annotation cannot be combined with task, status, or limit");
+          }
+          if (hasReport) {
+            const report = (view.reports ?? []).find((item) =>
+              item.id === input.report && (input.tree === undefined || item.treeId === input.tree));
+            if (!report) throw new Error("Unknown Timeline report");
+            const reportTree = view.trees.find((item) => item.id === report.treeId);
+            return {
+              content: JSON.stringify({
+                report,
+                ...(reportTree ? { tree: this.overview(view, reportTree) } : {}),
+              }),
+            };
+          }
+          const annotation = (view.annotations ?? []).find((item) =>
+            item.id === input.annotation && (input.tree === undefined || item.treeId === input.tree));
+          if (!annotation) throw new Error("Unknown Timeline annotation");
+          const annotationTree = view.trees.find((item) => item.id === annotation.treeId);
+          if (!annotationTree) return { content: JSON.stringify({ annotation, tree: null }) };
+          const focusedTask = annotation.taskId
+            ? annotationTree.tasks.find((task) => task.id === annotation.taskId)
+            : undefined;
+          return {
+            content: JSON.stringify({
+              annotation,
+              tree: this.overview(view, annotationTree),
+              ...(focusedTask
+                ? {
+                  task: decorateTask(
+                    focusedTask,
+                    effectivePriorityMap(annotationTree.tasks),
+                    openAnnotationCounts(view, annotationTree.id),
+                  ),
+                }
+                : {}),
+            }),
+          };
+        }
         const tree = input.tree !== undefined
           ? view.trees.find((item) => item.id === input.tree)
           : view.trees.find((item) => item.id === view.activeTreeId);
@@ -751,6 +893,8 @@ export class TimelineService {
         if (filter !== undefined && (typeof filter !== "string" || (filter !== "unfinished" && !(TIMELINE_STATUSES as readonly string[]).includes(filter)))) {
           throw new Error("timeline_read status is invalid");
         }
+        const priorities = effectivePriorityMap(tree.tasks);
+        const openAnnotations = openAnnotationCounts(view, tree.id);
         let tasks = leafTasks(tree);
         if (filter !== undefined) tasks = tasks.filter((task) => filter === "unfinished" ? task.status !== "done" && task.status !== "retired" : task.status === filter);
         if (input.task !== undefined) {
@@ -758,17 +902,21 @@ export class TimelineService {
           const focused = tree.tasks.find((task) => task.id === input.task);
           if (!focused) throw new Error("Unknown task");
           tasks = [focused];
+        } else {
+          tasks = [...tasks].sort((a, b) => compareTaskPriority(a, b, priorities));
         }
+        const visible = tasks.slice(0, limit);
         return {
           content: JSON.stringify({
             tree: this.overview(view, tree),
             annotations: (view.annotations ?? []).filter((annotation) => annotation.treeId === tree.id).slice(-30),
-            measures: tasks.slice(0, limit).map((task) => ({
+            measures: visible.map((task) => ({
               id: task.id,
               progress: measure.get(task.id)?.progress ?? 0,
               status: measure.get(task.id)?.status ?? task.status,
+              effectivePriority: priorities.get(task.id) ?? null,
             })),
-            tasks: tasks.slice(0, limit),
+            tasks: visible.map((task) => decorateTask(task, priorities, openAnnotations)),
             total: tasks.length,
             hasMore: tasks.length > limit,
           }),
@@ -844,11 +992,15 @@ export class TimelineService {
     if (!tree) {
       return [
         "## Timeline",
-        "No active task tree. For multi-step work, use timeline_tree to start one, then timeline_tasks to record progress.",
+        "No active task tree. For multi-step work, use timeline_tree to start one, timeline_tasks to record progress, and timeline_pull to choose the next leaf.",
       ].join("\n");
     }
     const measure = treeMeasure(tree.tasks);
-    const leaves = leafTasks(tree).filter((task) => task.status !== "done").slice(0, 8);
+    const priorities = effectivePriorityMap(tree.tasks);
+    const openLeaves = leafTasks(tree)
+      .filter((task) => task.status !== "done")
+      .sort((a, b) => compareTaskPriority(a, b, priorities));
+    const leaves = openLeaves.slice(0, 8);
     const taskTitles = new Map(tree.tasks.map((task) => [task.id, task.title]));
     const notes = (view.annotations ?? [])
       .filter((annotation) => annotation.treeId === tree.id && annotation.author === "user" && !annotation.resolved)
@@ -857,11 +1009,19 @@ export class TimelineService {
     const lines = [
       "## Timeline",
       `Tree: ${tree.title} — ${(measure.progress * 100).toFixed(1)}% (${measure.status})`,
-      ...leaves.map((task) => taskSummary(task)),
-      ...(notes.length > 0 ? ["Open user comments:", ...notes, "Reply with timeline_reply; resolve a comment once addressed."] : []),
+      ...(openLeaves.length > 0 ? ["Open leaves (priority order):"] : []),
+      ...leaves.map((task) => taskSummary(task, priorities.get(task.id) ?? null)),
+      ...(openLeaves.length > leaves.length ? [`… ${openLeaves.length - leaves.length} more open leaves; use timeline_pull or timeline_read.`] : []),
+      ...(notes.length > 0
+        ? [
+          "Open user comments:",
+          ...notes,
+          "Reply with timeline_reply (pass resolves=[id]) and resolve each comment once addressed; use timeline_read annotation=<id> for full text.",
+        ]
+        : []),
       "Use timeline_tasks to update this plan. Groups derive status and progress from their leaves.",
     ];
-    if (remind) lines.push("Task progress checkpoint: record a task update now, or start a tree if this is multi-step work.");
+    if (remind) lines.push("Task progress checkpoint: record the current task update with timeline_tasks, then use timeline_pull to choose the next leaf.");
     const text = lines.join("\n");
     return text.length > MAX_CONTEXT_CHARS ? `${text.slice(0, MAX_CONTEXT_CHARS)}…` : text;
   }

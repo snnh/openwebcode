@@ -6,7 +6,7 @@ import type { SessionStore } from "../sessions/session-store.js";
 import { MessageQueue, QueueLimitError, type QueueItem } from "./message-queue.js";
 import { ContextManager } from "../context/context-manager.js";
 import { pickSegmentBoundary } from "../context/context-ledger-ops.js";
-import { InteractionCoordinator, type InteractionKind, type InteractionRequest } from "./interaction-coordinator.js";
+import { InteractionCoordinator, type InteractionKind, type InteractionQuestion, type InteractionRequest } from "./interaction-coordinator.js";
 
 export class SteeringError extends Error {
   constructor(message: string, readonly code: "not_running" | "too_long" | "full") {
@@ -164,7 +164,7 @@ export class RunControl {
   pendingInteractionCounts(): Map<string, number> { return this.interactions.pendingCountsBySession(); }
   /** 会话删除：清掉该会话的待答计数 */
   forgetInteractions(sessionId: string): void { this.interactions.forgetSession(sessionId); }
-  async createInteraction(sessionId: string, input: { runId: string; toolCallId?: string; kind: InteractionKind; title: string; prompt: string; options?: Array<{ id: string; label: string; description?: string }>; allowOther?: boolean }): Promise<InteractionRequest> {
+  async createInteraction(sessionId: string, input: { runId: string; toolCallId?: string; kind: InteractionKind; title: string; prompt: string; options?: Array<{ id: string; label: string; description?: string }>; allowOther?: boolean; questions?: InteractionQuestion[] }): Promise<InteractionRequest> {
     const item = await this.interactions.create(sessionId, input);
     this.deps.events.publish({ source: "agent", type: "interaction.requested", sessionId, runId: item.runId, payload: item });
     // Notification 钩子：交互待答（仅通知不阻断）

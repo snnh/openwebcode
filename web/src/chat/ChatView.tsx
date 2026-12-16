@@ -237,7 +237,12 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
       const permission = mergedPermissions.find((item) => item.requestId === id);
       if (permission) { parts.push(t(`需要批准：${permission.tool}`, `Approval needed: ${permission.tool}`)); continue; }
       const interaction = pendingInteractions.find((item) => item.id === id);
-      if (interaction) parts.push(t(`需要回答：${interaction.title}`, `Input needed: ${interaction.title}`));
+      if (interaction) {
+        const label = interaction.questions && interaction.questions.length > 1
+          ? t(`${interaction.questions.length} 个问题`, `${interaction.questions.length} questions`)
+          : interaction.title;
+        parts.push(t(`需要回答：${label}`, `Input needed: ${label}`));
+      }
     }
     if (parts.length > 0) setPendingAnnouncement(parts.join(t("；", "; ")));
   }, [pendingIds, mergedPermissions, pendingInteractions, t]);
@@ -606,7 +611,10 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
               onToggleCollapse={() => accordion.toggle(item.id)}
               onRespond={(answer) => api.respondInteraction(current.id, item.id, answer)
                 .then(async () => { await interactions.refetch(); })
-                .catch((error: unknown) => notify(error instanceof Error ? error.message : t("提交回答失败", "Could not submit answer"), "error"))} />
+                .catch((error: unknown) => {
+                  notify(error instanceof Error ? error.message : t("提交回答失败", "Could not submit answer"), "error");
+                  throw error;
+                })} />
         ))}
         {queue.data?.some((item) => item.status === "queued") && (
           <SteeringQueue

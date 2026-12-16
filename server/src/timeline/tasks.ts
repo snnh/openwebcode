@@ -15,6 +15,36 @@ const TASK_FIELDS = new Set([
   "id", "parent", "title", "description", "status", "done", "weight", "note", "details", "priority", "subtree",
 ]);
 
+const PRIORITY_RANK: Record<TimelinePriority, number> = { P0: 0, P1: 1, P2: 2, P3: 3 };
+
+/** Effective priority: explicit priority, otherwise inherited from the nearest ancestor with one. */
+function resolveEffectivePriority(
+  tasks: readonly TimelineTask[],
+  task: TimelineTask,
+  byId: ReadonlyMap<string, TimelineTask> = new Map(tasks.map((item) => [item.id, item])),
+): TimelinePriority | null {
+  const seen = new Set<string>();
+  let current: TimelineTask | undefined = task;
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id);
+    if (current.priority !== null) return current.priority;
+    current = current.parent === null ? undefined : byId.get(current.parent);
+  }
+  return null;
+}
+
+/** Effective priorities for all tasks in one tree (groups included). */
+export function effectivePriorityMap(tasks: readonly TimelineTask[]): Map<string, TimelinePriority | null> {
+  const byId = new Map(tasks.map((item) => [item.id, item]));
+  const result = new Map<string, TimelinePriority | null>();
+  for (const task of tasks) result.set(task.id, resolveEffectivePriority(tasks, task, byId));
+  return result;
+}
+
+export function priorityRank(priority: TimelinePriority | null | undefined): number {
+  return priority ? PRIORITY_RANK[priority] : 4;
+}
+
 export interface TimelineTaskPatch {
   id: string;
   parent?: string | null;
@@ -144,7 +174,9 @@ function deriveStatus(patch: TimelineTaskPatch, before: TimelineTask | undefined
 
 function requireNote(patch: TimelineTaskPatch, before: TimelineTask | undefined, status: TimelineTaskStatus): void {
   if (!before) {
-    if (status === "blocked" || status === "paused" || status === "retired") throw new Error(`Task ${patch.id} needs a note explaining ${status}`);
+    if ((status === "blocked" || status === "paused" || status === "retired") && !patch.note?.trim()) {
+      throw new Error(`Task ${patch.id} needs a note explaining ${status}`);
+    }
     return;
   }
   const changed = patch.status !== undefined

@@ -200,12 +200,23 @@ export interface PendingPermission {
   input: Record<string, unknown>;
 }
 
+export interface InteractionQuestion {
+  id: string;
+  header?: string;
+  question: string;
+  kind: "confirm" | "single_select" | "multi_select" | "text" | "plan_approval";
+  options?: Array<{ id: string; label: string; description?: string }>;
+  /** 选择题附加「其他」选项：渲染「其他」+ 自定义文本输入框，回答以 other:<文本> 表示。 */
+  allowOther?: boolean;
+}
 export interface InteractionRequest {
   id: string; sessionId: string; runId: string; toolCallId?: string;
   kind: "confirm" | "single_select" | "multi_select" | "text" | "plan_approval";
   title: string; prompt: string; options?: Array<{ id: string; label: string; description?: string }>;
   /** 选择题附加「其他」选项：渲染「其他」+ 自定义文本输入框，回答以 other:<文本> 表示。 */
   allowOther?: boolean;
+  /** 一次 ask_user 的 1-4 题；多题时渲染批量卡，回答为 { answers: { [id]: ... } } 或 { skipped: true }。 */
+  questions?: InteractionQuestion[];
   status: "pending" | "answered" | "cancelled"; createdAt: string; answer?: unknown; answeredAt?: string;
 }
 

@@ -212,14 +212,18 @@
 .plan-timeline-task-create > .input:first-child { flex: 1 1 180px; min-width: 0; }
 .plan-timeline-task-create select.input { flex: 0 1 150px; min-width: 0; }
 .plan-timeline-weight-input {
-  flex: 0 0 60px;
   width: 60px;
   min-width: 60px;
+  height: var(--control-h-sm);
   min-height: var(--control-h-sm);
   padding: 4px 6px;
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   text-align: center;
+}
+
+.plan-timeline-task-create .plan-timeline-weight-input {
+  flex: 0 0 60px;
 }
 
 .plan-timeline-task-editor {
@@ -246,6 +250,14 @@
 .plan-timeline-task-editor label.plan-timeline-task-editor-title { flex: 1 1 180px; }
 .plan-timeline-task-editor-title .input { width: 100%; }
 .plan-timeline-task-editor select.input { max-width: 116px; }
+/* 编辑表单的 label 是纵向 flex：输入框不能沿用横向表单的 flex-basis，否则会被拉成高方块。 */
+.plan-timeline-task-editor .plan-timeline-weight-input {
+  flex: none;
+  width: 72px;
+  min-width: 72px;
+  max-width: 72px;
+  height: var(--control-h-sm);
+}
 .plan-timeline-task-editor > .btn { margin-bottom: 1px; }
 .plan-timeline-task-editor-hint { color: var(--text-3); font-size: var(--text-2xs); }
 
@@ -496,6 +508,7 @@
   .plan-timeline-task-create select.input { flex: 1 1 120px; }
   .plan-timeline-task-editor label.plan-timeline-task-editor-title { flex-basis: 100%; }
   .plan-timeline-task-editor select.input { max-width: none; }
+  .plan-timeline-task-editor .plan-timeline-weight-input { height: var(--control-h-sm); }
   .plan-timeline-tree-edit .input:first-child,
   .plan-timeline-tree-edit .input:nth-child(2) { flex-basis: 100%; }
   .plan-timeline-toolbar .input { max-width: none; width: 100%; }
