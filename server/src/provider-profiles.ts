@@ -3,8 +3,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { writeUtf8Atomically } from "./atomic-file.js";
 import { ensureDirWithMode } from "./fs-utils.js";
+import { MODEL_INTERFACE_TYPES, isDecisionInterfaceType, type ModelInterfaceType } from "./providers/interface-types.js";
 
-type ModelInterfaceType = "anthropic-messages" | "openai-chat-completions" | "openai-responses" | "gemini-generate-content";
 export type WebCapability = "search" | "fetch";
 type WebProviderType = "jina" | "brave" | "tavily" | "custom" | "bing" | "searxng" | "exa" | "linkup" | "bocha" | "firecrawl" | "baidu" | "scrapingbee" | "scraperapi" | "zenrows";
 
@@ -14,6 +14,12 @@ export interface ModelProviderProfile {
   interfaceType: ModelInterfaceType;
   apiKey?: string;
   baseURL?: string;
+  /** 接口路径（可选；支持 `{model}` 模板，如决策端点的 /systemone、/decisions、/@cf/cloudflare/{model}）。 */
+  path?: string;
+  /** 自定义 API Key 请求头（缺省按接口协议默认：authorization / x-api-key / x-goog-api-key）。 */
+  authHeader?: string;
+  /** 自定义认证方案（与 API Key 前缀拼接；空串表示直接发送 API Key，未设置按协议默认）。 */
+  authScheme?: string;
   promptCaching?: boolean;
   /** Chat Completions 流式 usage 兼容性开关；部分网关不接受 stream_options。 */
   includeUsage?: boolean;
@@ -151,18 +157,52 @@ function optionalExtraBody(value: unknown): Record<string, unknown> | undefined 
   return Object.fromEntries(entries);
 }
 
+function optionalInterfacePath(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string") throw new ProviderProfilesValidationError("接口路径必须是字符串");
+  const text = value.trim();
+  if (!text) return undefined;
+  if (text.length > 256 || !text.startsWith("/") || /\s/.test(text)) {
+    throw new ProviderProfilesValidationError("接口路径必须以 / 开头、不含空白且不超过 256 字符");
+  }
+  return text;
+}
+
+function optionalAuthHeader(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string") throw new ProviderProfilesValidationError("API Key 请求头必须是字符串");
+  const text = value.trim();
+  if (!text) return undefined;
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(text)) throw new ProviderProfilesValidationError("API Key 请求头必须是合法的 HTTP header 名");
+  return text;
+}
+
+function optionalAuthScheme(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") throw new ProviderProfilesValidationError("认证方案必须是字符串");
+  const text = value.trim();
+  if (/[\r\n]/.test(text) || text.length > 32) throw new ProviderProfilesValidationError("认证方案不能包含换行且不超过 32 字符");
+  return text;
+}
+
 export function normalizeModel(value: unknown): ModelProviderProfile {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new ProviderProfilesValidationError("模型服务商配置必须是对象");
   const raw = value as Record<string, unknown>;
   const id = requireId(raw.id);
-  if (raw.interfaceType !== "anthropic-messages" && raw.interfaceType !== "openai-chat-completions" && raw.interfaceType !== "openai-responses" && raw.interfaceType !== "gemini-generate-content") {
-    throw new ProviderProfilesValidationError("接口类型必须是 anthropic-messages、openai-chat-completions、openai-responses 或 gemini-generate-content");
+  if (!(MODEL_INTERFACE_TYPES as readonly unknown[]).includes(raw.interfaceType)) {
+    throw new ProviderProfilesValidationError(`接口类型必须是 ${MODEL_INTERFACE_TYPES.join("、")}`);
   }
   const baseURL = optionalHttpUrl(raw.baseURL, "Base URL");
   const apiKey = optionalSecret(raw.apiKey);
+  const path = optionalInterfacePath(raw.path);
+  const authHeader = optionalAuthHeader(raw.authHeader);
+  const authScheme = optionalAuthScheme(raw.authScheme);
   const enabled = raw.enabled !== false;
   if (enabled && raw.interfaceType === "anthropic-messages" && !apiKey) {
     throw new ProviderProfilesValidationError("Anthropic Messages 接口必须配置 API Key");
+  }
+  if (enabled && isDecisionInterfaceType(raw.interfaceType) && !apiKey) {
+    throw new ProviderProfilesValidationError("决策模型接口必须配置 API Key");
   }
   if (raw.promptCaching !== undefined && typeof raw.promptCaching !== "boolean") {
     throw new ProviderProfilesValidationError("promptCaching 必须是布尔值");
@@ -174,9 +214,12 @@ export function normalizeModel(value: unknown): ModelProviderProfile {
   return {
     id,
     enabled,
-    interfaceType: raw.interfaceType,
+    interfaceType: raw.interfaceType as ModelInterfaceType,
     ...(apiKey ? { apiKey } : {}),
     ...(baseURL ? { baseURL } : {}),
+    ...(path ? { path } : {}),
+    ...(authHeader ? { authHeader } : {}),
+    ...(authScheme !== undefined ? { authScheme } : {}),
     ...(raw.interfaceType === "anthropic-messages" ? { promptCaching: raw.promptCaching !== false } : {}),
     ...(raw.includeUsage !== undefined ? { includeUsage: raw.includeUsage } : {}),
     ...(extraBody ? { extraBody } : {}),

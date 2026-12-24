@@ -614,7 +614,7 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
     onSend(running ? queuedBehavior : "start");
   }, [onSend, running, queuedBehavior]);
 
-  const selectableModels = models.filter((item) => providers.includes(item.provider));
+  const selectableModels = models.filter((item) => providers.includes(item.provider) && item.capabilities.decision !== true);
   const selectedModel = selectableModels.find((item) => item.provider === session.provider && item.id === session.model) ?? currentModel;
   const supportedThinking = selectedModel?.capabilities.thinking ?? [];
   const declaredEfforts = selectedModel?.capabilities.effort ?? [];

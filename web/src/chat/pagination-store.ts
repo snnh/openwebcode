@@ -49,6 +49,48 @@ function estimateMessagesBytes(messages: readonly ChatMessage[]): number {
   return total;
 }
 
+function messageTime(message: ChatMessage): number | undefined {
+  const parsed = Date.parse(message.createdAt ?? "");
+  return Number.isNaN(parsed) ? undefined : parsed;
+}
+
+/**
+ * 筛选仍与最新尾部窗口兼容的已加载旧消息：
+ * - 已在尾部窗口出现的消息不再重复保留（去重）；
+ * - 刷新/检查点恢复/分支切换后，尾部窗口可能回退到更早位置，
+ *   此时缓存里比尾部首条更晚的旧消息已不属于当前活动历史，必须丢弃，
+ *   否则会被重新拼回对话造成「旧消息重复出现」。
+ */
+export function compatibleOlderMessages(older: readonly ChatMessage[], current: readonly ChatMessage[]): ChatMessage[] {
+  if (older.length === 0 || current.length === 0) return [];
+  const currentIds = new Set(current.map((message) => message.id));
+  const firstCurrent = current[0]!;
+  const firstCurrentTime = messageTime(firstCurrent);
+  const kept: ChatMessage[] = [];
+  const seen = new Set<string>();
+  for (const message of older) {
+    if (currentIds.has(message.id) || seen.has(message.id)) continue;
+    const time = messageTime(message);
+    if (firstCurrentTime !== undefined && time !== undefined && time >= firstCurrentTime) continue;
+    seen.add(message.id);
+    kept.push(message);
+  }
+  return kept;
+}
+
+/** 合并已加载旧消息与最新尾部窗口：旧消息按需裁剪，最终结果按 id 去重（尾部窗口为权威版本）。 */
+export function mergeOlderMessages(older: readonly ChatMessage[], current: readonly ChatMessage[]): ChatMessage[] {
+  const keptOlder = compatibleOlderMessages(older, current);
+  const merged: ChatMessage[] = [...keptOlder];
+  const seen = new Set(keptOlder.map((message) => message.id));
+  for (const message of current) {
+    if (seen.has(message.id)) continue;
+    seen.add(message.id);
+    merged.push(message);
+  }
+  return merged;
+}
+
 interface OlderMessagesState {
   older: ChatMessage[];
   hasMore: boolean;
@@ -64,6 +106,13 @@ interface PaginationState {
 }
 
 const store = createStore<PaginationState>({ bySession: {} });
+
+/** 每会话分页请求代际：clear/reconcile 后递增，使在途旧响应失效（避免把已清空的旧历史补回来）。 */
+const loadEpochs = new Map<string, number>();
+
+function bumpLoadEpoch(sessionId: string): void {
+  loadEpochs.set(sessionId, (loadEpochs.get(sessionId) ?? 0) + 1);
+}
 
 /**
  * 截断某会话的已加载历史：保留最近 limit 条（游标与 hasMore 原样保留——
@@ -133,24 +182,52 @@ export function useOlderMessages(sessionId: string | undefined): OlderMessagesSt
   return useStore(store, (state) => (sessionId ? state.bySession[sessionId] : undefined) ?? EMPTY);
 }
 
+/**
+ * 会话详情刷新后对齐分页缓存：丢弃与最新尾部窗口重叠或已被回退掉的旧消息。
+ * 仅在确有旧消息失效时更新缓存并推进请求代际（正常追加时保持无操作，不打断翻页）。
+ */
+export function reconcileOlderMessages(sessionId: string, current: readonly ChatMessage[]): void {
+  const entry = store.get().bySession[sessionId];
+  if (!entry || entry.older.length === 0) return;
+  const kept = compatibleOlderMessages(entry.older, current);
+  if (kept.length === entry.older.length) return;
+  bumpLoadEpoch(sessionId);
+  patch(sessionId, {
+    older: kept,
+    cursor: kept[0]?.id,
+    hasMore: kept.length > 0 ? entry.hasMore : false,
+    loading: false,
+  });
+}
+
 /** 加载更早一页（100 条）前插合并；loading 中重入跳过；网络错误静默（保持可重试） */
 export async function loadOlderMessages(sessionId: string, oldestId: string): Promise<void> {
   const current = store.get().bySession[sessionId] ?? EMPTY;
   if (current.loading) return;
   // 优先用保留游标：截断后列表里的「最旧一条」会变新，用它会让翻页回退重复请求
   const before = current.cursor ?? oldestId;
+  const epoch = loadEpochs.get(sessionId) ?? 0;
   patch(sessionId, { loading: true });
   try {
     const page = await api.messagesPage(sessionId, before, 100);
+    if ((loadEpochs.get(sessionId) ?? 0) !== epoch) return;
     const latest = store.get().bySession[sessionId] ?? EMPTY;
+    const existing = new Set(latest.older.map((message) => message.id));
+    const incoming: ChatMessage[] = [];
+    for (const message of page.messages) {
+      if (existing.has(message.id)) continue;
+      existing.add(message.id);
+      incoming.push(message);
+    }
     patch(sessionId, {
-      older: [...page.messages, ...latest.older],
+      older: [...incoming, ...latest.older],
       hasMore: page.hasMore,
       cursor: page.messages[0]?.id ?? before,
       loading: false,
     });
   } catch {
-    // 网络错误静默处理——loading 复位后用户可重试
+    // 网络错误静默处理——loading 复位后用户可重试（清空/对齐后的旧请求不再回写）
+    if ((loadEpochs.get(sessionId) ?? 0) !== epoch) return;
     patch(sessionId, { loading: false });
   }
 }
@@ -173,8 +250,9 @@ export function trimPaginationCaches(): void {
   });
 }
 
-/** resync.required：清空该会话分页缓存（可能已过期） */
+/** resync.required：清空该会话分页缓存（可能已过期），并让在途翻页响应失效 */
 export function clearOlderMessages(sessionId: string): void {
+  bumpLoadEpoch(sessionId);
   const index = recency.indexOf(sessionId);
   if (index >= 0) recency.splice(index, 1);
   store.set((previous) => {

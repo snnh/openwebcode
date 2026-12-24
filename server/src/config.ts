@@ -3,7 +3,7 @@ import path from "node:path";
 import { DEFAULT_CORE_REQUEST_TIMEOUT_MS, DEFAULT_EXEC_TIMEOUT_MS, MAX_EXEC_TIMEOUT_MS } from "./exec-timeout.js";
 import { MAX_SYNC_INTERVAL_MINUTES } from "./remote-sync-scheduler.js";
 import type { FastModelConfig } from "./fast-model.js";
-import type { EffortLevel } from "./context/model-profile.js";
+import type { EffortLevel, ThinkingMode } from "./context/model-profile.js";
 import type { NodeEnv, PythonEnv } from "./sessions/types.js";
 import type { ProxyConfig, ProxyMode } from "./proxy.js";
 import type { UsageLogCleanupMode } from "./usage-log.js";
@@ -131,6 +131,23 @@ export interface ServerConfig {
     balanced?: ModelSelection;
     cheap?: ModelSelection;
   };
+  /** 四档角色参数（thinking/effort）：每档可选跟随会话主模型/统一参数/单独参数（settings 热生效）。 */
+  roleParams?: RoleParamsConfig;
+}
+
+/** 四档子代理角色。 */
+export type RoleModelTier = "premium" | "balanced" | "fast" | "cheap";
+/** 档位参数来源：follow=跟随会话主模型；uniform=统一参数；custom=单独参数。 */
+export type RoleParamMode = "follow" | "uniform" | "custom";
+/** 档位请求参数（thinking/effort）；缺省字段不下发。 */
+export interface RoleModelParams {
+  thinking?: ThinkingMode;
+  effort?: EffortLevel;
+}
+export interface RoleParamsConfig {
+  modes: Record<RoleModelTier, RoleParamMode>;
+  uniform: RoleModelParams;
+  custom: Record<RoleModelTier, RoleModelParams>;
 }
 
 /** 一次模型选择：settings 的 select 编码值（[provider, model] JSON 串）解码产物。 */

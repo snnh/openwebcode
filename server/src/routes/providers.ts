@@ -3,6 +3,7 @@ import type { EffortLevel, ModelModality, ReasoningMode, ThinkingMode, ThinkingS
 import { lookupModelMetadata } from "../context/model-metadata.js";
 import { PricingValidationError, type PricingDocument } from "../cost/pricing-catalog.js";
 import { ProviderProfilesValidationError, normalizeModel, type WebCapability } from "../provider-profiles.js";
+import { isDecisionInterfaceType } from "../providers/interface-types.js";
 import { testModelProviderConnection } from "../provider-connection-test.js";
 import type { ServerConfig } from "../config.js";
 import { errorMessage } from "../error-utils.js";
@@ -55,12 +56,22 @@ export function registerProviderRoutes(app: FastifyInstance, ctx: RouteContext):
     });
   }
 
-  app.get("/api/models", async () => catalog().map((profile) => ({
-    ...profile,
-    ...(pricing.get(profile.provider, profile.id) ? {
-      pricing: serializePricing(pricing.get(profile.provider, profile.id)!),
-    } : {}),
-  })));
+  app.get("/api/models", async () => {
+    // 决策模型端点（systemone / openai-decisions）下的模型一律标记为决策模型，不进入对话模型选择。
+    const decisionProviders = new Set(dependencies.providerProfiles?.modelProfiles()
+      .filter((profile) => isDecisionInterfaceType(profile.interfaceType))
+      .map((profile) => profile.id) ?? []);
+    return catalog().map((profile) => {
+      const decision = profile.capabilities.decision === true || decisionProviders.has(profile.provider);
+      return {
+        ...profile,
+        ...(decision ? { capabilities: { ...profile.capabilities, decision: true } } : {}),
+        ...(pricing.get(profile.provider, profile.id) ? {
+          pricing: serializePricing(pricing.get(profile.provider, profile.id)!),
+        } : {}),
+      };
+    });
+  });
   app.get("/api/models/sync-status", async () => dependencies.models?.syncStatus() ?? { count: 0 });
   app.post("/api/models/sync", async () => {
     const url = dependencies.settings?.effective().models.catalogSyncUrl;
@@ -102,8 +113,9 @@ export function registerProviderRoutes(app: FastifyInstance, ctx: RouteContext):
         && (value.serviceTiers === undefined || (Array.isArray(value.serviceTiers) && value.serviceTiers.every((item) => typeof item === "string")))
         && (value.reasoningModes === undefined || (Array.isArray(value.reasoningModes) && value.reasoningModes.every((item) => typeof item === "string")))
         && (value.persistentReasoning === undefined || typeof value.persistentReasoning === "boolean")
-        && (value.background === undefined || typeof value.background === "boolean");
-      if (!valid) return reply.code(400).send({ error: "capabilities must include modalities/thinking/effort arrays plus imageOutput and tools booleans (reasoningContent / responsesEncryptedReplay / persistentReasoning / background optional boolean; thinkingStyle optional string; serviceTiers / reasoningModes optional string arrays)" });
+        && (value.background === undefined || typeof value.background === "boolean")
+        && (value.decision === undefined || typeof value.decision === "boolean");
+      if (!valid) return reply.code(400).send({ error: "capabilities must include modalities/thinking/effort arrays plus imageOutput and tools booleans (reasoningContent / responsesEncryptedReplay / persistentReasoning / background / decision optional boolean; thinkingStyle optional string; serviceTiers / reasoningModes optional string arrays)" });
       const inRange = value.modalities.every((item) => MODEL_MODALITIES.includes(item as ModelModality))
         && value.thinking.every((item) => THINKING_MODES.includes(item as ThinkingMode))
         && value.effort.every((item) => EFFORT_LEVELS.includes(item as EffortLevel))
@@ -139,13 +151,19 @@ export function registerProviderRoutes(app: FastifyInstance, ctx: RouteContext):
       capabilities: metadata.capabilities,
     };
     const displayName = body.displayName ?? base.displayName;
+    const providerName = body.provider ?? base.provider;
+    const providerProfile = dependencies.providerProfiles?.modelProfiles().find((profile) => profile.id === providerName);
+    const baseCapabilities = body.capabilities ?? base.capabilities;
+    const capabilities = providerProfile && isDecisionInterfaceType(providerProfile.interfaceType)
+      ? { ...baseCapabilities, decision: true }
+      : baseCapabilities;
     const model: CatalogModel = {
       ...base,
-      provider: body.provider ?? base.provider,
+      provider: providerName,
       source: "manual",
       ...(displayName ? { displayName } : {}),
       contextWindow: body.contextWindow ?? base.contextWindow,
-      capabilities: body.capabilities ?? base.capabilities,
+      capabilities,
     };
     if (known?.source === "manual" && known.provider !== model.provider) await models.removeManual(id, known.provider);
     await models.upsertManual(model);

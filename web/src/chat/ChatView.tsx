@@ -27,7 +27,7 @@ import type { UseSubagentTabsResult } from "../hooks/use-subagent-tabs";
 import type { UseTerminalTabsResult } from "../hooks/use-terminal-tabs";
 import { useStreamActive, useStreamBlocks } from "./stream-buffer";
 import { MOBILE_BREAKPOINT, useMediaQuery } from "../hooks/use-media-query";
-import { useOlderMessages, loadOlderMessages } from "./pagination-store";
+import { compatibleOlderMessages, loadOlderMessages, mergeOlderMessages, reconcileOlderMessages, useOlderMessages } from "./pagination-store";
 import { clearComposerState, getAttachments, getDraft, setDraftValue } from "../composer/drafts";
 import { ChatActionsContext, type ChatActions, type EditingMessage, type MessageListProps } from "./types";
 import { MessageList } from "./MessageList";
@@ -122,21 +122,36 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
   const currentState = currentRun?.state ?? agentState;
   const running = streamActive || isBusyState(currentState);
 
-  // 合并分页加载的更早消息，形成完整显示会话
+  // 合并分页加载的更早消息，形成完整显示会话：
+  // 刷新/恢复后尾部窗口可能回退，旧缓存中与尾部重叠或晚于尾部首条的消息必须裁掉并按 id 去重，
+  // 否则旧消息会被重新拼回对话造成重复。
   const older = useOlderMessages(sessionId);
+  const currentMessages = current?.messages;
+  const effectiveOlder = useMemo(
+    () => compatibleOlderMessages(older.older, currentMessages ?? []),
+    [older.older, currentMessages],
+  );
   const displaySession = useMemo<SessionDetail | undefined>(() => {
     if (!current) return current;
     if (older.older.length === 0) return current;
-    return { ...current, messages: [...older.older, ...current.messages] };
-  }, [current, older.older]);
-  // 未翻页前以详情尾页的是否还有更早消息为准；翻过页后以分页缓存为准
-  const hasMoreMessages = older.older.length > 0 ? older.hasMore : current?.hasMoreMessages === true || older.hasMore;
+    if (effectiveOlder.length === 0) return current;
+    return { ...current, messages: mergeOlderMessages(older.older, current.messages) };
+  }, [current, older.older, effectiveOlder]);
+  // 会话详情刷新后对齐分页缓存（正常追加时无操作）
+  useEffect(() => {
+    if (!current) return;
+    reconcileOlderMessages(sessionId, current.messages);
+  }, [sessionId, current]);
+  // 未翻页前以详情尾页的是否还有更早消息为准；翻过页后以有效分页缓存为准
+  const hasMoreMessages = effectiveOlder.length > 0
+    ? older.hasMore
+    : current?.hasMoreMessages === true || (older.older.length === 0 && older.hasMore);
   const onLoadMore = useCallback((): void => {
     if (!current || older.loading) return;
-    const oldestId = older.older[0]?.id ?? current.messages[0]?.id;
+    const oldestId = effectiveOlder[0]?.id ?? current.messages[0]?.id;
     if (!oldestId) return;
     void loadOlderMessages(sessionId, oldestId);
-  }, [current, older, sessionId]);
+  }, [current, effectiveOlder, older.loading, sessionId]);
 
   // 子代理标签数据源：实时运行优先，消息推导的历史运行补齐（刷新后无实时事件时标签状态仍可用）；
   // 再过滤掉被清批（新一批子代理）或 /clear 清空掉的条目

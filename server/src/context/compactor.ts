@@ -324,6 +324,10 @@ export class Compactor {
       : undefined;
 
     if (this.fastModel.configured) {
+      const fastMain = {
+        ...(session.thinking ? { thinking: session.thinking } : {}),
+        ...(session.effort ? { effort: session.effort } : {}),
+      };
       const transcript = renderSpan(span);
       // 提示词覆盖（prompt-overrides 面 / Agent 预设，由调用方按优先级组装）：
       // 压缩行为仍由 Node 强制（保留尾部、指令累积、降级链），覆盖只改模型侧文本。
@@ -346,7 +350,7 @@ export class Compactor {
           system,
           prompt: userPrompt,
           maxTokens: this.compactMaxTokens(),
-        });
+        }, fastMain);
         this.recordFastModelUsage(sessionId, first.usage);
         let reason = validateCompactionOutput(mode, first.text.trim(), inputLength);
         let completion = first;
@@ -356,7 +360,7 @@ export class Compactor {
             system: `${system}\n\n上次输出不合格：${reason}。必须严格按格式压缩，禁止逐字复述对话原文。`,
             prompt: userPrompt,
             maxTokens: this.compactMaxTokens(),
-          });
+          }, fastMain);
           this.recordFastModelUsage(sessionId, retried.usage);
           reason = validateCompactionOutput(mode, retried.text.trim(), inputLength);
           completion = retried;

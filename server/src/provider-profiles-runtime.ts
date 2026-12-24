@@ -5,7 +5,8 @@ import type { EventBus } from "./events/event-bus.js";
 import { DEFAULT_MAX_CONCURRENT } from "./providers/concurrency-limiter.js";
 import { LLMApiProvider } from "./providers/llm-api-provider.js";
 import type { ProviderRegistry } from "./providers/provider.js";
-import type { ProviderProfilesService } from "./provider-profiles.js";
+import type { ProviderProfilesService, ModelProviderProfile } from "./provider-profiles.js";
+import { isChatInterfaceType, type ChatInterfaceType } from "./providers/interface-types.js";
 import { createProfileSearchProvider, createProfileWebFetchProvider } from "./web-tools.js";
 
 export class ProviderProfilesRuntime {
@@ -53,16 +54,21 @@ export class ProviderProfilesRuntime {
   }
 
   configuredProviderNames(): string[] {
-    return this.profiles.modelProfiles().filter((profile) => profile.enabled).map((profile) => profile.id).sort();
+    return this.profiles.modelProfiles()
+      .filter((profile) => profile.enabled && isChatInterfaceType(profile.interfaceType))
+      .map((profile) => profile.id)
+      .sort();
   }
 
   modelCredentials(): ModelProviderCredentials[] {
-    return this.profiles.modelProfiles().filter((profile) => profile.enabled).map((profile) => ({
-      provider: profile.id,
-      interfaceType: profile.interfaceType,
-      ...(profile.apiKey ? { apiKey: profile.apiKey } : {}),
-      ...(profile.baseURL ? { baseURL: profile.baseURL } : {}),
-    }));
+    return this.profiles.modelProfiles()
+      .filter((profile): profile is ModelProviderProfile & { interfaceType: ChatInterfaceType } => profile.enabled && isChatInterfaceType(profile.interfaceType))
+      .map((profile) => ({
+        provider: profile.id,
+        interfaceType: profile.interfaceType,
+        ...(profile.apiKey ? { apiKey: profile.apiKey } : {}),
+        ...(profile.baseURL ? { baseURL: profile.baseURL } : {}),
+      }));
   }
 
   async refreshModels(): Promise<RefreshReport> {
@@ -78,13 +84,19 @@ export class ProviderProfilesRuntime {
     const idleOption = streamIdleTimeoutMs === undefined ? {} : { streamIdleTimeoutMs };
     for (const profile of this.profiles.modelProfiles()) {
       if (!profile.enabled) continue;
+      // 决策模型端点不走对话 ProviderRegistry（只能经 llm.decide 调用），
+      // 避免进入会话默认/模型选择器。
+      if (!isChatInterfaceType(profile.interfaceType)) continue;
       try {
         // 生产注册路径统一按默认 3 并发接线（provider.ts 注释口径），超出排队。
-        // 四种 interfaceType 均交给 @snnh/llm-api 传输层；请求体仍由各协议纯函数构造。
+        // 对话协议均交给 @snnh/llm-api 传输层；请求体仍由各协议纯函数构造。
         this.providers.register(new LLMApiProvider({
           name: profile.id,
           interfaceType: profile.interfaceType,
           ...(profile.baseURL ? { baseURL: profile.baseURL } : {}),
+          ...(profile.path ? { path: profile.path } : {}),
+          ...(profile.authHeader ? { authHeader: profile.authHeader } : {}),
+          ...(profile.authScheme !== undefined ? { authScheme: profile.authScheme } : {}),
           ...(profile.apiKey ? { apiKey: profile.apiKey } : {}),
           ...(profile.interfaceType === "anthropic-messages" ? { promptCaching: profile.promptCaching !== false } : {}),
           ...(profile.includeUsage !== undefined ? { includeUsage: profile.includeUsage } : {}),

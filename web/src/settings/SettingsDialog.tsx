@@ -63,7 +63,7 @@ const SETTINGS_GROUPS: Array<{ id: string; zh: string; en: string; tabs: Setting
     en: "AI & services",
     tabs: [
       { id: "models", zh: "模型目录", en: "Models", descriptionZh: "模型服务商、目录同步与可用模型能力", descriptionEn: "Model providers, catalog sync, and model capabilities", icon: "layers" },
-      { id: "modelSelection", zh: "模型选择", en: "Model selection", descriptionZh: "会话默认、子代理角色与快速模型", descriptionEn: "Session default, sub-agent roles, and fast model", icon: "list" },
+      { id: "modelSelection", zh: "模型选择", en: "Model selection", descriptionZh: "会话默认、四档角色模型与参数、快速模型", descriptionEn: "Session default, tier role models and parameters, and fast model", icon: "list" },
       { id: "context", zh: "上下文", en: "Context", descriptionZh: "自动压缩水位与 agent 运行参数", descriptionEn: "Auto-compaction threshold and agent runtime limits", icon: "compress" },
       { id: "web", zh: "联网服务", en: "Web services", descriptionZh: "联网搜索与抓取服务商配置", descriptionEn: "Web search and fetch provider profiles", icon: "search" },
       { id: "pricing", zh: "模型定价", en: "Pricing", descriptionZh: "管理 token 价格、计费币种与汇率", descriptionEn: "Manage token prices, billing currencies, and exchange rates", icon: "chart" },

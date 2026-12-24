@@ -1,4 +1,4 @@
-export type ModelInterfaceType = "anthropic-messages" | "openai-chat-completions" | "openai-responses" | "gemini-generate-content";
+export type ModelInterfaceType = "anthropic-messages" | "openai-chat-completions" | "openai-responses" | "gemini-generate-content" | "systemone" | "openai-decisions";
 export type WebCapability = "search" | "fetch";
 export type WebProviderType = "jina" | "brave" | "tavily" | "custom" | "bing" | "searxng" | "exa" | "linkup" | "bocha" | "firecrawl" | "baidu" | "scrapingbee" | "scraperapi" | "zenrows";
 
@@ -7,6 +7,11 @@ export interface ModelProviderProfileView {
   enabled: boolean;
   interfaceType: ModelInterfaceType;
   baseURL?: string;
+  /** 接口路径（可选；决策端点如 /systemone、/decisions、/@cf/cloudflare/{model}）。 */
+  path?: string;
+  /** 自定义 API Key 请求头 / 认证方案（缺省按接口协议默认）。 */
+  authHeader?: string;
+  authScheme?: string;
   promptCaching?: boolean;
   reasoningSummary?: boolean;
   extraBody?: Record<string, unknown>;

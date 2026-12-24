@@ -322,6 +322,38 @@ async function loadThirdParty(manifests: Array<ExtensionManifest & { directory?:
               ...(typeof input?.maxTokens === "number" ? { maxTokens: input.maxTokens } : {}),
             }, 60_000);
           },
+          /** 决策通道（权限 model:decide）：调用已配置的 systemone / openai-decisions 决策模型。 */
+          decide: (input: {
+            provider: string;
+            model: string;
+            state: unknown;
+            questions: Record<string, unknown>;
+            image?: Record<string, unknown>;
+            images?: Record<string, unknown>[];
+            assets?: Record<string, Record<string, unknown>>;
+            mode?: "web_grounding";
+            maxStaleness?: number;
+            promptCacheKey?: string;
+            promptCacheOptions?: { mode?: "implicit" | "explicit"; ttl?: "30m" };
+            safetyIdentifier?: string;
+          }): Promise<unknown> => {
+            requirePermission(manifest, "model:decide");
+            const payload = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+            return callApi(manifest.id, "model.decide", {
+              provider: payload.provider,
+              model: payload.model,
+              state: payload.state,
+              questions: payload.questions,
+              ...(payload.image !== undefined ? { image: payload.image } : {}),
+              ...(payload.images !== undefined ? { images: payload.images } : {}),
+              ...(payload.assets !== undefined ? { assets: payload.assets } : {}),
+              ...(payload.mode !== undefined ? { mode: payload.mode } : {}),
+              ...(payload.maxStaleness !== undefined ? { maxStaleness: payload.maxStaleness } : {}),
+              ...(payload.promptCacheKey !== undefined ? { promptCacheKey: payload.promptCacheKey } : {}),
+              ...(payload.promptCacheOptions !== undefined ? { promptCacheOptions: payload.promptCacheOptions } : {}),
+              ...(payload.safetyIdentifier !== undefined ? { safetyIdentifier: payload.safetyIdentifier } : {}),
+            }, 120_000);
+          },
           /** 模型能力查询（vision 判定等，公开信息无敏感数据）。 */
           getCapabilities: (model: string): Promise<unknown> =>
             callApi(manifest.id, "models.getCapabilities", { model }),

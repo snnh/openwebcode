@@ -96,7 +96,7 @@ docker logs -f openwebcode
 | 控制上下文和花费 | 查看 Token 分布、缓存命中和 USD/CNY 费用估算。长日志按需取回，接近窗口上限时自动压缩上下文。 |
 | 保存和复用结果 | 分组、归档会话，导出 HTML、Markdown 或 JSONL。可选的 [Chat 模式](./help/usage.md#chat-模式)有独立的会话和权限状态。 |
 
-原生支持 **Anthropic Messages、OpenAI Chat Completions、OpenAI Responses** 和 **Google Gemini `generateContent`**，也可接入 DeepSeek、Qwen、Ollama 等提供的兼容端点。工具调用、图片、音频、推理与联网能力取决于具体模型和协议。详见[模型与成本](./help/usage.md#模型与成本)和[联网配置](./help/usage.md#联网代理与离线模式)。
+原生支持 **Anthropic Messages、OpenAI Chat Completions、OpenAI Responses** 和 **Google Gemini `generateContent`**，另支持决策模型端点 **System One / OpenAI Decisions**（经扩展 `model.decide` 调用，不参与对话模型选择），也可接入 DeepSeek、Qwen、Ollama 等提供的兼容端点。工具调用、图片、音频、推理与联网能力取决于具体模型和协议。详见[模型与成本](./help/usage.md#模型与成本)和[联网配置](./help/usage.md#联网代理与离线模式)。
 
 ### 输入框速查
 

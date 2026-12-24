@@ -72,7 +72,7 @@ export function NewSessionDialog({ open, providers, models, defaults, busy = fal
   const [toolsDeny, setToolsDeny] = useState("");
   const [fallbacks, setFallbacks] = useState<{ provider: string; model: string }[]>([]);
 
-  const dialogModels = models.filter((item) => providers.includes(item.provider));
+  const dialogModels = models.filter((item) => providers.includes(item.provider) && item.capabilities.decision !== true);
   const selectedModel = dialogModels.find((item) => item.id === model && item.provider === provider);
   const selection = JSON.stringify([provider, model]);
 

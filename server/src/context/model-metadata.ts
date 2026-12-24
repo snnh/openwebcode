@@ -20,11 +20,29 @@ const caps = (overrides: Partial<ModelCapabilities> = {}): ModelCapabilities => 
   ...overrides,
 });
 
+const decisionCaps = (contextWindow: number, modalities: ModelMetadata["capabilities"]["modalities"] = ["text", "image"]): ModelMetadata => ({
+  contextWindow,
+  capabilities: caps({ modalities, tools: false, decision: true, reasoningContent: false }),
+});
+
 // 内置元数据库：不内置 claude 条目，anthropic provider 仍可经凭据从 API 拉取；
 // 未知 id 走 FALLBACK_METADATA。exact 命中优先，否则取首个匹配的 id 前缀。
-const EXACT: Record<string, ModelMetadata> = {};
+const EXACT: Record<string, ModelMetadata> = {
+  // Cloudflare Clef 各型号窗口不同（flash 24K / omni 64K / 其余 64K）
+  "clef-flash": decisionCaps(24_576),
+  "clef-omni": decisionCaps(64_000),
+  "clef-2": decisionCaps(65_536),
+  "clef": decisionCaps(65_536),
+};
 
 const PREFIXES: Array<[string, ModelMetadata]> = [
+  // 决策模型（@snnh/llm-api 0.4.5）：无工具/自由文本，只走 llm.decide()
+  ["decision-model", decisionCaps(268_288)],
+  ["jev-", decisionCaps(64_000)],
+  ["pplx-decider", decisionCaps(256_000)],
+  ["guardian-", decisionCaps(256_000)],
+  ["microsoft-decision", decisionCaps(32_767)],
+  ["gpt-6-luna-decisions", decisionCaps(1_050_000)],
   // claude：Anthropic 路径思考形态按模型名推断（4.6+ adaptive / 4.5 及以前 extended）；
   // 思考强度官方枚举 low/medium/high/xhigh/max（ultra/minimal 不在此端点枚举，值不设限原样透传）
   ["claude", { contextWindow: 256_000, capabilities: caps({ reasoningContent: false, effort: ["low", "medium", "high", "xhigh", "max"] }) }],

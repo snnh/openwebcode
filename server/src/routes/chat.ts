@@ -8,6 +8,7 @@ import { trustedClientIp } from "../client-ip.js";
 import { timingSafeHashEqual } from "../auth-totp.js";
 import { hashSharePassword, verifySharePassword } from "../chat/share-password.js";
 import type { MessageContent } from "../sessions/types.js";
+import { isChatInterfaceType } from "../providers/interface-types.js";
 import type { ChatAssistant, ChatConfig, ChatImageInput, ChatRunner, ChatSessionMeta, ChatShare } from "../chat/index.js";
 import { CHAT_IMAGE_MAX_BYTES, CHAT_INLINE_IMAGE_MAX_BYTES, extForMediaType, mediaTypeForFile, resolveSessionPath } from "../chat/index.js";
 import { validatePythonLibraries } from "../chat/chat-python-env.js";
@@ -756,8 +757,10 @@ export function registerChatRoutes(app: FastifyInstance, ctx: RouteContext): voi
   /** 可用模型：已启用服务商 × 模型目录（无目录时 models 为空数组）；每个模型附能力声明供前端过滤。 */
   app.get("/api/chat/models", async () => {
     const view = dependencies.providerProfiles?.view();
-    const providerIds = view ? view.modelProviders.filter((profile) => profile.enabled).map((profile) => profile.id) : providers.list();
-    const catalogModels = dependencies.models?.list() ?? [];
+    const providerIds = view
+      ? view.modelProviders.filter((profile) => profile.enabled && isChatInterfaceType(profile.interfaceType)).map((profile) => profile.id)
+      : providers.list();
+    const catalogModels = (dependencies.models?.list() ?? []).filter((model) => model.capabilities.decision !== true);
     return providerIds.map((provider) => ({
       provider,
       models: catalogModels.filter((model) => model.provider === provider).map((model) => ({

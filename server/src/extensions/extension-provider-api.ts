@@ -28,7 +28,7 @@ export async function upsertProviderProfiles(deps: ProviderApiDeps, params: Reco
       if (!raw) throw new Error("模型服务商条目必须是对象");
       // 只提交显式给出的字段：apiKey 缺省时 upsertModel 保留已有 Key（「无凭据更新」语义）。
       const patch: Record<string, unknown> = { id };
-      for (const field of ["enabled", "interfaceType", "baseURL", "apiKey", "promptCaching", "includeUsage", "extraBody"] as const) {
+      for (const field of ["enabled", "interfaceType", "baseURL", "path", "authHeader", "authScheme", "apiKey", "promptCaching", "includeUsage", "extraBody"] as const) {
         if (raw[field] !== undefined) patch[field] = raw[field];
       }
       await service.upsertModel(id, patch);

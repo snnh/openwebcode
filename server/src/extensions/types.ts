@@ -16,6 +16,7 @@ export const EXTENSION_PERMISSIONS = [
   "network:fetch",
   "http:route",
   "model:fast",
+  "model:decide",
   "prompt:shape",
   "tools:shaping",
   /** 读取模型服务商配置（脱敏视图，见 providers.listProfiles）。 */
@@ -223,6 +224,7 @@ export type ExtensionApiMethod =
   | "storage.list"
   | "model.complete"
   | "model.vision"
+  | "model.decide"
   | "models.getCapabilities"
   | "models.defaultSelection"
   | "providers.listProfiles"

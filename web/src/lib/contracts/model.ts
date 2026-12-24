@@ -25,6 +25,8 @@ export interface ModelCapabilities {
   persistentReasoning?: boolean;
   /** Responses：允许后台任务。 */
   background?: boolean;
+  /** 决策模型（systemone / openai-decisions）：只走决策调用，不参与对话模型选择。 */
+  decision?: boolean;
 }
 
 export interface ModelProfile {

@@ -26,6 +26,9 @@ export class ContentLensService {
       system: "你是代码助手的翻译器。保持 Markdown 结构、段落和列表逐块对齐；代码块及行内代码原样保留；只输出译文。",
       prompt: `目标语言：${targetLanguage}\n术语表：${JSON.stringify(glossary)}\n\n原文：\n${source}`,
       maxTokens: 4096,
+    }, {
+      ...(session.thinking ? { thinking: session.thinking } : {}),
+      ...(session.effort ? { effort: session.effort } : {}),
     });
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, `${JSON.stringify({ key, text: completion.text, createdAt: new Date().toISOString() } satisfies CachedLensResult, null, 2)}\n`, "utf8");
@@ -34,13 +37,17 @@ export class ContentLensService {
 
   async explain(sessionId: string, text: string, targetLanguage: string): Promise<{ text: string }> {
     if (!this.fastModel.configured) throw new Error("快速模型未配置，内容透镜无法解析");
-    if (!(await this.sessions.getMeta(sessionId))) throw new Error("Session not found");
+    const meta = await this.sessions.getMeta(sessionId);
+    if (!meta) throw new Error("Session not found");
     const selected = text.trim();
     if (!selected || selected.length > 200) throw new Error("选中文本长度必须为 1–200 字符");
     const completion = await this.fastModel.complete({
       system: "你是代码与技术术语解释器。用 2–3 句简洁说明选中内容的含义和在编程上下文中的作用；不确定时明确说明。只输出解释。",
       prompt: `回答语言：${targetLanguage}\n选中内容：${selected}`,
       maxTokens: 512,
+    }, {
+      ...(meta.thinking ? { thinking: meta.thinking } : {}),
+      ...(meta.effort ? { effort: meta.effort } : {}),
     });
     return { text: completion.text };
   }

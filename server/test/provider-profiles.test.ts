@@ -6,6 +6,9 @@ import { ModelRegistry } from "../src/context/model-registry.js";
 import { EventBus } from "../src/events/event-bus.js";
 import { ProviderProfilesRuntime } from "../src/provider-profiles-runtime.js";
 import { ProviderProfilesService, ProviderProfilesValidationError } from "../src/provider-profiles.js";
+import { DecisionService } from "../src/decision-service.js";
+import { decideWithDecisionModel } from "../src/extensions/extension-model-api.js";
+import { ExtensionManager } from "../src/extensions/extension-manager.js";
 import { ProviderRegistry } from "../src/providers/provider.js";
 import { createProfileSearchProvider, createProfileWebFetchProvider } from "../src/web-tools.js";
 import { tempRoot } from "./helpers/temp-roots.js";
@@ -222,6 +225,123 @@ describe("ProviderProfilesService", () => {
     } finally { runtime.stop(); }
   });
 });
+describe("决策模型适配（systemone / openai-decisions）", () => {
+  it("服务商档案支持决策接口、路径与自定义认证头，且不注册为对话 provider", async () => {
+    const s = await fixture();
+    await s.service.upsertModel(undefined, {
+      id: "决策服务商", enabled: true, interfaceType: "systemone",
+      baseURL: "https://decision.test/v1", path: "/systemone",
+      authHeader: "api-key", authScheme: "", apiKey: "sk-decision",
+    });
+    expect(s.service.view().modelProviders[0]).toMatchObject({
+      id: "决策服务商", interfaceType: "systemone", path: "/systemone",
+      authHeader: "api-key", authScheme: "", hasApiKey: true,
+    });
+    await expect(s.service.upsertModel(undefined, { id: "坏路径", enabled: false, interfaceType: "systemone", path: "systemone" })).rejects.toThrow(/接口路径/);
+    await expect(s.service.upsertModel(undefined, { id: "坏头", enabled: false, interfaceType: "systemone", authHeader: "bad header" })).rejects.toThrow(/请求头/);
+    await expect(s.service.upsertModel(undefined, { id: "缺 Key", enabled: true, interfaceType: "openai-decisions" })).rejects.toThrow(/API Key/);
+    await s.service.upsertModel(undefined, { id: "OpenAI Decisions", enabled: true, interfaceType: "openai-decisions", apiKey: "sk-openai" });
+
+    const providers = new ProviderRegistry();
+    const agent = { setSearchProvider: () => undefined, setWebFetchProvider: () => undefined } as unknown as AgentRunner;
+    const models = await ModelRegistry.load({
+      snapshotPath: path.join(s.root, "models.json"),
+      syncedSnapshotPath: path.join(s.root, "models.synced.json"),
+      manualPath: path.join(s.root, "models.manual.json"),
+      fetchImpl: (async () => new Response(JSON.stringify({ data: [] }), { headers: { "content-type": "application/json" } })) as typeof fetch,
+    });
+    const runtime = new ProviderProfilesRuntime(s.service, providers, agent, models, new EventBus());
+    runtime.start();
+    try {
+      await s.service.upsertModel(undefined, { id: "对话服务", enabled: true, interfaceType: "openai-chat-completions", baseURL: "https://chat.test/v1", apiKey: "sk-chat" });
+      expect(providers.list()).toEqual(["对话服务"]);
+      expect(runtime.configuredProviderNames()).toEqual(["对话服务"]);
+      expect(runtime.modelCredentials().map((entry) => entry.provider)).toEqual(["对话服务"]);
+    } finally { runtime.stop(); }
+  });
+
+  it("DecisionService：按档案路径与认证头调用 systemone，回传原始服务商名；拒绝非决策档案", async () => {
+    const s = await fixture();
+    await s.service.upsertModel(undefined, {
+      id: "决策服务商", enabled: true, interfaceType: "systemone",
+      baseURL: "https://decision.test/v1", path: "/systemone",
+      authHeader: "api-key", authScheme: "", apiKey: "sk-decision",
+    });
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(input), ...(init ? { init } : {}) });
+      return new Response(JSON.stringify({ answers: { ok: { type: "noul", noul: 0.8 } }, usage: { input_tokens: 10, output_tokens: 2 } }), {
+        status: 200, headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    const decisions = new DecisionService(s.service, { fetch: fetchImpl });
+    const result = await decisions.decide({ provider: "决策服务商", model: "decision-model", state: "内容", questions: { ok: { type: "noul" } } });
+    expect(calls[0]?.url).toBe("https://decision.test/v1/systemone");
+    expect((calls[0]?.init?.headers as Record<string, string>)).toMatchObject({ "api-key": "sk-decision", "content-type": "application/json" });
+    expect(JSON.parse(String(calls[0]?.init?.body))).toMatchObject({ model: "decision-model", state: "内容", questions: { ok: { type: "noul" } } });
+    expect(result).toMatchObject({ provider: "决策服务商", model: "decision-model", answers: { ok: { type: "noul", probability: 0.8 } } });
+    await expect(decisions.decide({ provider: "missing", model: "m", state: "x", questions: { ok: { type: "noul" } } })).rejects.toThrow(/not configured/);
+    await s.service.upsertModel(undefined, { id: "对话服务", enabled: true, interfaceType: "openai-chat-completions", baseURL: "https://chat.test/v1", apiKey: "sk-chat" });
+    await expect(decisions.decide({ provider: "对话服务", model: "m", state: "x", questions: { ok: { type: "noul" } } })).rejects.toThrow(/not a decision model provider/);
+  });
+
+  it("扩展 model.decide：校验 state/questions 与可选参数上限，忽略任意 headers/extra 透传", async () => {
+    const calls: unknown[] = [];
+    const stub = { decide: async (request: unknown) => { calls.push(request); return { answers: {} }; } } as unknown as DecisionService;
+    await expect(decideWithDecisionModel(undefined, { provider: "p", model: "m", state: "x", questions: { q: { type: "noul" } } })).rejects.toThrow(/not configured/);
+    await expect(decideWithDecisionModel(stub, { provider: "p", model: "m", state: "x", questions: {} })).rejects.toThrow(/questions/);
+    await expect(decideWithDecisionModel(stub, { provider: "p", model: "m", state: "x", questions: { q: { type: "bad" } } })).rejects.toThrow(/type/);
+    await expect(decideWithDecisionModel(stub, { provider: "p", model: "m", state: "x", questions: { q: { type: "noul" } }, mode: "web_grounding", headers: { authorization: "evil" }, extra: { a: 1 } })).resolves.toEqual({ answers: {} });
+    expect(calls[0]).toEqual({ provider: "p", model: "m", state: "x", questions: { q: { type: "noul" } }, mode: "web_grounding" });
+  });
+
+  it("扩展 model.decide 权限门：manifest 缺少 model:decide 时拒绝分发", async () => {
+    const dataDir = await tempRoot("owc-decision-ext-");
+    const stub = { decide: async () => ({ answers: {} }) } as unknown as DecisionService;
+    const manager = new ExtensionManager(dataDir, undefined, { decisionService: stub });
+    (manager as unknown as { manifests: unknown[] }).manifests = [
+      { id: "decider", name: "决策", version: "0.0.1", description: "", apiVersion: "1", permissions: ["model:decide"] },
+      { id: "plain", name: "普通", version: "0.0.1", description: "", apiVersion: "1", permissions: [] },
+    ];
+    const dispatch = (request: unknown) => (manager as unknown as { dispatchApi(req: unknown): Promise<unknown> }).dispatchApi(request);
+    const params = { provider: "p", model: "m", state: "x", questions: { q: { type: "noul" } } };
+    await expect(dispatch({ id: "1", api: "model.decide", extensionId: "plain", params })).rejects.toThrow(/lacks permission: model:decide/);
+    await expect(dispatch({ id: "2", api: "model.decide", extensionId: "decider", params })).resolves.toEqual({ answers: {} });
+  });
+
+  it("模型目录隔离：决策服务商模型标记 decision，不进入对话模型列表/会话创建", async () => {
+    const { app, providerProfiles, root } = await makeTestApp({
+      tempPrefix: "owc-decision-catalog-",
+      providerProfiles: true,
+      configureProviders: (providers) => {
+        providers.register({ name: "对话服务商", streamChat: async function* () {} });
+      },
+      models: (dir) => ModelRegistry.load({
+        snapshotPath: path.join(dir, "models.json"),
+        syncedSnapshotPath: path.join(dir, "models.synced.json"),
+        manualPath: path.join(dir, "models.manual.json"),
+      }),
+    });
+    try {
+      await providerProfiles!.upsertModel(undefined, { id: "决策服务商", enabled: true, interfaceType: "systemone", baseURL: "https://decision.test/v1", path: "/systemone", apiKey: "sk-decision" });
+      await providerProfiles!.upsertModel(undefined, { id: "对话服务商", enabled: true, interfaceType: "openai-chat-completions", baseURL: "https://chat.test/v1", apiKey: "sk-chat" });
+      const saved = await app.inject({ method: "PUT", url: "/api/models/decision-model", payload: { provider: "决策服务商" } });
+      expect(saved.statusCode).toBe(200);
+      expect(saved.json()).toMatchObject({ id: "decision-model", provider: "决策服务商", capabilities: { decision: true, tools: false } });
+      const catalog = (await app.inject({ method: "GET", url: "/api/models" })).json() as Array<{ id: string; provider: string; capabilities: { decision?: boolean } }>;
+      expect(catalog.find((model) => model.id === "decision-model" && model.provider === "决策服务商")?.capabilities.decision).toBe(true);
+      const chatModels = (await app.inject({ method: "GET", url: "/api/chat/models" })).json() as Array<{ provider: string; models: Array<{ id: string }> }>;
+      expect(chatModels.some((entry) => entry.provider === "决策服务商")).toBe(false);
+      expect(chatModels.flatMap((entry) => entry.models).some((model) => model.id === "decision-model")).toBe(false);
+      const manualDecision = await app.inject({ method: "PUT", url: "/api/models/chat-decision", payload: { provider: "对话服务商", capabilities: { modalities: ["text"], thinking: [], effort: [], imageOutput: false, tools: false, decision: true } } });
+      expect(manualDecision.statusCode).toBe(200);
+      const session = await app.inject({ method: "POST", url: "/api/sessions", payload: { cwd: root, provider: "对话服务商", model: "chat-decision" } });
+      expect(session.statusCode).toBe(400);
+      expect(session.json()).toMatchObject({ error: expect.stringContaining("decision model") });
+    } finally { await app.close(); }
+  });
+});
+
 describe("POST /api/provider-profiles/test", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
   const openaiBody = { id: "测试服务", interfaceType: "openai-chat-completions", baseURL: "https://api.example.test/v1", apiKey: "sk-test" };
@@ -234,7 +354,7 @@ describe("POST /api/provider-profiles/test", () => {
     return handler;
   };
   const post = (app: Awaited<ReturnType<typeof connectionApp>>, payload: Record<string, unknown>) => app.inject({ method: "POST", url: "/api/provider-profiles/test", payload });
-  it("三种接口的成功探测形状（URL/鉴权头/不跟重定向）与请求体校验 400", async () => {
+  it("各接口的成功探测形状（URL/鉴权头/不跟重定向）与请求体校验 400", async () => {
     const app = await connectionApp();
     try {
       const openai = stubFetchStatus(200);
@@ -255,6 +375,19 @@ describe("POST /api/provider-profiles/test", () => {
       const [gemUrl, gemInit] = gemini.mock.calls[0] as [string, RequestInit];
       expect(gemUrl).toBe("https://generativelanguage.googleapis.com/v1beta/models?pageSize=1");
       expect(gemInit.headers).toMatchObject({ "x-goog-api-key": "google-key" });
+      // 决策端点用空对象 POST 探测：400/405/422 视为可达（未计费）
+      const systemone = stubFetchStatus(400);
+      const dec = await post(app, { id: "决策", interfaceType: "systemone", baseURL: "https://decision.test/v1", path: "/systemone", apiKey: "sk-dec", authHeader: "api-key", authScheme: "" });
+      expect([dec.statusCode, dec.json()]).toMatchObject([200, { ok: true }]);
+      const [decUrl, decInit] = systemone.mock.calls[0] as [string, RequestInit];
+      expect([decUrl, decInit.method, decInit.body, decInit.redirect]).toEqual(["https://decision.test/v1/systemone", "POST", "{}", "manual"]);
+      expect(decInit.headers).toMatchObject({ "api-key": "sk-dec", "content-type": "application/json" });
+      const openaiDec = stubFetchStatus(422);
+      const oaiDec = await post(app, { id: "OpenAI 决策", interfaceType: "openai-decisions", apiKey: "sk-oai" });
+      expect([oaiDec.statusCode, oaiDec.json()]).toMatchObject([200, { ok: true }]);
+      const [oaiUrl, oaiInit] = openaiDec.mock.calls[0] as [string, RequestInit];
+      expect(oaiUrl).toBe("https://api.openai.com/v1/decisions");
+      expect(oaiInit.headers).toMatchObject({ authorization: "Bearer sk-oai" });
       const badInterface = await post(app, { id: "坏配置", interfaceType: "graphql" }); // 校验复用 provider-profiles 口径
       const missingKey = await post(app, { id: "Claude", interfaceType: "anthropic-messages" });
       expect(badInterface.statusCode).toBe(400);

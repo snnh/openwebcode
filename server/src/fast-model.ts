@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { EffortLevel, ThinkingMode } from "./context/model-profile.js";
+import type { RoleModelParams, RoleParamMode } from "./config.js";
 import type { ProviderRegistry } from "./providers/provider.js";
 import { streamProviderTurn } from "./providers/retry.js";
 import { ProviderTurnAccumulator } from "./providers/turn-accumulator.js";
@@ -10,6 +11,9 @@ export interface FastModelConfig {
   model: string;
   thinking?: ThinkingMode;
   effort?: EffortLevel;
+  /** 快速档参数模式（settings roleParamModeFast）：follow 时若调用方传入会话主模型参数则覆盖
+   * thinking/effort；无会话参数（扩展调用）仍用此处的 thinking/effort 作为兜底。 */
+  paramMode?: RoleParamMode;
   /** 单次模型尝试的超时上限（毫秒）；缺省 60s（见 DEFAULT_FAST_MODEL_TIMEOUT_MS）。
    * 由设置项 fastModelTimeoutMs 驱动（热生效），慢速思考型模型可调大。 */
   timeoutMs?: number;
@@ -57,14 +61,25 @@ export class FastModelClient {
     return this.config?.model;
   }
 
-  async complete(input: { system: string; prompt: string; maxTokens: number }): Promise<FastModelCompletion> {
+  /** 解析本次请求实际下发的 thinking/effort：follow 且提供了会话主模型参数时跟随之，否则用配置值。 */
+  resolvedParams(main?: RoleModelParams): RoleModelParams {
+    const config = this.config;
+    if (!config) return {};
+    const source = config.paramMode === "follow" && main !== undefined ? main : config;
+    return {
+      ...(source.thinking ? { thinking: source.thinking } : {}),
+      ...(source.effort ? { effort: source.effort } : {}),
+    };
+  }
+
+  async complete(input: { system: string; prompt: string; maxTokens: number }, main?: RoleModelParams): Promise<FastModelCompletion> {
     const config = this.config;
     if (!config) throw new Error("快速模型未配置");
     // 无全局输出上限：maxTokens 由调用方按任务显式指定
-    let attempt = await this.singleAttempt(config, input);
+    let attempt = await this.singleAttempt(config, input, main);
     if (attempt.text.trim() === "" && attempt.stopReason === "max_tokens") {
       // 思考型模型把预算全烧在推理上时正文可能为空：翻倍预算重试一次（不循环），usage 合并累加
-      const retried = await this.singleAttempt(config, { ...input, maxTokens: input.maxTokens * 2 });
+      const retried = await this.singleAttempt(config, { ...input, maxTokens: input.maxTokens * 2 }, main);
       attempt = {
         ...retried,
         usage: {
@@ -83,9 +98,11 @@ export class FastModelClient {
   private async singleAttempt(
     config: FastModelConfig,
     input: { system: string; prompt: string; maxTokens: number },
+    main?: RoleModelParams,
   ): Promise<FastModelAttempt> {
     const provider = this.providers.get(config.provider);
     if (!provider) throw new Error(`快速模型服务商不可用：${config.provider}`);
+    const params = this.resolvedParams(main);
     try {
       // 与主循环同一条重试路径（小 maxAttempts）：瞬时限流/半开连接可自愈，不再一次失败即报错
       const accumulator = new ProviderTurnAccumulator({
@@ -94,8 +111,8 @@ export class FastModelClient {
       });
       await streamProviderTurn(provider, {
         model: config.model,
-        ...(config.thinking ? { thinking: config.thinking } : {}),
-        ...(config.effort ? { effort: config.effort } : {}),
+        ...(params.thinking ? { thinking: params.thinking } : {}),
+        ...(params.effort ? { effort: params.effort } : {}),
         system: input.system,
         messages: [{
           id: randomUUID(),

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastModelClient } from "../fast-model.js";
 import { withTimeout } from "../http-utils.js";
 import type { ProviderRegistry } from "../providers/provider.js";
+import type { DecisionService, DecisionServiceRequest } from "../decision-service.js";
 
 /** model.complete 强制上限：prompt 32 KiB、maxTokens 4096。 */
 const MODEL_PROMPT_LIMIT = 32 * 1024;
@@ -93,4 +94,99 @@ export async function describeWithVisionModel(providers: ProviderRegistry | unde
 /** 规范 base64 校验（model.vision 图片数据；与消息上传同口径）。 */
 function isCanonicalBase64(value: string): boolean {
   return value.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(value);
+}
+
+
+/** model.decide 请求上限：整包 JSON 16 MiB、问题数 32 个。 */
+const DECISION_REQUEST_LIMIT = 16 * 1024 * 1024;
+const DECISION_MAX_QUESTIONS = 32;
+const DECISION_QUESTION_TYPES = ["noul", "choice", "score", "locate", "box"] as const;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * model.decide：决策模型通道（systemone / openai-decisions）。
+ * 只接受 state + 类型化 questions 与决策端点可选参数，拒绝任意 headers/extra 透传；
+ * 粗粒度形状与体积在此校验，具体问题结构由 @snnh/llm-api 再次校验。
+ */
+export async function decideWithDecisionModel(service: DecisionService | undefined, params: Record<string, unknown>): Promise<unknown> {
+  if (!service) throw new Error("Decision service is not configured");
+  const provider = typeof params.provider === "string" && params.provider.trim() ? params.provider.trim() : "";
+  const model = typeof params.model === "string" && params.model.trim() ? params.model.trim() : "";
+  if (!provider || !model) throw new Error("model.decide requires provider and model");
+  const state = params.state;
+  if (typeof state !== "string" && !isPlainRecord(state) && !Array.isArray(state)) {
+    throw new Error("model.decide state must be a string, object, or array");
+  }
+  const questions = params.questions;
+  if (!isPlainRecord(questions)) throw new Error("model.decide questions must be an object");
+  const questionEntries = Object.entries(questions);
+  if (questionEntries.length === 0) throw new Error("model.decide questions must not be empty");
+  if (questionEntries.length > DECISION_MAX_QUESTIONS) {
+    throw new Error(`model.decide supports at most ${DECISION_MAX_QUESTIONS} questions`);
+  }
+  for (const [id, question] of questionEntries) {
+    if (!id.trim()) throw new Error("model.decide question id must not be empty");
+    if (!isPlainRecord(question)) throw new Error(`model.decide question ${id} must be an object`);
+    if (typeof question.type !== "string" || !(DECISION_QUESTION_TYPES as readonly string[]).includes(question.type)) {
+      throw new Error(`model.decide question ${id} type must be noul/choice/score/locate/box`);
+    }
+  }
+  const request: Record<string, unknown> = { provider, model, state, questions };
+  if (params.image !== undefined) {
+    if (!isPlainRecord(params.image)) throw new Error("model.decide image must be an object");
+    request.image = params.image;
+  }
+  if (params.images !== undefined) {
+    if (!Array.isArray(params.images) || params.images.length > 16 || params.images.some((item) => !isPlainRecord(item))) {
+      throw new Error("model.decide images must be an array of at most 16 objects");
+    }
+    request.images = params.images;
+  }
+  if (params.assets !== undefined) {
+    if (!isPlainRecord(params.assets) || Object.values(params.assets).some((item) => !isPlainRecord(item))) {
+      throw new Error("model.decide assets must be an object of objects");
+    }
+    request.assets = params.assets;
+  }
+  if (params.mode !== undefined) {
+    if (params.mode !== "web_grounding") throw new Error("model.decide mode only supports web_grounding");
+    request.mode = params.mode;
+  }
+  if (params.maxStaleness !== undefined) {
+    if (typeof params.maxStaleness !== "number" || !Number.isSafeInteger(params.maxStaleness) || params.maxStaleness < 0) {
+      throw new Error("model.decide maxStaleness must be a non-negative integer");
+    }
+    request.maxStaleness = params.maxStaleness;
+  }
+  if (params.promptCacheKey !== undefined) {
+    if (typeof params.promptCacheKey !== "string" || params.promptCacheKey.length > 64) {
+      throw new Error("model.decide promptCacheKey must be a string of at most 64 characters");
+    }
+    request.promptCacheKey = params.promptCacheKey;
+  }
+  if (params.promptCacheOptions !== undefined) {
+    if (!isPlainRecord(params.promptCacheOptions)) throw new Error("model.decide promptCacheOptions must be an object");
+    const cache = params.promptCacheOptions;
+    if (cache.mode !== undefined && cache.mode !== "implicit" && cache.mode !== "explicit") {
+      throw new Error("model.decide promptCacheOptions.mode must be implicit or explicit");
+    }
+    if (cache.ttl !== undefined && cache.ttl !== "30m") throw new Error("model.decide promptCacheOptions.ttl must be 30m");
+    request.promptCacheOptions = {
+      ...(cache.mode !== undefined ? { mode: cache.mode } : {}),
+      ...(cache.ttl !== undefined ? { ttl: cache.ttl } : {}),
+    };
+  }
+  if (params.safetyIdentifier !== undefined) {
+    if (typeof params.safetyIdentifier !== "string" || params.safetyIdentifier.length > 128) {
+      throw new Error("model.decide safetyIdentifier must be a string of at most 128 characters");
+    }
+    request.safetyIdentifier = params.safetyIdentifier;
+  }
+  if (Buffer.byteLength(JSON.stringify(request), "utf8") > DECISION_REQUEST_LIMIT) {
+    throw new Error(`model.decide request exceeds ${DECISION_REQUEST_LIMIT} bytes`);
+  }
+  return service.decide(request as unknown as DecisionServiceRequest);
 }

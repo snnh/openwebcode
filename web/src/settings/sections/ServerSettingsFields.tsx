@@ -16,13 +16,15 @@ import {
 } from "./shared";
 
 /** 服务设置字段表单：按分组过滤渲染，draft/校验/保存逻辑在各页签间共享。 */
-export function ServerSettingsFields({ showGroup, note, onDirtyChange, hideGroupHeading = false }: {
+export function ServerSettingsFields({ showGroup, note, onDirtyChange, hideGroupHeading = false, fieldVisible }: {
   showGroup(groupId: string): boolean;
   /** 分组列表前的说明文案 [zh, en]；不传则不渲染 */
   note?: [string, string];
   onDirtyChange?(dirty: boolean): void;
   /** 单分组页签由内容区页头承担标题时隐藏组标题，避免「页头 + 组标题」重复 */
   hideGroupHeading?: boolean;
+  /** 按当前草稿/生效值决定字段是否渲染（如参数模式决定的从属字段）；缺省全部显示 */
+  fieldVisible?(field: SettingsField, valueOf: (key: string) => SettingValue | null): boolean;
 }): ReactElement {
   const { t, language } = useI18n();
   const queryClient = useQueryClient();
@@ -41,6 +43,15 @@ export function ServerSettingsFields({ showGroup, note, onDirtyChange, hideGroup
   const fields = new Map(settings.data.groups.flatMap((group) => group.fields.map((field) => [field.key, field] as const)));
   const fieldLabel = (field: SettingsField): string => language === "en" ? (SETTINGS_FIELD_EN[field.key]?.label ?? field.label) : field.label;
   const fieldDescription = (field: SettingsField): string | undefined => language === "en" ? (SETTINGS_FIELD_EN[field.key]?.description ?? field.description) : field.description;
+  /** 当前显示值：未保存草稿优先，重置态回落到安装默认值 */
+  const currentValueOf = (key: string): SettingValue | null => {
+    if (key in draft) {
+      const pending = draft[key];
+      if (pending === null) return fields.get(key)?.installDefault ?? null;
+      return pending;
+    }
+    return fields.get(key)?.value ?? null;
+  };
 
   const setField = (key: string, value: string | boolean | null): void => {
     setDraft((prev) => ({ ...prev, [key]: value }));
@@ -234,7 +245,7 @@ export function ServerSettingsFields({ showGroup, note, onDirtyChange, hideGroup
       {settings.data.groups.filter((group) => showGroup(group.id)).map((group) => (
         <div className="server-settings-group" key={group.id}>
           {!hideGroupHeading && <h4>{language === "en" ? (SETTINGS_GROUP_EN[group.id] ?? group.label) : group.label}</h4>}
-          {group.fields.map(renderField)}
+          {group.fields.filter((field) => fieldVisible?.(field, currentValueOf) ?? true).map(renderField)}
         </div>
       ))}
       {error && <p className="settings-error">{error}</p>}

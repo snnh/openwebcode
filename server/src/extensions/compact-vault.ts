@@ -244,8 +244,12 @@ export class CompactVaultService {
     const sections: VaultSection[] = [];
     const knownKeys = new Set(previous?.sections.map((section) => section.key) ?? []);
     const maxTokens = this.resolveMaxTokens(options.maxTokens);
+    const fastMain = {
+      ...(session.thinking ? { thinking: session.thinking } : {}),
+      ...(session.effort ? { effort: session.effort } : {}),
+    };
     for (const [index, chunk] of chunks.entries()) {
-      const completion = await this.completeVault(VAULT_ORGANIZE_SYSTEM, buildOrganizePrompt(chunk, chunkFiles[index]!, sections, index + 1, chunks.length), maxTokens);
+      const completion = await this.completeVault(VAULT_ORGANIZE_SYSTEM, buildOrganizePrompt(chunk, chunkFiles[index]!, sections, index + 1, chunks.length), maxTokens, fastMain);
       this.recordFastModelUsage(sessionId, completion.usage);
       for (const parsed of parseSectionList(completion.text)) {
         if (knownKeys.has(parsed.key)) continue;
@@ -260,7 +264,7 @@ export class CompactVaultService {
     }
     // Pass 2：合并去重/删除过时 + 生成目录式索引（主模型摘要）；用户明确指令跨段累积置顶
     const instructions = !ledger.cleared || compactedUpto > clearedUpto ? (ledger.compacted?.instructions ?? []) : [];
-    const merge = await this.completeVault(VAULT_INDEX_SYSTEM, buildIndexPrompt(span.length, sections, previous?.sections ?? [], instructions), maxTokens);
+    const merge = await this.completeVault(VAULT_INDEX_SYSTEM, buildIndexPrompt(span.length, sections, previous?.sections ?? [], instructions), maxTokens, fastMain);
     this.recordFastModelUsage(sessionId, merge.usage);
     const indexText = merge.text.trim();
     const mergedInstructions = mergeInstructions(instructions, extractInstructions(indexText));
@@ -306,13 +310,18 @@ export class CompactVaultService {
    * 「快速模型返回为空」时，用 providers 直连（与 chat 发送消息同一条 streamChat 通路）收集
    * text_delta 优先、thinking_delta/thinking_end 兜底，不再报错。
    */
-  private async completeVault(system: string, prompt: string, maxTokens: number | undefined): Promise<{ text: string; usage: { inputTokens: number; outputTokens: number } }> {
+  private async completeVault(
+    system: string,
+    prompt: string,
+    maxTokens: number | undefined,
+    fastMain?: { thinking?: "adaptive" | "enabled" | "disabled"; effort?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" },
+  ): Promise<{ text: string; usage: { inputTokens: number; outputTokens: number } }> {
     // 有上限时优先走 FastModelClient 现有链路（重试/thinking 配置齐全）；
     // 思考型快速模型正文可能全部落在思考通道（或思考耗尽上限），FastModelClient 抛
     // 「快速模型返回为空」时与无上限场景一起走直连兜底。
     if (maxTokens !== undefined) {
       try {
-        return await this.fastModel.complete({ system, prompt, maxTokens });
+        return await this.fastModel.complete({ system, prompt, maxTokens }, fastMain);
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         if (!message.includes("快速模型返回为空")) throw error;
@@ -321,6 +330,7 @@ export class CompactVaultService {
     // 直连（同一 provider.streamChat 发送链路）：text_delta 优先、thinking_delta/thinking_end 兜底
     const provider = this.providers.get(this.fastModel.provider ?? "");
     if (!provider) throw new Error(`快速模型服务商不可用：${this.fastModel.provider}`);
+    const params = this.fastModel.resolvedParams(fastMain);
     let text = "";
     let thinking = "";
     for await (const event of provider.streamChat({
@@ -333,6 +343,8 @@ export class CompactVaultService {
         createdAt: new Date().toISOString(),
       }],
       tools: [],
+      ...(params.thinking ? { thinking: params.thinking } : {}),
+      ...(params.effort ? { effort: params.effort } : {}),
       ...(maxTokens !== undefined ? { maxTokens } : {}),
       signal: withTimeout(undefined, 120_000),
     })) {

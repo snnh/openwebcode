@@ -273,6 +273,26 @@ describe("LLMApiProvider transport", () => {
     await expect(collect(provider, request())).rejects.toMatchObject({ kind: "authentication", retryable: false });
   });
 
+  it("llm-api 0.4.5 pause_turn 停止原因收敛为 end_turn（不按流截断重试）", async () => {
+    const provider = new LLMApiProvider({
+      name: "claude-pause",
+      interfaceType: "anthropic-messages",
+      baseURL: "https://example.invalid",
+      apiKey: "key",
+      fetch: (async () => sse([
+        { type: "message_start", message: { usage: { input_tokens: 4, output_tokens: 1 } } },
+        { type: "content_block_start", index: 0, content_block: { type: "text" } },
+        { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "暂歇" } },
+        { type: "content_block_stop", index: 0 },
+        { type: "message_delta", delta: { stop_reason: "pause_turn" }, usage: { output_tokens: 2 } },
+        { type: "message_stop" },
+      ])) as typeof fetch,
+    });
+    const events = await collect(provider, request({ model: "claude-test" }));
+    expect(events.filter((event) => event.type === "text_delta")).toEqual([{ type: "text_delta", text: "暂歇" }]);
+    expect(events.at(-1)).toEqual({ type: "done", stopReason: "end_turn" });
+  });
+
   it("SSE 截断：无 finish_reason/[DONE]/message_stop/response.completed 时以 done.stopReason=error 收尾", async () => {
     const sseResponse = (events: unknown[]) => sse(events);
     const chat = new LLMApiProvider({

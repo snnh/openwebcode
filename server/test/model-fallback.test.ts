@@ -131,6 +131,13 @@ describe("FastModelClient", () => {
     expect(requests[0]).toMatchObject({ model: "fast-1", thinking: "enabled", effort: "high", system: "system", tools: [], maxTokens: 512, messages: [{ role: "user", content: [{ type: "text", text: "prompt" }] }] });
     const unlimited = clientFor(async function* (request) { requests.push(request); yield textEvent("ok"); yield doneEvent("end_turn"); });
     await unlimited.complete({ ...completionRequest, maxTokens: 8_192 }); expect(requests.at(-1)?.maxTokens).toBe(8_192); // 无全局钳制：调用方给多少透传多少
+    // follow 模式：带会话主模型参数时覆盖配置值；无会话参数（扩展调用）仍用配置值兜底
+    const followRequests: StreamChatRequest[] = [];
+    const follow = clientFor(async function* (request) { followRequests.push(request); yield textEvent("ok"); yield doneEvent("end_turn"); }, { provider: "shared-provider", model: "fast-1", thinking: "disabled", effort: "low", paramMode: "follow" });
+    await follow.complete(completionRequest, { thinking: "enabled", effort: "high" });
+    expect(followRequests.at(-1)).toMatchObject({ thinking: "enabled", effort: "high" });
+    await follow.complete(completionRequest);
+    expect(followRequests.at(-1)).toMatchObject({ thinking: "disabled", effort: "low" });
     unlimited.setConfig({ provider: "disabled-provider", model: "fast-2" });
     await expect(unlimited.complete(completionRequest)).rejects.toThrow("快速模型服务商不可用");
     let attempts = 0;
@@ -188,6 +195,27 @@ describe("ModelRoleResolver", () => {
     expect([balanced.resolveWithFallback("cheap", sessionDefault), balanced.resolveWithFallback("balanced", sessionDefault)]).toEqual([{ provider: "main", model: "bal-m" }, { provider: "main", model: "bal-m" }]);
     const bare = await loadResolver({}, providers2); expect([bare.resolver.resolveWithFallback("premium", sessionDefault), bare.resolver.resolveWithFallback("balanced", sessionDefault)]).toEqual([sessionDefault, sessionDefault]); // balanced 自身未配置时不绕圈
   });
+  it("四档角色参数：默认跟随会话主模型，可切统一/单独；快速档默认沿用 fastModel 参数；回落时取命中档位参数", async () => {
+    const providers = new ProviderRegistry();
+    providers.register(makeStubProvider("main"));
+    const { settings, resolver } = await loadResolver({
+      OWC_ROLE_MODEL_PREMIUM: encodeFastModelSelection("main", "prem-m"),
+      OWC_ROLE_MODEL_BALANCED: encodeFastModelSelection("main", "bal-m"),
+      OWC_FAST_MODEL: encodeFastModelSelection("main", "fast-m"),
+      OWC_FAST_MODEL_THINKING: "enabled",
+      OWC_FAST_MODEL_EFFORT: "high",
+    }, providers);
+    const main = { thinking: "adaptive" as const, effort: "medium" as const };
+    expect(resolver.resolveRole("premium", main)).toEqual({ provider: "main", model: "prem-m", thinking: "adaptive", effort: "medium" });
+    expect(resolver.resolveRole("fast", main)).toEqual({ provider: "main", model: "fast-m", thinking: "enabled", effort: "high" });
+    await settings.update({ roleParamModePremium: "uniform", roleParamUniformThinking: "disabled", roleParamUniformEffort: "low" });
+    expect(resolver.resolveRole("premium", main)).toMatchObject({ provider: "main", model: "prem-m", thinking: "disabled", effort: "low" });
+    await settings.update({ roleParamModePremium: "custom", roleParamPremiumThinking: "enabled", roleParamPremiumEffort: "max", roleParamModeFast: "follow" });
+    expect(resolver.resolveRole("premium", main)).toMatchObject({ thinking: "enabled", effort: "max" });
+    expect(resolver.resolveRole("fast", main)).toMatchObject({ thinking: "adaptive", effort: "medium" });
+    // cheap 未配置模型 → 回落 balanced 模型并取 balanced 档参数（默认跟随主模型）
+    expect(resolver.resolveRole("cheap", main)).toEqual({ provider: "main", model: "bal-m", thinking: "adaptive", effort: "medium" });
+  });
 });
 /** 角色分发 fixture：main 首轮发出 spawn 调用；fm-provider/role-provider 只应收子代理请求（requests 按 provider 名收集主循环与子代理请求，靠 system 区分）。 */
 async function setupRoleSpawn(options: {
@@ -236,17 +264,20 @@ async function setupRoleSpawn(options: {
 
 describe("spawn 角色派发", () => {
   it("子代理走角色 provider/model 并记账到角色档、主循环系统提示标出映射；未配置或未指定时回落 balanced 再会话默认", async () => {
-    const fixture = await setupRoleSpawn({ env: { OWC_ROLE_MODEL_CHEAP: encodeFastModelSelection("role-provider", "role-model") }, spawnTool: "spawn_task", spawnInput: { prompt: "评审", role: "cheap" } });
+    const fixture = await setupRoleSpawn({ env: { OWC_ROLE_MODEL_CHEAP: encodeFastModelSelection("role-provider", "role-model"), OWC_ROLE_PARAM_MODE_CHEAP: "uniform", OWC_ROLE_PARAM_UNIFORM_THINKING: "enabled", OWC_ROLE_PARAM_UNIFORM_EFFORT: "high" }, spawnTool: "spawn_task", spawnInput: { prompt: "评审", role: "cheap" } });
     await fixture.runner.run(fixture.sessionId, "派单");
     const roleRequests = fixture.requests.get("role-provider") ?? [];
-    // 主 provider 不见子代理请求；子代理请求落角色 provider 且 system 为子代理提示
+    // 主 provider 不见子代理请求；子代理请求落角色 provider 且 system 为子代理提示；统一参数下发到子代理请求
     expect([roleRequests.length, roleRequests[0]?.model, roleRequests[0]?.system.includes("exploration sub-agent"), (fixture.requests.get("main") ?? []).every((request) => !request.system.includes("exploration sub-agent")), fixture.requests.has("fm-provider")]).toEqual([1, "role-model", true, true, false]);
+    expect(roleRequests[0]).toMatchObject({ thinking: "enabled", effort: "high" });
     const usage = await fixture.usageLog.readAll(); expect(usage).toHaveLength(1); expect(usage[0]).toMatchObject({ provider: "role-provider", model: "role-model", inputTokens: 7, outputTokens: 3 });
     // 主循环系统提示含角色映射段：cheap 指向配置，其余档标注回落
     const mainSystem = fixture.requests.get("main")?.[0]?.system ?? ""; expect([mainSystem.includes("Sub-agent model roles"), mainSystem.includes("cheap: lowest cost"), mainSystem.includes("role-model [role-provider]"), mainSystem.includes("not configured, falls back to balanced")]).toEqual([true, true, true, true]);
-    // 未指定 role 的子代理默认走 balanced
+    // 未指定 role 的子代理默认走 balanced；默认参数来源跟随会话主模型
     const unroled = await setupRoleSpawn({ env: { OWC_ROLE_MODEL_BALANCED: encodeFastModelSelection("fm-provider", "bal-model") }, spawnTool: "spawn_task", spawnInput: { prompt: "评审" } });
+    await unroled.sessions.updateConfig(unroled.sessionId, { provider: "main", model: "main-model", thinking: "enabled", effort: "high" });
     await unroled.runner.run(unroled.sessionId, "派单"); expect([(unroled.requests.get("fm-provider") ?? [])[0]?.model, (unroled.requests.get("main") ?? []).every((request) => !request.system.includes("exploration sub-agent"))]).toEqual(["bal-model", true]);
+    expect((unroled.requests.get("fm-provider") ?? [])[0]).toMatchObject({ thinking: "enabled", effort: "high" });
     // 角色未配置 → balanced；balanced 也未配置 → 会话默认模型
     const balanced = await setupRoleSpawn({ env: { OWC_ROLE_MODEL_BALANCED: encodeFastModelSelection("fm-provider", "bal-model") }, spawnTool: "spawn_task", spawnInput: { prompt: "评审", role: "cheap" } });
     await balanced.runner.run(balanced.sessionId, "派单"); expect((balanced.requests.get("fm-provider") ?? [])[0]?.model).toBe("bal-model");

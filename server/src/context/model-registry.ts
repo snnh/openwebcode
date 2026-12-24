@@ -5,6 +5,7 @@ import { getUserAgent } from "../user-agent.js";
 import { fetchFollowingRedirects, readJsonLimited, withTimeout } from "../http-utils.js";
 import { assertPublicHostname, assertSafeWebUrl, safeFetch, type LookupAll } from "../net-guard.js";
 import { normalizeGeminiBaseURL } from "../providers/gemini-request.js";
+import type { ChatInterfaceType } from "../providers/interface-types.js";
 import { lookupModelMetadata, type ModelMetadata } from "./model-metadata.js";
 import {
   getModelProfile,
@@ -33,7 +34,7 @@ interface ModelCredentials {
 
 export interface ModelProviderCredentials {
   provider: string;
-  interfaceType: "anthropic-messages" | "openai-chat-completions" | "openai-responses" | "gemini-generate-content";
+  interfaceType: ChatInterfaceType;
   apiKey?: string;
   baseURL?: string;
 }
@@ -116,6 +117,7 @@ function cloneCapabilities(capabilities: ModelCapabilities): ModelCapabilities {
     effort: [...capabilities.effort],
     ...(capabilities.serviceTiers ? { serviceTiers: [...capabilities.serviceTiers] } : {}),
     ...(capabilities.reasoningModes ? { reasoningModes: [...capabilities.reasoningModes] } : {}),
+    ...(capabilities.decision !== undefined ? { decision: capabilities.decision } : {}),
   };
 }
 
@@ -146,6 +148,7 @@ function normalizeCatalogModel(model: CatalogModel, source: ModelSource): Catalo
       ...materializeReasoningModes(raw?.reasoningModes, fallback.reasoningModes),
       ...materializeOptionalBoolean("persistentReasoning", raw?.persistentReasoning, fallback.persistentReasoning),
       ...materializeOptionalBoolean("background", raw?.background, fallback.background),
+      ...(typeof raw?.decision === "boolean" ? { decision: raw.decision } : fallback.decision !== undefined ? { decision: fallback.decision } : {}),
     },
   };
 }
@@ -262,6 +265,9 @@ function normalizeSyncedCapabilities(value: unknown, fallback: ModelCapabilities
   if (value.background !== undefined && typeof value.background !== "boolean") {
     throw new Error("Invalid catalog capabilities.background");
   }
+  if (value.decision !== undefined && typeof value.decision !== "boolean") {
+    throw new Error("Invalid catalog capabilities.decision");
+  }
   return {
     modalities: strictKnownValues(value.modalities, "modalities", fallback.modalities, MODEL_MODALITIES),
     // Legacy and partial remote catalogs deliberately default to the metadata fallback (currently false).
@@ -276,6 +282,7 @@ function normalizeSyncedCapabilities(value: unknown, fallback: ModelCapabilities
     ...materializeReasoningModes(value.reasoningModes, fallback.reasoningModes),
     ...materializeOptionalBoolean("persistentReasoning", value.persistentReasoning, fallback.persistentReasoning),
     ...materializeOptionalBoolean("background", value.background, fallback.background),
+    ...(typeof value.decision === "boolean" ? { decision: value.decision } : fallback.decision !== undefined ? { decision: fallback.decision } : {}),
   };
 }
 

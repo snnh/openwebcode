@@ -18,7 +18,7 @@ export function DefaultsSection(): ReactElement {
   const setDefaults = setSessionDefaults;
   const providers = useProvidersQuery().data ?? [];
   const models = useModelsQuery().data ?? [];
-  const availableModels = models.filter((item) => providers.includes(item.provider));
+  const availableModels = models.filter((item) => providers.includes(item.provider) && item.capabilities.decision !== true);
   const selected = defaults.provider && defaults.model ? JSON.stringify([defaults.provider, defaults.model]) : "";
   return (
     <div className="settings-grid">

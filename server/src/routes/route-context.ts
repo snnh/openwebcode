@@ -240,7 +240,7 @@ export function isSharePublicRoute(pathname: string): boolean {
 }
 
 export function resolveDefaultModel(provider: string, models: ModelRegistry | undefined): string {
-  return models?.list().find((model) => model.provider === provider)?.id ?? "";
+  return models?.list().find((model) => model.provider === provider && model.capabilities.decision !== true)?.id ?? "";
 }
 
 /**
@@ -256,7 +256,7 @@ export function resolveDefaultSelection(
   const selection = settings?.effective().defaultModel;
   if (!selection || !providers.get(selection.provider)) return undefined;
   if (settings && !settings.configuredProviderNames().includes(selection.provider)) return undefined;
-  if (models && !models.list().some((model) => model.provider === selection.provider && model.id === selection.model)) return undefined;
+  if (models && !models.list().some((model) => model.provider === selection.provider && model.id === selection.model && model.capabilities.decision !== true)) return undefined;
   return selection;
 }
 

@@ -164,7 +164,7 @@ core（ctest）：`test_protocol.py` / `test_fs.py` / `test_index_scan.py` / `te
 
 1. 模型调用统一走 `@snnh/llm-api`（`server/src/providers/llm-api-provider.ts`）：认证、超时、SSE 分帧、usage/error 归一由库负责；OWC 只保留协议请求体构造与事件映射。rawBody 请求使用 `RawBodyChatRequest`，普通请求的 `messages` 必填。0.4.1 起 `service_tier` / Responses `reasoning.mode` 由协议请求体构造器按模型目录声明写入；persistent reasoning 走 `llm.responses.create()` + `wait()`（rawBody 强制 `background:true`、hosted clock 与 24h deadline），最终 `ResponsesResponse.output` 映射回 `ProviderEvent`。依赖以 git commit 固定，且库内提交了 `dist/` 以支持 `npm ci --ignore-scripts`；`npm ci` 通过 Git 拉取公开仓库，构建环境需安装 Git ≥ 2.25（git-shadow 快照创建使用 `--pathspec-from-file`）。
 2. 新接口类型先在 `@snnh/llm-api` 增加 adapter（`src/*.ts` + `types.ts`），再给 `LLMApiProvider` 增加请求体构造分支；Gemini 原生的请求体在 `providers/gemini-request.ts`（含 thinking/tool 签名回放与 functionResponse 配对）。`Provider` 接口（`name` + `streamChat(req): AsyncIterable<ProviderEvent>`）与事件类型见 `providers/provider.ts`。
-3. 装配在 `provider-profiles-runtime.ts`：按服务商配置的 `interfaceType` 实例化 `LLMApiProvider` 并 `providers.register(...)`。新接口类型要同步加进 `provider-profiles.ts` 的 `ModelInterfaceType` 校验和设置页下拉。
+3. 装配在 `provider-profiles-runtime.ts`：四种对话 `interfaceType` 实例化 `LLMApiProvider` 并 `providers.register(...)`；决策接口（`systemone` / `openai-decisions`）不注册为对话 Provider，由 `decision-service.ts` 按服务商档案构建 `llm.decide()` 客户端。新接口类型要同步加进 `providers/interface-types.ts` 的 `MODEL_INTERFACE_TYPES`、`provider-profiles.ts` 校验和设置页下拉；决策模型目录能力用 `capabilities.decision` 标记并从对话/会话选择中排除。
 4. 配置项走 `settings-service.ts` 的 `FIELDS` 声明式（group/label/env/validate/restartRequired）。
 5. 测试：协议请求体可在 `anthropic-request.ts` / `openai-compatible-provider.ts` / `openai-responses-provider.ts` / `gemini-request.ts` 的纯函数上断言；传输/事件边界用 `test/llm-api-provider.test.ts` 的 fake fetch。
 6. 错误映射：`LLMApiProvider.mapError` 把 `QUOTA_EXHAUSTED` 归为不可重试 `quota`，把 `reason="tool-arguments-truncated"` 的 `INVALID_TOOL_ARGUMENTS` 归为可重试 `stream_interrupted`；新增 `ProviderErrorKind` 时同步 `web/src/lib/contracts/misc.ts` 的 `AgentErrorKind` 与错误卡提示。
@@ -201,9 +201,9 @@ core（ctest）：`test_protocol.py` / `test_fs.py` / `test_index_scan.py` / `te
 
 ### 写扩展
 
-v1 扩展跑在独立的 Extension Host 子进程，经 IPC 拿到注入的 `ctx`，manifest 声明权限、能力调用逐项校验。能注册 agent 工具、读会话和上下文（含只读会话 `compact/` 归档的 `context.readVaultFile`）、订阅事件、私有存储、私有 HTTP 路由、快速模型通道、提示词钩子、工具塑形等。权限与能力的完整对照表看 `server/src/extensions/types.ts`，可运行的完整示例在 `examples/extensions/demo/`。扩展是可信代码（安全级别 ≈ yolo），只装自己信得过的。
+v1 扩展跑在独立的 Extension Host 子进程，经 IPC 拿到注入的 `ctx`，manifest 声明权限、能力调用逐项校验。能注册 agent 工具、读会话和上下文（含只读会话 `compact/` 归档的 `context.readVaultFile`）、订阅事件、私有存储、私有 HTTP 路由、快速模型通道（`ctx.model.complete` / `ctx.model.vision`）、决策模型通道（`ctx.model.decide`，需 `model:decide` 权限）、提示词钩子、工具塑形等。权限与能力的完整对照表看 `server/src/extensions/types.ts`，可运行的完整示例在 `examples/extensions/demo/`。扩展是可信代码（安全级别 ≈ yolo），只装自己信得过的。
 
-实现按职责拆分：`extension-manager.ts`（生命周期、权限门禁、IPC 与宿主按需启停）、`manifest.ts`（manifest/权限/路由校验）、`extension-storage.ts`（私有存储与配额）、`extension-model-api.ts` / `extension-provider-api.ts` / `extension-session-import.ts`（能力分发）、`session-projection.ts`（会话字段白名单）、`extension-host-process.ts`（宿主进程与钩子执行）。权限全集以 `types.ts` 的 `EXTENSION_PERMISSIONS` 为唯一来源。
+实现按职责拆分：`extension-manager.ts`（生命周期、权限门禁、IPC 与宿主按需启停）、`manifest.ts`（manifest/权限/路由校验）、`extension-storage.ts`（私有存储与配额）、`extension-model-api.ts`（`model.complete` / `model.vision` / `model.decide` 校验与分发）/ `extension-provider-api.ts` / `extension-session-import.ts`（能力分发）、`decision-service.ts`（决策模型 `llm.decide` 封装）、`session-projection.ts`（会话字段白名单）、`extension-host-process.ts`（宿主进程与钩子执行）。权限全集以 `types.ts` 的 `EXTENSION_PERMISSIONS` 为唯一来源。
 
 manifest 可选声明 `configSchema`（JSON Schema 子集）：设置页据此把扩展配置渲染成类型化表单而不是原始 JSON 编辑，保存时 server 做松散校验（类型/枚举/未知键，只查顶层一层，`server/src/extensions/config-schema.ts`）。表单支持的属性形态（`web/src/settings/sections/ExtensionConfigForm.tsx` 的 `parseConfigSchema`）：`string`（可带 `enum` 渲染下拉）、`number`/`integer`（可带 `minimum`/`maximum`）、`boolean`、一层 `object` 嵌套组（带 `properties`）、字符串字典（`additionalProperties: { "type": "string" }`，按「键=值」行编辑）。每个属性应给 `title` 和 `description`，表单会展示为字段名与说明文字；未覆盖的既有配置键在保存时原样保留。官方扩展的英文字段文案映射在 `ExtensionsSection.tsx` 的 `OFFICIAL_FIELD_EN`。
 

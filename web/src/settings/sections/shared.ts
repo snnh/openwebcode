@@ -17,6 +17,26 @@ export function formatSettingValue(value: SettingValue | null | undefined): stri
   return String(value);
 }
 
+const THINKING_OPTION_LABELS: Record<string, { zh: string; en: string }> = {
+  disabled: { zh: "关闭", en: "Disabled" },
+  adaptive: { zh: "自适应", en: "Adaptive" },
+  enabled: { zh: "开启", en: "Enabled" },
+};
+const EFFORT_OPTION_LABELS: Record<string, { zh: string; en: string }> = {
+  none: { zh: "跟随模型默认", en: "Model default" },
+  low: { zh: "低", en: "Low" },
+  medium: { zh: "中", en: "Medium" },
+  high: { zh: "高", en: "High" },
+  xhigh: { zh: "很高", en: "Very high" },
+  max: { zh: "最大", en: "Max" },
+  ultra: { zh: "极高", en: "Ultra" },
+};
+const ROLE_PARAM_MODE_LABELS: Record<string, { zh: string; en: string }> = {
+  follow: { zh: "跟随主模型", en: "Follow main model" },
+  uniform: { zh: "统一设置", en: "Shared parameters" },
+  custom: { zh: "单独设置", en: "Custom parameters" },
+};
+
 /** 选项值的本地化标签（服务端只给 value；缺省回退服务端 label）。 */
 export const SETTING_OPTION_LABELS: Record<string, Record<string, { zh: string; en: string }>> = {
   runtimeMode: {
@@ -48,20 +68,20 @@ export const SETTING_OPTION_LABELS: Record<string, Record<string, { zh: string; 
     max: { zh: "最大", en: "Max" },
     ultra: { zh: "极高", en: "Ultra" },
   },
-  fastModelEffort: {
-    none: { zh: "跟随模型默认", en: "Model default" },
-    low: { zh: "低", en: "Low" },
-    medium: { zh: "中", en: "Medium" },
-    high: { zh: "高", en: "High" },
-    xhigh: { zh: "很高", en: "Very high" },
-    max: { zh: "最大", en: "Max" },
-    ultra: { zh: "极高", en: "Ultra" },
-  },
-  fastModelThinking: {
-    disabled: { zh: "关闭", en: "Disabled" },
-    adaptive: { zh: "自适应", en: "Adaptive" },
-    enabled: { zh: "开启", en: "Enabled" },
-  },
+  fastModelEffort: EFFORT_OPTION_LABELS,
+  fastModelThinking: THINKING_OPTION_LABELS,
+  roleParamUniformEffort: EFFORT_OPTION_LABELS,
+  roleParamUniformThinking: THINKING_OPTION_LABELS,
+  roleParamPremiumEffort: EFFORT_OPTION_LABELS,
+  roleParamPremiumThinking: THINKING_OPTION_LABELS,
+  roleParamBalancedEffort: EFFORT_OPTION_LABELS,
+  roleParamBalancedThinking: THINKING_OPTION_LABELS,
+  roleParamCheapEffort: EFFORT_OPTION_LABELS,
+  roleParamCheapThinking: THINKING_OPTION_LABELS,
+  roleParamModePremium: ROLE_PARAM_MODE_LABELS,
+  roleParamModeBalanced: ROLE_PARAM_MODE_LABELS,
+  roleParamModeFast: ROLE_PARAM_MODE_LABELS,
+  roleParamModeCheap: ROLE_PARAM_MODE_LABELS,
   defaultSnapshotMode: {
     auto: { zh: "自动（每轮用户消息前）", en: "Automatic (before each user message)" },
     manual: { zh: "仅手动", en: "Manual only" },
@@ -156,13 +176,25 @@ export const SETTINGS_FIELD_EN: Record<string, { label: string; description?: st
   syncIntervalMinutes: { label: "Remote sync interval (minutes)", description: "0 means manual sync only; a value above 0 enables periodic sync (maximum 35,791 minutes)" },
   providerStreamIdleMs: { label: "Stream idle timeout (ms)", description: "SSE stream idle timeout (half-open connection fallback): 0 disables the idle timeout; blank uses the provider's built-in default. Applies at the next provider registration (restart or provider-profile change)" },
   fastModel: { label: "Fast model", description: "Used for context compaction and Content Lens, and as the fast sub-agent role; models come from the unified catalog of enabled providers" },
-  fastModelThinking: { label: "Thinking" },
-  fastModelEffort: { label: "Effort" },
+  fastModelThinking: { label: "Fast tier thinking", description: "Used when the fast tier parameter source is Custom; for Follow main model, compaction/Content Lens still fall back to this value when no session context is available" },
+  fastModelEffort: { label: "Fast tier effort", description: "Used when the fast tier parameter source is Custom; none means model default" },
+  roleParamModeFast: { label: "Fast tier parameter source", description: "follow = use the session main model's thinking switch and effort; uniform = use the shared tier parameters; custom = use the fast tier's own parameters (default)" },
   fastModelTimeoutMs: { label: "Fast model timeout (ms)", description: "Per-attempt timeout for fast model requests (1000-900000, default 60000); raise it for slow thinking models — a timeout retries as a failure" },
   defaultModel: { label: "Session default model", description: "Default provider and model for new sessions; leave empty to fall back to the first catalog model of the first enabled provider" },
+  roleParamUniformThinking: { label: "Shared tier thinking", description: "Thinking switch used when any tier parameter source is set to Shared parameters" },
+  roleParamUniformEffort: { label: "Shared tier effort", description: "Thinking effort used when any tier parameter source is set to Shared parameters; none means model default" },
   roleModelPremium: { label: "Premium tier model", description: "Model for the premium sub-agent role: hard reasoning and deep review; falls back to the balanced tier when unset" },
+  roleParamModePremium: { label: "Premium tier parameter source", description: "follow = use the session main model's thinking switch and effort; uniform = use the shared tier parameters; custom = use the premium tier's own parameters" },
+  roleParamPremiumThinking: { label: "Premium tier thinking", description: "Used when the premium tier parameter source is Custom" },
+  roleParamPremiumEffort: { label: "Premium tier effort", description: "Used when the premium tier parameter source is Custom; none means model default" },
   roleModelBalanced: { label: "Balanced tier model", description: "Model for the balanced sub-agent role: the default quality/cost trade-off; sub-agents default to this tier when no role is given, falling back to the session default when unset" },
+  roleParamModeBalanced: { label: "Balanced tier parameter source", description: "follow = use the session main model's thinking switch and effort; uniform = use the shared tier parameters; custom = use the balanced tier's own parameters" },
+  roleParamBalancedThinking: { label: "Balanced tier thinking", description: "Used when the balanced tier parameter source is Custom" },
+  roleParamBalancedEffort: { label: "Balanced tier effort", description: "Used when the balanced tier parameter source is Custom; none means model default" },
   roleModelCheap: { label: "Cheap tier model", description: "Model for the cheap sub-agent role: bulk, low-stakes fan-out work; falls back to the balanced tier when unset" },
+  roleParamModeCheap: { label: "Cheap tier parameter source", description: "follow = use the session main model's thinking switch and effort; uniform = use the shared tier parameters; custom = use the cheap tier's own parameters" },
+  roleParamCheapThinking: { label: "Cheap tier thinking", description: "Used when the cheap tier parameter source is Custom" },
+  roleParamCheapEffort: { label: "Cheap tier effort", description: "Used when the cheap tier parameter source is Custom; none means model default" },
   defaultLanguage: { label: "Default model language" },
   agentMaxTurns: { label: "Max turns per message", description: "Maximum agent turns allowed per user message; the task ends with a failure once reached. Increase for long tasks (1-1000)" },
   chatRunTimeoutMs: { label: "Chat run timeout (ms)", description: "Total run-time safety limit for one Chat run (0 = unlimited); defaults to 30 minutes. On timeout the run stops and generated content is kept" },

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createLLM, isLLMError, type LLM, type LLMEvent, type LLMConfig, type RawBodyChatRequest, type ResponsesResponse } from "@snnh/llm-api";
+import { createLLM, isLLMError, type LLM, type LLMEvent, type LLMConfig, type RawBodyChatRequest, type ResponsesResponse, type StopReason } from "@snnh/llm-api";
 import { getUserAgent } from "../user-agent.js";
 import { buildAnthropicBody, type AnthropicProviderOptions } from "./anthropic-request.js";
 import { buildGeminiBody, normalizeGeminiBaseURL } from "./gemini-request.js";
@@ -9,21 +9,33 @@ import { buildOpenAICompatibleBody, type OpenAICompatibleProviderOptions } from 
 import { buildOpenAIResponsesBody, type OpenAIResponsesProviderOptions } from "./openai-responses-provider.js";
 import { encodeTextSignatureV1 } from "./responses-replay.js";
 import { parseArguments } from "./shared.js";
+import type { ChatInterfaceType } from "./interface-types.js";
 
 /** llm-api 0.4.1 的 provider id 接受 ASCII 与 CJK；OWC 配置名还允许空格等字符。 */
 const LLM_API_ID = /^[A-Za-z0-9._:/\-\u3007\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]{1,64}$/;
 
+/** 把 llm-api 停止原因收敛到 OWC 的 ProviderEvent 联合：pause_turn 表示服务端工具暂停，
+ *  OWC 无对应续跑语义，按正常结束处理（避免当作流截断触发重试）。 */
+function mapStopReason(reason: StopReason): Extract<ProviderEvent, { type: "done" }>["stopReason"] {
+  return reason === "pause_turn" ? "end_turn" : reason;
+}
+
 /** 把用户可见的配置名稳定映射为库内合法 id，注册表仍使用原始名称。 */
-function llmApiProviderId(name: string): string {
+export function llmApiProviderId(name: string): string {
   if (LLM_API_ID.test(name)) return name;
   return `owc-${createHash("sha256").update(name).digest("hex").slice(0, 16)}`;
 }
 
 export interface LLMApiProviderOptions {
   name: string;
-  interfaceType: "anthropic-messages" | "openai-chat-completions" | "openai-responses" | "gemini-generate-content";
+  interfaceType: ChatInterfaceType;
   baseURL?: string;
+  /** 接口路径（可选；缺省按接口协议默认路径）。 */
+  path?: string;
   apiKey?: string;
+  /** 自定义 API Key 请求头 / 认证方案（决策端点或 Azure 等需要）。 */
+  authHeader?: string;
+  authScheme?: string;
   promptCaching?: boolean;
   includeUsage?: boolean;
   extraBody?: Record<string, unknown>;
@@ -97,6 +109,8 @@ export class LLMApiProvider implements Provider {
     const baseURL = this.interfaceType === "gemini-generate-content"
       ? normalizeGeminiBaseURL(this.options.baseURL)
       : this.options.baseURL;
+    const resolverPath = this.options.path ?? (anthropic ? anthropicPath : undefined);
+    const customAuth = this.options.authHeader !== undefined || this.options.authScheme !== undefined;
     return {
       version: 1,
       force: true,
@@ -106,11 +120,18 @@ export class LLMApiProvider implements Provider {
         interfaceType: this.interfaceType,
         // Anthropic SDK 的 baseURL 语义是「站点根」，messages 路径固定为 /v1/messages；
         // OWC 档案预设同样保存站点根（如 https://api.anthropic.com）。OpenAI 系的
-        // baseURL 则已含 /v1，故只在 Anthropic 上补 path。
+        // baseURL 则已含 /v1，故只在 Anthropic 上补 path；档案显式配置 path 时优先。
         ...(anthropic
-          ? { baseUrl: anthropicBase, path: anthropicPath }
+          ? { baseUrl: anthropicBase, ...(resolverPath ? { path: resolverPath } : {}) }
           : baseURL ? { baseUrl: baseURL } : {}),
+        ...(!anthropic && resolverPath ? { path: resolverPath } : {}),
         ...(this.options.apiKey ? { apiKey: this.options.apiKey } : {}),
+        ...(customAuth
+          ? { auth: {
+              ...(this.options.authHeader ? { header: this.options.authHeader } : {}),
+              ...(this.options.authScheme !== undefined ? { scheme: this.options.authScheme } : {}),
+            } }
+          : {}),
         // 生产并发上限由 ProviderRegistry 的 ConcurrencyLimitedProvider 统一包装，
         // 这里不再叠加第二队列。重试同理收口在 retry.ts。
         caching: anthropic ? (this.promptCaching ? "explicit" : "none") : "auto",
@@ -362,7 +383,7 @@ export class LLMApiProvider implements Provider {
       ?? (response.status === "incomplete" ? "max_tokens" : emittedTool ? "tool_use" : "end_turn");
     yield {
       type: "done",
-      stopReason,
+      stopReason: mapStopReason(stopReason),
       ...(response.serviceTier ? { serviceTier: response.serviceTier } : {}),
     };
   }
@@ -381,7 +402,7 @@ export class LLMApiProvider implements Provider {
         // truncated 辅助字段，避免改变 turn 累加器与落盘事件形状。
         return {
           type: "done",
-          stopReason: event.stopReason,
+          stopReason: mapStopReason(event.stopReason),
           ...(event.serviceTier ? { serviceTier: event.serviceTier } : {}),
         };
       case "text_end":

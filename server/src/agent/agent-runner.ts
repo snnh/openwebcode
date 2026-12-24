@@ -20,7 +20,7 @@ import { RepoMapGenerator, DEFAULT_REPO_MAP_BUDGET } from "../context/repo-map.j
 import { IndexManager, IndexUnavailableError } from "../index/index-manager.js";
 import type { DiagnosticsService } from "../diagnostics/service.js";
 import type { ScmService } from "../scm/service.js";
-import { estimateMessageTokens, estimateTokens, getModelProfile, type ModelProfile } from "../context/model-profile.js";
+import { estimateMessageTokens, estimateTokens, getModelProfile, type EffortLevel, type ModelProfile, type ThinkingMode } from "../context/model-profile.js";
 import { calculateUsageCost } from "../cost/cost-calculator.js";
 import type { ExchangeRateService } from "../cost/exchange-rate.js";
 import type { PricingCatalog } from "../cost/pricing-catalog.js";
@@ -356,6 +356,9 @@ interface ResolvedSubAgent {
   modelOverride?: string;
   /** 角色档/frontmatter provider: 解析出的 provider 覆盖；缺省用会话 provider。 */
   providerOverride?: string;
+  /** 角色档参数解析结果（thinking/effort）；未显式配置时沿用会话主模型参数。 */
+  thinking?: ThinkingMode;
+  effort?: EffortLevel;
   toolNames: string[];
   maxTurns?: number;
 }
@@ -2653,13 +2656,26 @@ export class AgentRunner {
     const session = await this.sessions.getMeta(sessionId);
     const toolsAllow = session?.toolsAllow;
     const toolsDeny = session?.toolsDeny;
-    /** 角色档解析为 provider+model 覆盖；未配置时留空，由调用方 ?? 回落会话模型。
-     *  未显式指定 role 时默认 balanced 档（resolveWithFallback 未配置返回 undefined，自然回落会话模型）。 */
+    const mainParams = {
+      ...(session?.thinking ? { thinking: session.thinking } : {}),
+      ...(session?.effort ? { effort: session.effort } : {}),
+    };
+    const applyMain = (base: ResolvedSubAgent): ResolvedSubAgent => ({ ...base, ...mainParams });
+    /** 角色档解析为 provider+model 覆盖并附加档位参数（follow/uniform/custom）；未配置时留空，
+     *  由调用方 ?? 回落会话模型并沿用会话主模型参数。
+     *  未显式指定 role 时默认 balanced 档（resolveRole 未配置返回 undefined，自然回落会话模型）。 */
     const applyRole = (base: ResolvedSubAgent, role: ModelRole | undefined): ResolvedSubAgent => {
       const effectiveRole = role ?? "balanced";
-      if (!this.modelRoles) return base;
-      const selection = this.modelRoles.resolveWithFallback(effectiveRole, undefined);
-      return selection ? { ...base, providerOverride: selection.provider, modelOverride: selection.model } : base;
+      if (!this.modelRoles) return applyMain(base);
+      const selection = this.modelRoles.resolveRole(effectiveRole, mainParams);
+      if (!selection) return applyMain(base);
+      return {
+        ...base,
+        providerOverride: selection.provider,
+        modelOverride: selection.model,
+        ...(selection.thinking ? { thinking: selection.thinking } : {}),
+        ...(selection.effort ? { effort: selection.effort } : {}),
+      };
     };
     const builtin = agentName ? getBuiltinSubAgent(agentName) : undefined;
     if (builtin) {
@@ -2685,7 +2701,7 @@ export class AgentRunner {
       toolNames: this.filterSubAgentTools(sessionId, requested, undefined, toolsAllow, toolsDeny),
     };
     // frontmatter 显式 provider:/model: 优先；否则 frontmatter role: > 调用参数 role
-    return explicit ? resolved : applyRole(resolved, definition?.role ?? (requestedRole as ModelRole | undefined));
+    return explicit ? applyMain(resolved) : applyRole(resolved, definition?.role ?? (requestedRole as ModelRole | undefined));
   }
 
   /** allowlist 以内置名为准：先把可能的工具形态别名解析回内置名再过滤；再套会话级 toolsAllow/toolsDeny。 */
@@ -2789,6 +2805,8 @@ export class AgentRunner {
           : {}),
         serverWebSearch: this.getWebSearchMode() === "model-api",
         ...(resolved.modelOverride ? { modelOverride: resolved.modelOverride } : {}),
+        ...(resolved.thinking ? { thinking: resolved.thinking } : {}),
+        ...(resolved.effort ? { effort: resolved.effort } : {}),
         ...(systemExtra ? { systemExtra } : {}),
         ...(resolved.name ? { agent: resolved.name } : {}),
         agentKind: resolved.kind,
@@ -3635,8 +3653,13 @@ export class AgentRunner {
     try {
       let text: string;
       if (reviewModel === "fast") {
-        // FastModelClient.complete 不接受外部 signal，用竞速实现超时/中止（底层请求会自行收尾）
-        text = (await raceAbort(this.fastModel!.complete({ system, prompt, maxTokens: 256 }), combined)).text;
+        // FastModelClient.complete 不接受外部 signal，用竞速实现超时/中止（底层请求会自行收尾）；
+        // follow 模式下审核调用同样跟随会话主模型的 thinking/effort。
+        const fastMain = {
+          ...(session.thinking ? { thinking: session.thinking } : {}),
+          ...(session.effort ? { effort: session.effort } : {}),
+        };
+        text = (await raceAbort(this.fastModel!.complete({ system, prompt, maxTokens: 256 }, fastMain), combined)).text;
       } else {
         const provider = this.providers.get(session.provider);
         if (!provider) return { verdict: "high", rationale: "当前服务商不可用，无法自动审核", model };
@@ -3851,6 +3874,8 @@ export class AgentRunner {
             : {}),
           serverWebSearch: this.getWebSearchMode() === "model-api",
           ...(resolved.modelOverride ? { modelOverride: resolved.modelOverride } : {}),
+          ...(resolved.thinking ? { thinking: resolved.thinking } : {}),
+          ...(resolved.effort ? { effort: resolved.effort } : {}),
           ...(systemExtra ? { systemExtra } : {}),
           ...(resolved.name ? { agent: resolved.name } : {}),
           agentKind: resolved.kind,
@@ -4044,6 +4069,8 @@ export class AgentRunner {
                 : {}),
               serverWebSearch: this.getWebSearchMode() === "model-api",
               ...(effective.modelOverride ? { modelOverride: effective.modelOverride } : {}),
+              ...(effective.thinking ? { thinking: effective.thinking } : {}),
+              ...(effective.effort ? { effort: effective.effort } : {}),
               ...(systemExtra ? { systemExtra } : {}),
               ...(effective.name ? { agent: effective.name } : {}),
               agentKind: effective.kind,
@@ -4912,7 +4939,7 @@ export class AgentRunner {
   private async runSwarmSynthesis(
     sessionId: string,
     toolCallId: string,
-    session: { provider: string; model: string },
+    session: SessionMeta,
     spec: { role?: ModelRole; maxTurns?: number },
     template: string,
     outcomes: Array<{ ok: boolean; conclusion?: string; error?: string }>,
@@ -4922,9 +4949,15 @@ export class AgentRunner {
     signal: AbortSignal,
   ): Promise<string> {
     const role = spec.role ?? "balanced";
-    const selection = this.modelRoles?.resolveWithFallback(role, undefined);
+    const mainParams = {
+      ...(session.thinking ? { thinking: session.thinking } : {}),
+      ...(session.effort ? { effort: session.effort } : {}),
+    };
+    const selection = this.modelRoles?.resolveRole(role, mainParams);
     const providerName = selection?.provider ?? session.provider;
     const model = selection?.model ?? session.model;
+    const thinking = selection ? selection.thinking : session.thinking;
+    const effort = selection ? selection.effort : session.effort;
     const routing = selection ? `${providerName}/${model}` : `${model} (session default)`;
     this.events.publish({ source: "agent", type: "subagent.synthesis", sessionId, payload: { toolCallId, phase: "started", model, provider: providerName } });
     try {
@@ -4964,6 +4997,8 @@ export class AgentRunner {
           messages,
           tools: [],
           signal,
+          ...(thinking ? { thinking } : {}),
+          ...(effort ? { effort } : {}),
           reasoningContent: capabilities.reasoningContent !== false,
           ...(capabilities.responsesEncryptedReplay ? { responsesEncryptedReplay: true } : {}),
           ...(capabilities.thinkingStyle ? { thinkingStyle: capabilities.thinkingStyle } : {}),

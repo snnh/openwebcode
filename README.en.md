@@ -95,7 +95,7 @@ Can't connect or see any models? Check the [provider FAQ](./help/faq.md#模型�
 | Manage context and costs | Inspect token usage, cache hits, and estimated costs in USD or CNY. Retrieve long logs on demand and compact context automatically near the window limit. |
 | Reuse results | Group or archive sessions and export HTML, Markdown, or JSONL. Optional [Chat mode](./help/usage.md#chat-模式) keeps its own sessions and permissions. |
 
-OpenWebCode supports **Anthropic Messages**, **OpenAI Chat Completions**, **OpenAI Responses**, **Google Gemini `generateContent`**, and compatible endpoints such as those offered by DeepSeek, Qwen, and Ollama. Tool calls, images, audio, reasoning, and web access depend on the model and protocol. See [models and costs](./help/usage.md#模型与成本) and [web access](./help/usage.md#联网代理与离线模式).
+OpenWebCode supports **Anthropic Messages**, **OpenAI Chat Completions**, **OpenAI Responses**, **Google Gemini `generateContent`**, decision-model endpoints **System One / OpenAI Decisions** (called through extension `model.decide`, never selected for chat), and compatible endpoints such as those offered by DeepSeek, Qwen, and Ollama. Tool calls, images, audio, reasoning, and web access depend on the model and protocol. See [models and costs](./help/usage.md#模型与成本) and [web access](./help/usage.md#联网代理与离线模式).
 
 ### Composer shortcuts
 

@@ -13,6 +13,9 @@ interface ModelProviderForm {
   enabled: boolean;
   interfaceType: ModelInterfaceType;
   baseURL: string;
+  path: string;
+  authHeader: string;
+  authScheme: string;
   apiKey: string;
   promptCaching: boolean;
   reasoningSummary: boolean;
@@ -25,6 +28,9 @@ const emptyModelProvider = (): ModelProviderForm => ({
   enabled: true,
   interfaceType: "openai-chat-completions",
   baseURL: "",
+  path: "",
+  authHeader: "",
+  authScheme: "",
   apiKey: "",
   promptCaching: true,
   reasoningSummary: true,
@@ -36,6 +42,9 @@ interface ModelProviderPreset {
   name: string;
   interfaceType: ModelInterfaceType;
   baseURL: string;
+  path?: string;
+  authHeader?: string;
+  authScheme?: string;
   codingPlan?: boolean;
 }
 
@@ -54,6 +63,12 @@ const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
   { name: "OpenRouter", interfaceType: "openai-chat-completions", baseURL: "https://openrouter.ai/api/v1" },
   { name: "腾讯云", interfaceType: "openai-chat-completions", baseURL: "https://tokenhub.tencentmaas.com/v1" },
   { name: "智谱 GLM", interfaceType: "openai-chat-completions", baseURL: "https://open.bigmodel.cn/api/paas/v4" },
+  // 决策模型端点（@snnh/llm-api systemone / openai-decisions）：
+  { name: "阿里云百炼决策模型", interfaceType: "systemone", baseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1", path: "/systemone" },
+  { name: "TypeSafe Jev", interfaceType: "systemone", baseURL: "https://api.typesafe.ai/v1", path: "/systemone" },
+  { name: "Perplexity Decisions", interfaceType: "systemone", baseURL: "https://api.perplexity.ai/v1", path: "/decisions" },
+  { name: "OpenAI Decisions", interfaceType: "openai-decisions", baseURL: "https://api.openai.com/v1" },
+  { name: "Microsoft Foundry Decision", interfaceType: "systemone", baseURL: "https://YOUR-RESOURCE.services.ai.azure.com", path: "/providers/microsoft/v1/systemone", authHeader: "api-key", authScheme: "" },
 ];
 
 interface WebProviderForm {
@@ -153,6 +168,9 @@ export function ModelProvidersSection(): ReactElement {
       enabled: profile.enabled,
       interfaceType: profile.interfaceType,
       baseURL: profile.baseURL ?? "",
+      path: profile.path ?? "",
+      authHeader: profile.authHeader ?? "",
+      authScheme: profile.authScheme ?? (profile.authHeader ? "Bearer" : ""),
       apiKey: "",
       promptCaching: profile.promptCaching !== false,
       reasoningSummary: profile.reasoningSummary !== false,
@@ -180,6 +198,10 @@ export function ModelProvidersSection(): ReactElement {
       enabled: modelForm.enabled,
       interfaceType: modelForm.interfaceType,
       ...(modelForm.baseURL.trim() ? { baseURL: modelForm.baseURL.trim() } : { baseURL: null }),
+      ...(modelForm.path.trim() ? { path: modelForm.path.trim() } : { path: null }),
+      ...(modelForm.authHeader.trim() || modelForm.authScheme.trim()
+        ? { authHeader: modelForm.authHeader.trim() || null, authScheme: modelForm.authScheme.trim() }
+        : { authHeader: null, authScheme: null }),
       ...(modelForm.interfaceType === "anthropic-messages" ? { promptCaching: modelForm.promptCaching } : {}),
       ...(modelForm.interfaceType === "openai-responses" ? { reasoningSummary: modelForm.reasoningSummary } : {}),
       extraBody,
@@ -200,6 +222,9 @@ export function ModelProvidersSection(): ReactElement {
       enabled: modelForm.enabled,
       interfaceType: modelForm.interfaceType,
       ...(modelForm.baseURL.trim() ? { baseURL: modelForm.baseURL.trim() } : {}),
+      ...(modelForm.path.trim() ? { path: modelForm.path.trim() } : {}),
+      ...(modelForm.authHeader.trim() ? { authHeader: modelForm.authHeader.trim() } : {}),
+      ...(modelForm.authHeader.trim() || modelForm.authScheme.trim() ? { authScheme: modelForm.authScheme.trim() } : {}),
       ...(modelForm.apiKey.trim() ? { apiKey: modelForm.apiKey.trim() } : {}),
     }).then((result) => {
       setConnectionTest(result.ok
@@ -209,11 +234,14 @@ export function ModelProvidersSection(): ReactElement {
       setConnectionTest({ status: "fail", error: reason instanceof Error ? reason.message : t("连接测试失败", "Connection test failed") });
     });
   };
+  const isDecisionInterface = (type: ModelInterfaceType): boolean => type === "systemone" || type === "openai-decisions";
   const INTERFACE_LABELS: Record<ModelInterfaceType, string> = {
     "anthropic-messages": "Anthropic Messages",
     "openai-chat-completions": "OpenAI Chat Completions",
     "openai-responses": "OpenAI Responses",
     "gemini-generate-content": "Google Gemini (generateContent)",
+    "systemone": "System One（决策模型）",
+    "openai-decisions": "OpenAI Decisions（决策模型）",
   };
   const modelLabel = (profile: ModelProviderProfileView): string => INTERFACE_LABELS[profile.interfaceType];
 
@@ -258,6 +286,9 @@ export function ModelProvidersSection(): ReactElement {
                 id: preset.name,
                 interfaceType: preset.interfaceType,
                 baseURL: preset.baseURL,
+                path: preset.path ?? "",
+                authHeader: preset.authHeader ?? "",
+                authScheme: preset.authScheme ?? "",
                 apiKey: "",
                 clearApiKey: false,
                 promptCaching: preset.interfaceType === "anthropic-messages",
@@ -275,8 +306,17 @@ export function ModelProvidersSection(): ReactElement {
             <option value="openai-responses">OpenAI Responses</option>
             <option value="anthropic-messages">Anthropic Messages</option>
             <option value="gemini-generate-content">Google Gemini (generateContent)</option>
+            <option value="systemone">System One（{t("决策模型", "decision model")}）</option>
+            <option value="openai-decisions">OpenAI Decisions（{t("决策模型", "decision model")}）</option>
           </select>
           <input value={modelForm.baseURL} placeholder={t("Base URL（留空使用官方地址）", "Base URL (blank for official endpoint)")} onChange={(event) => updateModelForm({ baseURL: event.target.value })} spellCheck={false} />
+          <input value={modelForm.path} placeholder={t("接口路径（可选，如 /systemone、/decisions 或 /@cf/cloudflare/{model}）", "Endpoint path (optional, e.g. /systemone, /decisions, or /@cf/cloudflare/{model})")} onChange={(event) => updateModelForm({ path: event.target.value })} spellCheck={false} />
+          {isDecisionInterface(modelForm.interfaceType) && (
+            <>
+              <input value={modelForm.authHeader} placeholder={t("API Key 请求头（默认 authorization）", "API key header (default authorization)")} onChange={(event) => updateModelForm({ authHeader: event.target.value })} spellCheck={false} />
+              <input value={modelForm.authScheme} placeholder={t("认证方案（默认 Bearer；留空仅发送 API Key）", "Auth scheme (default Bearer; blank sends the raw key)")} onChange={(event) => updateModelForm({ authScheme: event.target.value })} spellCheck={false} />
+            </>
+          )}
           <input type="password" value={modelForm.apiKey} placeholder={modelForm.originalId ? t("API Key（留空保留）", "API Key (blank keeps current)") : "API Key"} onChange={(event) => updateModelForm({ apiKey: event.target.value, clearApiKey: false })} autoComplete="off" />
         </div>
         <textarea

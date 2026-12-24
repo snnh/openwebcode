@@ -56,6 +56,7 @@ import { createProfileSearchProvider, createProfileWebFetchProvider } from "./we
 import { ProviderProfilesService } from "./provider-profiles.js";
 import { ProviderProfilesRuntime } from "./provider-profiles-runtime.js";
 import { ExtensionManager } from "./extensions/extension-manager.js";
+import { DecisionService } from "./decision-service.js";
 import { ContentLensService } from "./extensions/content-lens.js";
 import { CompactVaultService } from "./extensions/compact-vault.js";
 import { TimelineService } from "./timeline/service.js";
@@ -188,8 +189,9 @@ const vaultService: CompactVaultService = new CompactVaultService(sessions, fast
   // 扩展配置延迟读取（ExtensionManager 在其后创建）：maxTokens 等由用户在扩展设置里配置
   getConfig: () => extensions.list().find((item) => item.id === "compact-vault")?.config ?? {},
 });
+const decisionService = new DecisionService(providerProfiles);
 const extensions: ExtensionManager = new ExtensionManager(dataDir, events, {
-  sessions, fastModel, vaultService, providers, core, models, providerProfiles,
+  sessions, fastModel, vaultService, providers, core, models, providerProfiles, decisionService,
   // sessions.import 的结构化入参（dsh-sync M3b）缺 provider/model 时按「settings.defaultModel →
   // 首个已配置服务商 / 目录首模型」补默认，语义与 sessions-core.ts 的隐式会话创建逐字一致；
   // 调用时现读（settings 热更新、provider 热注册都能立刻生效）。

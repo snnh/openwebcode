@@ -52,6 +52,9 @@ export function registerSessionContextRoutes(app: FastifyInstance, ctx: RouteCon
     if (!providers.get(provider)) return reply.code(400).send({ error: `Provider ${provider} is not configured` });
     if (typeof model !== "string" || !model) return reply.code(400).send({ error: "model must be a non-empty string" });
     const profile = profileOf(model, provider);
+    if (profile.capabilities.decision === true) {
+      return reply.code(400).send({ error: `Model ${model} is a decision model and cannot be used for chat sessions` });
+    }
     const thinkingExplicit = Boolean(request.body && Object.prototype.hasOwnProperty.call(request.body, "thinking"));
     const effortExplicit = Boolean(request.body && Object.prototype.hasOwnProperty.call(request.body, "effort"));
     const requestedThinking = thinkingExplicit ? request.body.thinking ?? undefined : session.thinking;

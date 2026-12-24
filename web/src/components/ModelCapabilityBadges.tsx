@@ -74,6 +74,14 @@ export function ModelCapabilityBadges({ capabilities, empty = "dash" }: {
       </span>,
     );
   }
+  if (capabilities.decision) {
+    badges.push(
+      <span className="pill small accent" key="decision" title={t("决策模型（只走决策调用，不参与对话）", "Decision model (decision calls only, not chat)")}>
+        <Icon name="layers" size={11} />
+        {t("决策模型", "Decision")}
+      </span>,
+    );
+  }
 
   if (badges.length === 0) return empty === "dash" ? <span className="capability-none">—</span> : null;
   return <span className="capability-badges">{badges}</span>;

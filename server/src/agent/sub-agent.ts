@@ -9,7 +9,7 @@ import { boundToolResult } from "../context/tool-result-budget.js";
 import type { Provider, ProviderEvent, ProviderTool } from "../providers/provider.js";
 import { streamProviderTurn } from "../providers/retry.js";
 import { ProviderTurnAccumulator } from "../providers/turn-accumulator.js";
-import type { ThinkingStyle } from "../context/model-profile.js";
+import type { EffortLevel, ThinkingMode, ThinkingStyle } from "../context/model-profile.js";
 import type { ChatMessage, MessageContent, MessageRole } from "../sessions/types.js";
 import {
   bashTool,
@@ -116,6 +116,9 @@ export interface SubAgentOptions {
   shell?: ResolvedShell;
   systemExtra?: string;
   modelOverride?: string;
+  /** 角色档/主模型解析出的思考开关与力度；缺省不下发（跟随模型默认）。 */
+  thinking?: ThinkingMode;
+  effort?: EffortLevel;
   agent?: string;
   core: CoreClientLike;
   sessionId: string;
@@ -297,6 +300,8 @@ export async function runSubAgent(options: SubAgentOptions): Promise<SubAgentRes
         messages,
         tools,
         signal: options.signal,
+        ...(options.thinking ? { thinking: options.thinking } : {}),
+        ...(options.effort ? { effort: options.effort } : {}),
         ...(options.reasoningContent !== undefined ? { reasoningContent: options.reasoningContent } : {}),
         ...(options.thinkingStyle ? { thinkingStyle: options.thinkingStyle } : {}),
         ...(options.responsesEncryptedReplay !== undefined ? { responsesEncryptedReplay: options.responsesEncryptedReplay } : {}),

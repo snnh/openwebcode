@@ -1,4 +1,5 @@
-import type { ModelSelection } from "./config.js";
+import type { ModelSelection, RoleModelParams, RoleParamMode } from "./config.js";
+import type { EffortLevel, ThinkingMode } from "./context/model-profile.js";
 import type { ProviderRegistry } from "./providers/provider.js";
 import type { SettingsService } from "./settings-service.js";
 
@@ -36,9 +37,58 @@ export class ModelRoleResolver {
     return { provider: selection.provider, model: selection.model };
   }
 
+  /**
+   * 解析某档实际生效的请求参数（thinking/effort）：
+   * - follow：跟随会话主模型参数（main 为空则不下发）；
+   * - uniform：使用统一档位参数；
+   * - custom：使用该档单独参数（快速档沿用 fastModelThinking/fastModelEffort）。
+   * 未配置 roleParams 的旧配置按 follow 处理（快速档按 fastModel 参数）。
+   */
+  resolveParams(role: ModelRole, main: RoleModelParams = {}): RoleModelParams {
+    const config = this.settings?.effective();
+    if (!config) return compactParams(main);
+    const roleParams = config.roleParams;
+    const mode: RoleParamMode = roleParams?.modes?.[role] ?? (role === "fast" ? "custom" : "follow");
+    if (mode === "follow") return compactParams(main);
+    if (mode === "uniform") return compactParams(roleParams?.uniform);
+    const custom = roleParams?.custom?.[role];
+    if (custom) return compactParams(custom);
+    if (role === "fast" && config.fastModel) {
+      return compactParams({
+        ...(config.fastModel.thinking ? { thinking: config.fastModel.thinking } : {}),
+        ...(config.fastModel.effort ? { effort: config.fastModel.effort } : {}),
+      });
+    }
+    return compactParams(main);
+  }
+
+  /**
+   * 解析角色模型与对应参数：角色未配置时按既有回落链（role → balanced → 调用方会话默认），
+   * 参数跟随实际命中的档位（命中会话默认时走 follow 主模型参数）。
+   */
+  resolveRole(role: ModelRole, main: RoleModelParams = {}): (ModelSelection & RoleModelParams) | undefined {
+    const own = this.resolve(role);
+    if (own) return { ...own, ...this.resolveParams(role, main) };
+    if (role === "balanced") return undefined;
+    const balanced = this.resolve("balanced");
+    return balanced ? { ...balanced, ...this.resolveParams("balanced", main) } : undefined;
+  }
+
   /** 回落链由调用方提供终点：角色未配置 → balanced → fallback（通常是会话默认，调用方组合）。 */
   resolveWithFallback(role: ModelRole, fallback: ModelSelection | undefined): ModelSelection | undefined {
     return this.resolve(role) ?? (role === "balanced" ? undefined : this.resolve("balanced")) ?? fallback;
   }
+}
+
+function compactParams(params: RoleModelParams | undefined): RoleModelParams {
+  if (!params) return {};
+  const thinking: ThinkingMode | undefined = params.thinking === "adaptive" || params.thinking === "enabled" || params.thinking === "disabled"
+    ? params.thinking
+    : undefined;
+  const effort: EffortLevel | undefined = params.effort === "minimal" || params.effort === "low" || params.effort === "medium"
+    || params.effort === "high" || params.effort === "xhigh" || params.effort === "max" || params.effort === "ultra"
+    ? params.effort
+    : undefined;
+  return { ...(thinking ? { thinking } : {}), ...(effort ? { effort } : {}) };
 }
 

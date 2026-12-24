@@ -6,7 +6,7 @@ import path from "node:path";
 import { writeUtf8Atomically } from "./atomic-file.js";
 import { ensureDirWithMode } from "./fs-utils.js";
 import type { AgentRunner } from "./agent/agent-runner.js";
-import { loadConfig, parseOriginList, defaultCorePath, DEFAULT_CHAT_RUN_TIMEOUT_MS, MAX_CHAT_RUN_TIMEOUT_MS, SNAPSHOT_BACKENDS, type ServerConfig, type SnapshotBackendName } from "./config.js";
+import { loadConfig, parseOriginList, defaultCorePath, DEFAULT_CHAT_RUN_TIMEOUT_MS, MAX_CHAT_RUN_TIMEOUT_MS, SNAPSHOT_BACKENDS, type RoleModelParams, type RoleModelTier, type RoleParamMode, type RoleParamsConfig, type ServerConfig, type SnapshotBackendName } from "./config.js";
 import { MAX_SYNC_INTERVAL_MINUTES } from "./remote-sync-scheduler.js";
 import { DEFAULT_CORE_REQUEST_TIMEOUT_MS, DEFAULT_EXEC_TIMEOUT_MS, MAX_EXEC_TIMEOUT_MS } from "./exec-timeout.js";
 import type { CoreClientLike } from "./core-client.js";
@@ -14,6 +14,7 @@ import type { EventBus } from "./events/event-bus.js";
 import type { ProviderRegistry } from "./providers/provider.js";
 import type { StorageGC } from "./storage-gc.js";
 import type { FastModelClient } from "./fast-model.js";
+import { isChatInterfaceType } from "./providers/interface-types.js";
 import { DEFAULT_FAST_MODEL_TIMEOUT_MS } from "./fast-model.js";
 import type { UsageLogCleanupMode } from "./usage-log.js";
 import { USAGE_LOG_CLEANUP_MODES } from "./usage-log.js";
@@ -21,7 +22,7 @@ import type { ProviderProfilesService } from "./provider-profiles.js";
 import type { ModelRegistry } from "./context/model-registry.js";
 import type { UpdateChecker } from "./update-checker.js";
 import type { NodeEnv, PythonEnv } from "./sessions/types.js";
-import type { EffortLevel } from "./context/model-profile.js";
+import type { EffortLevel, ThinkingMode } from "./context/model-profile.js";
 import { applyProxyConfig, sanitizeProxyUrl, type ProxyApplyResult, type ProxyConfig, type ProxyMode } from "./proxy.js";
 import { setCustomUserAgent } from "./user-agent.js";
 import { GITHUB_RELEASES_URL } from "./version.js";
@@ -138,6 +139,7 @@ const PYTHON_ENV_OPTIONS = ["global", "uv-workspace", "uv-config"];
 const NODE_ENV_OPTIONS = ["global", "project", "fnm", "nvm"];
 const THINKING_OPTIONS = ["disabled", "adaptive", "enabled"];
 const EFFORT_OPTIONS = ["none", "low", "medium", "high", "xhigh", "max", "ultra"];
+const ROLE_PARAM_MODE_OPTIONS = ["follow", "uniform", "custom"];
 const PROXY_MODE_OPTIONS = ["off", "env", "custom"];
 const WEB_SEARCH_MODE_OPTIONS = ["local", "model-api"];
 
@@ -481,17 +483,30 @@ const FIELDS: FieldSpec[] = [
   { key: "pricingSyncUrl", group: "models", label: "远程定价目录 URL", type: "text", env: "OWC_MODELS_PRICING_SYNC_URL", defaultValue: null, restartRequired: false, validate: requireHttpUrl, description: "留空则不从远程链接同步模型定价" },
   { key: "syncIntervalMinutes", group: "models", label: "远程同步间隔（分钟）", type: "number", env: "OWC_MODELS_SYNC_INTERVAL_MINUTES", defaultValue: 0, restartRequired: false, fromEnv: envSyncIntervalMinutes, validate: requireSyncIntervalMinutes, description: `0 表示仅手动同步；大于 0 时按此间隔自动同步，最大 ${MAX_SYNC_INTERVAL_MINUTES} 分钟` },
   { key: "providerStreamIdleMs", group: "models", label: "流空闲超时 (ms)", type: "number", env: "OWC_PROVIDER_STREAM_IDLE_MS", defaultValue: null, restartRequired: true, fromEnv: envNonNegativeInteger, validate: requireProviderStreamIdleMs, description: "SSE 流 idle 超时（半开连接兜底）：0 = 关闭 idle 超时；留空 = 由模型服务商内置默认决定。修改在下次 provider 注册时生效（重启或服务商配置变更）" },
-  // 模型选择（modelSelection 组，顺序：会话默认 → 极致 → 平衡 → 快速 → 廉价）：
-  // 值统一为 [provider, model] 编码串，全部热生效；快速档直接复用既有 fastModel 键。
+  // 模型选择（modelSelection 组，顺序：会话默认 → 统一参数 → 极致 → 平衡 → 快速 → 廉价）：
+  // 模型值统一为 [provider, model] 编码串，全部热生效；快速档直接复用既有 fastModel 键。
+  // 四档角色参数各有来源模式：follow 跟随会话主模型 / uniform 使用统一参数 / custom 单独设置。
   { key: "defaultModel", group: "modelSelection", label: "会话默认模型", type: "select", env: "OWC_DEFAULT_MODEL", defaultValue: null, restartRequired: false, description: "新建会话的默认服务商与模型；留空回落第一个已启用服务商的首个目录模型；模型来自已启用服务商的统一模型目录" },
+  { key: "roleParamUniformThinking", group: "modelSelection", label: "统一档位思考", type: "select", env: "OWC_ROLE_PARAM_UNIFORM_THINKING", defaultValue: "disabled", restartRequired: false, options: THINKING_OPTIONS, description: "任一档位参数来源设为「统一设置」时使用的思考开关" },
+  { key: "roleParamUniformEffort", group: "modelSelection", label: "统一档位力度", type: "select", env: "OWC_ROLE_PARAM_UNIFORM_EFFORT", defaultValue: "none", restartRequired: false, options: EFFORT_OPTIONS, description: "任一档位参数来源设为「统一设置」时使用的思考力度；none 表示不设置（跟随模型默认）" },
   { key: "roleModelPremium", group: "modelSelection", label: "极致档模型", type: "select", env: "OWC_ROLE_MODEL_PREMIUM", defaultValue: null, restartRequired: false, description: "子代理 premium（极致）角色使用的模型：高难度推理/深度评审；未配置时回落平衡档" },
+  { key: "roleParamModePremium", group: "modelSelection", label: "极致档参数来源", type: "select", env: "OWC_ROLE_PARAM_MODE_PREMIUM", defaultValue: "follow", restartRequired: false, options: ROLE_PARAM_MODE_OPTIONS, description: "follow = 跟随会话主模型的思考开关与力度；uniform = 使用统一档位参数；custom = 使用极致档单独参数" },
+  { key: "roleParamPremiumThinking", group: "modelSelection", label: "极致档思考", type: "select", env: "OWC_ROLE_PARAM_PREMIUM_THINKING", defaultValue: "disabled", restartRequired: false, options: THINKING_OPTIONS, description: "极致档参数来源为「单独设置」时生效" },
+  { key: "roleParamPremiumEffort", group: "modelSelection", label: "极致档力度", type: "select", env: "OWC_ROLE_PARAM_PREMIUM_EFFORT", defaultValue: "none", restartRequired: false, options: EFFORT_OPTIONS, description: "极致档参数来源为「单独设置」时生效；none 表示不设置" },
   { key: "roleModelBalanced", group: "modelSelection", label: "平衡档模型", type: "select", env: "OWC_ROLE_MODEL_BALANCED", defaultValue: null, restartRequired: false, description: "子代理 balanced（平衡）角色使用的模型：未指定角色时子代理默认走此档；未配置时回落会话默认" },
+  { key: "roleParamModeBalanced", group: "modelSelection", label: "平衡档参数来源", type: "select", env: "OWC_ROLE_PARAM_MODE_BALANCED", defaultValue: "follow", restartRequired: false, options: ROLE_PARAM_MODE_OPTIONS, description: "follow = 跟随会话主模型的思考开关与力度；uniform = 使用统一档位参数；custom = 使用平衡档单独参数" },
+  { key: "roleParamBalancedThinking", group: "modelSelection", label: "平衡档思考", type: "select", env: "OWC_ROLE_PARAM_BALANCED_THINKING", defaultValue: "disabled", restartRequired: false, options: THINKING_OPTIONS, description: "平衡档参数来源为「单独设置」时生效" },
+  { key: "roleParamBalancedEffort", group: "modelSelection", label: "平衡档力度", type: "select", env: "OWC_ROLE_PARAM_BALANCED_EFFORT", defaultValue: "none", restartRequired: false, options: EFFORT_OPTIONS, description: "平衡档参数来源为「单独设置」时生效；none 表示不设置" },
   // 内部低延迟任务复用已启用模型服务商，不维护第二套端点或密钥。
   { key: "fastModel", group: "modelSelection", label: "快速模型", type: "select", env: "OWC_FAST_MODEL", defaultValue: null, restartRequired: false, description: "用于上下文压缩和内容透镜，同时作为子代理 fast（快速）角色；模型来自已启用服务商的统一模型目录" },
-  { key: "fastModelThinking", group: "modelSelection", label: "思考", type: "select", env: "OWC_FAST_MODEL_THINKING", defaultValue: "disabled", restartRequired: false, options: THINKING_OPTIONS },
-  { key: "fastModelEffort", group: "modelSelection", label: "力度", type: "select", env: "OWC_FAST_MODEL_EFFORT", defaultValue: "none", restartRequired: false, options: EFFORT_OPTIONS },
+  { key: "roleParamModeFast", group: "modelSelection", label: "快速档参数来源", type: "select", env: "OWC_ROLE_PARAM_MODE_FAST", defaultValue: "custom", restartRequired: false, options: ROLE_PARAM_MODE_OPTIONS, description: "follow = 跟随会话主模型的思考开关与力度；uniform = 使用统一档位参数；custom = 使用快速档单独参数（默认）" },
+  { key: "fastModelThinking", group: "modelSelection", label: "快速档思考", type: "select", env: "OWC_FAST_MODEL_THINKING", defaultValue: "disabled", restartRequired: false, options: THINKING_OPTIONS, description: "快速档参数来源为「单独设置」时生效；「跟随主模型」时压缩/内容透镜等内部任务仍以该值兜底" },
+  { key: "fastModelEffort", group: "modelSelection", label: "快速档力度", type: "select", env: "OWC_FAST_MODEL_EFFORT", defaultValue: "none", restartRequired: false, options: EFFORT_OPTIONS, description: "快速档参数来源为「单独设置」时生效；none 表示不设置" },
   { key: "fastModelTimeoutMs", group: "modelSelection", label: "快速模型超时（毫秒）", type: "number", env: "OWC_FAST_MODEL_TIMEOUT_MS", defaultValue: DEFAULT_FAST_MODEL_TIMEOUT_MS, restartRequired: false, fromEnv: envFastModelTimeoutMs, validate: requireFastModelTimeoutMs, description: "快速模型单次请求的超时上限（1000–900000，默认 60000）；压缩/内容透镜等超时后按失败重试，思考型快速模型较慢时可调大" },
   { key: "roleModelCheap", group: "modelSelection", label: "廉价档模型", type: "select", env: "OWC_ROLE_MODEL_CHEAP", defaultValue: null, restartRequired: false, description: "子代理 cheap（廉价）角色使用的模型：批量、低风险的分发任务；未配置时回落平衡档" },
+  { key: "roleParamModeCheap", group: "modelSelection", label: "廉价档参数来源", type: "select", env: "OWC_ROLE_PARAM_MODE_CHEAP", defaultValue: "follow", restartRequired: false, options: ROLE_PARAM_MODE_OPTIONS, description: "follow = 跟随会话主模型的思考开关与力度；uniform = 使用统一档位参数；custom = 使用廉价档单独参数" },
+  { key: "roleParamCheapThinking", group: "modelSelection", label: "廉价档思考", type: "select", env: "OWC_ROLE_PARAM_CHEAP_THINKING", defaultValue: "disabled", restartRequired: false, options: THINKING_OPTIONS, description: "廉价档参数来源为「单独设置」时生效" },
+  { key: "roleParamCheapEffort", group: "modelSelection", label: "廉价档力度", type: "select", env: "OWC_ROLE_PARAM_CHEAP_EFFORT", defaultValue: "none", restartRequired: false, options: EFFORT_OPTIONS, description: "廉价档参数来源为「单独设置」时生效；none 表示不设置" },
   // 通用（热生效）
   { key: "defaultLanguage", group: "general", label: "默认语言", type: "select", env: "OWC_DEFAULT_LANGUAGE", defaultValue: "zh-CN", restartRequired: false, options: LANGUAGE_OPTIONS },
   { key: "defaultCurrency", group: "general", label: "默认货币", type: "select", env: "OWC_DEFAULT_CURRENCY", defaultValue: "CNY", restartRequired: false, options: ["USD", "CNY"], fromEnv: envCurrency },
@@ -685,10 +700,10 @@ export class SettingsService {
       return field.options?.map((value) => ({ value, label: value }));
     }
     const enabled = new Set(this.deps?.profiles?.modelProfiles()
-      .filter((profile) => profile.enabled)
+      .filter((profile) => profile.enabled && isChatInterfaceType(profile.interfaceType))
       .map((profile) => profile.id) ?? []);
     const options = (this.deps?.models?.list() ?? [])
-      .filter((model) => enabled.has(model.provider))
+      .filter((model) => enabled.has(model.provider) && model.capabilities.decision !== true)
       .map((model) => ({
         value: encodeFastModelSelection(model.provider, model.id),
         label: `${model.id}【${model.provider}】`,
@@ -714,6 +729,35 @@ export class SettingsService {
     const roleModelCheap = decodeFastModelSelection(value("roleModelCheap"));
     const fastModelThinking = value("fastModelThinking");
     const fastModelEffort = value("fastModelEffort");
+    // 四档角色参数：模式/统一参数/单独参数（非法值按枚举收敛，避免 env 直写进入请求）
+    const thinkingValue = (raw: unknown): ThinkingMode => raw === "adaptive" || raw === "enabled" ? raw : "disabled";
+    const effortValue = (raw: unknown): EffortLevel | undefined =>
+      raw === "low" || raw === "medium" || raw === "high" || raw === "xhigh" || raw === "max" || raw === "ultra" ? raw : undefined;
+    const paramModeValue = (raw: unknown, fallback: RoleParamMode): RoleParamMode =>
+      raw === "follow" || raw === "uniform" || raw === "custom" ? raw : fallback;
+    const roleParamModes: Record<RoleModelTier, RoleParamMode> = {
+      premium: paramModeValue(value("roleParamModePremium"), "follow"),
+      balanced: paramModeValue(value("roleParamModeBalanced"), "follow"),
+      fast: paramModeValue(value("roleParamModeFast"), "custom"),
+      cheap: paramModeValue(value("roleParamModeCheap"), "follow"),
+    };
+    const roleParamUniform: RoleModelParams = {
+      thinking: thinkingValue(value("roleParamUniformThinking")),
+      ...(effortValue(value("roleParamUniformEffort")) ? { effort: effortValue(value("roleParamUniformEffort"))! } : {}),
+    };
+    const tierParams = (thinkingKey: string, effortKey: string): RoleModelParams => {
+      const effort = effortValue(value(effortKey));
+      return { thinking: thinkingValue(value(thinkingKey)), ...(effort ? { effort } : {}) };
+    };
+    const fastCustomEffort = effortValue(fastModelEffort);
+    const roleParamCustom: Record<RoleModelTier, RoleModelParams> = {
+      premium: tierParams("roleParamPremiumThinking", "roleParamPremiumEffort"),
+      balanced: tierParams("roleParamBalancedThinking", "roleParamBalancedEffort"),
+      fast: { thinking: thinkingValue(fastModelThinking), ...(fastCustomEffort ? { effort: fastCustomEffort } : {}) },
+      cheap: tierParams("roleParamCheapThinking", "roleParamCheapEffort"),
+    };
+    const roleParams: RoleParamsConfig = { modes: roleParamModes, uniform: roleParamUniform, custom: roleParamCustom };
+    const fastEffectiveParams = roleParamModes.fast === "uniform" ? roleParamUniform : roleParamCustom.fast;
     const defaultEffort = value("defaultEffort");
     const snapshotBackend = value("snapshotBackend");
     const jobObjectMemoryMB = value("jobObjectMemoryMB");
@@ -828,6 +872,7 @@ export class SettingsService {
             },
           }
         : {}),
+      roleParams,
       ...(sandboxAllowPaths.length > 0 || typeof jobObjectMemoryMB === "number" || typeof jobObjectMaxProcesses === "number"
         ? {
             sandbox: {
@@ -850,12 +895,10 @@ export class SettingsService {
             fastModel: {
               provider: fastModelSelection[0],
               model: fastModelSelection[1],
-              ...(fastModelThinking === "adaptive" || fastModelThinking === "enabled" || fastModelThinking === "disabled"
-                ? { thinking: fastModelThinking }
-                : {}),
-              ...(fastModelEffort === "low" || fastModelEffort === "medium" || fastModelEffort === "high" || fastModelEffort === "xhigh" || fastModelEffort === "max" || fastModelEffort === "ultra"
-                ? { effort: fastModelEffort }
-                : {}),
+              ...(fastEffectiveParams.thinking ? { thinking: fastEffectiveParams.thinking } : {}),
+              ...(fastEffectiveParams.effort ? { effort: fastEffectiveParams.effort } : {}),
+              // 参数模式：follow 时调用方带会话主模型参数则覆盖；无会话参数仍用上面的值兜底
+              paramMode: roleParamModes.fast,
               // 单次尝试超时（设置项 fastModelTimeoutMs，热生效；见 FastModelConfig.timeoutMs）
               timeoutMs: value("fastModelTimeoutMs") as number,
             },
@@ -942,7 +985,9 @@ export class SettingsService {
   /** Names of chat providers whose required connection credentials are configured. */
   configuredProviderNames(): string[] {
     if (this.deps?.profiles) {
-      return this.deps.profiles.modelProfiles().filter((profile) => profile.enabled).map((profile) => profile.id);
+      return this.deps.profiles.modelProfiles()
+        .filter((profile) => profile.enabled && isChatInterfaceType(profile.interfaceType))
+        .map((profile) => profile.id);
     }
     return this.deps?.providers.list() ?? [];
   }
@@ -951,7 +996,10 @@ export class SettingsService {
     if (!this.deps) return;
     if (changed.includes("defaultLanguage")) this.deps.agent.setDefaultLanguage(this.effective().defaultLanguage);
     if (changed.includes("coreRequestTimeoutMs")) this.deps.core.setRequestTimeoutMs(this.effective().coreRequestTimeoutMs);
-    if (changed.some((key) => key.startsWith("fastModel")) && this.deps.fastModel) {
+    if ((changed.some((key) => key.startsWith("fastModel"))
+      || changed.includes("roleParamModeFast")
+      || changed.includes("roleParamUniformThinking")
+      || changed.includes("roleParamUniformEffort")) && this.deps.fastModel) {
       this.deps.fastModel.setConfig(this.effective().fastModel);
     }
     if (changed.includes("gcMaxBytes") && this.deps.gc) {

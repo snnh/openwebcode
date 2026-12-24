@@ -24,7 +24,8 @@ import { BUILTIN_PRESETS, getPreset, listPresets, resolvePreset, presetsDir, sav
 import type { CompactVaultService } from "./compact-vault.js";
 import type { ProviderProfilesService } from "../provider-profiles.js";
 import { MAX_IMAGE_BASE64_CHARS } from "../media-limits.js";
-import { completeWithFastModel, describeWithVisionModel } from "./extension-model-api.js";
+import { completeWithFastModel, decideWithDecisionModel, describeWithVisionModel } from "./extension-model-api.js";
+import type { DecisionService } from "../decision-service.js";
 import { importSession } from "./extension-session-import.js";
 import { upsertProviderProfiles } from "./extension-provider-api.js";
 
@@ -74,6 +75,7 @@ const API_PERMISSIONS: Record<ExtensionApiMethod, ExtensionPermission | null> = 
   "storage.list": null,
   "model.complete": "model:fast",
   "model.vision": "model:fast",
+  "model.decide": "model:decide",
   "models.getCapabilities": null,
   "models.defaultSelection": null,
   "providers.listProfiles": "providers:read",
@@ -109,7 +111,7 @@ export class ExtensionManager {
   /** 宿主启动中的 promise：并发 ensureHost 合并到同一次启动。 */
   private hostStarting: Promise<void> | undefined;
 
-  constructor(private readonly dataDir: string, private readonly events?: EventBus, private readonly deps: { sessions?: SessionStore; fastModel?: FastModelClient; storageQuota?: StorageQuota; vaultService?: CompactVaultService; providers?: ProviderRegistry; core?: CoreClientLike; models?: ModelRegistry; providerProfiles?: ProviderProfilesService; resolveModelSelection?: (provider?: string) => { provider?: string; model?: string } | undefined } = {}) {
+  constructor(private readonly dataDir: string, private readonly events?: EventBus, private readonly deps: { sessions?: SessionStore; fastModel?: FastModelClient; storageQuota?: StorageQuota; vaultService?: CompactVaultService; providers?: ProviderRegistry; core?: CoreClientLike; models?: ModelRegistry; providerProfiles?: ProviderProfilesService; decisionService?: DecisionService; resolveModelSelection?: (provider?: string) => { provider?: string; model?: string } | undefined } = {}) {
     this.root = path.join(dataDir, "extensions");
     this.configPath = path.join(this.root, "extensions.json");
   }
@@ -673,6 +675,9 @@ export class ExtensionManager {
       case "model.vision": {
         return describeWithVisionModel(this.deps.providers, params);
       }
+      case "model.decide": {
+        return decideWithDecisionModel(this.deps.decisionService, params);
+      }
       case "models.getCapabilities": {
         const model = typeof params.model === "string" && params.model ? params.model : "";
         if (!model) throw new Error("models.getCapabilities requires a model string");
@@ -680,6 +685,7 @@ export class ExtensionManager {
         // 避免内置兜底能力盖过用户在模型目录的显式声明（如 vision 支持）。
         const capabilities = (this.deps.models?.get(model) ?? getModelProfile(model)).capabilities;
         return {
+          decision: capabilities.decision === true,
           vision: capabilities.modalities.includes("image"),
           modalities: [...capabilities.modalities],
           thinking: [...capabilities.thinking],

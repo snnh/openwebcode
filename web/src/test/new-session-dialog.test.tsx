@@ -49,6 +49,18 @@ describe("新建会话对话框", () => {
     expect(screen.getByRole("button", { name: "创建" })).toBeInTheDocument();
   });
 
+  it("决策模型不进入新建会话的模型选择", async () => {
+    const decisionModel = makeModelProfile({
+      id: "decision-model",
+      provider: "p",
+      capabilities: { ...model.capabilities, decision: true },
+    });
+    renderDialog({ models: [decisionModel] });
+    expect(screen.getByText(/已启用的服务商尚无可用模型/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "创建" })).toBeDisabled();
+    await waitFor(() => expect(api.managedWorkspaceCapability).toHaveBeenCalled());
+  });
+
   it("没有可用 Provider 时整个字段区 inert（保留原先 disabled fieldset 的禁用语义）", async () => {
     renderDialog({ providers: [], models: [] });
     const body = document.querySelector(".session-dialog-body");

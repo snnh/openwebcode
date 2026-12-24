@@ -50,6 +50,8 @@ export interface ModelCapabilities {
   persistentReasoning?: boolean;
   /** Responses：允许后台任务（llm.responses.*）。 */
   background?: boolean;
+  /** 决策模型（systemone / openai-decisions）：只走 llm.decide()，不参与会话/对话模型选择。 */
+  decision?: boolean;
 }
 
 export interface ModelProfile {

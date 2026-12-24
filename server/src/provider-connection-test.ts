@@ -16,6 +16,7 @@ import { getUserAgent } from "./user-agent.js";
 import { withTimeout } from "./http-utils.js";
 import { GEMINI_DEFAULT_BASE_URL, normalizeGeminiBaseURL } from "./providers/gemini-request.js";
 import type { ModelProviderProfile } from "./provider-profiles.js";
+import { isDecisionInterfaceType } from "./providers/interface-types.js";
 
 const PROVIDER_TEST_TIMEOUT_MS = 5000;
 
@@ -28,6 +29,8 @@ const DEFAULT_BASE_URL: Record<ModelProviderProfile["interfaceType"], string> = 
   "openai-chat-completions": "https://api.openai.com/v1",
   "openai-responses": "https://api.openai.com/v1",
   "gemini-generate-content": GEMINI_DEFAULT_BASE_URL,
+  "systemone": "https://api.typesafe.ai/v1",
+  "openai-decisions": "https://api.openai.com/v1",
 };
 
 export async function testModelProviderConnection(
@@ -35,16 +38,24 @@ export async function testModelProviderConnection(
   fetchImpl: typeof fetch = fetch,
 ): Promise<ProviderConnectionTestResult> {
   const gemini = profile.interfaceType === "gemini-generate-content";
+  const decision = isDecisionInterfaceType(profile.interfaceType);
   const base = gemini
     ? normalizeGeminiBaseURL(profile.baseURL)
     : (profile.baseURL ?? DEFAULT_BASE_URL[profile.interfaceType]).replace(/\/$/, "");
   const anthropic = profile.interfaceType === "anthropic-messages";
-  const url = anthropic ? `${base}/v1/models?limit=1` : gemini ? `${base}/models?pageSize=1` : `${base}/models`;
-  const headers: Record<string, string> = anthropic
-    ? { "User-Agent": getUserAgent(), "x-api-key": profile.apiKey ?? "", "anthropic-version": "2023-06-01" }
-    : gemini
-      ? { "User-Agent": getUserAgent(), ...(profile.apiKey ? { "x-goog-api-key": profile.apiKey } : {}) }
-      : { "User-Agent": getUserAgent(), ...(profile.apiKey ? { authorization: `Bearer ${profile.apiKey}` } : {}) };
+  const decisionPath = profile.path ?? (profile.interfaceType === "openai-decisions" ? "/decisions" : "/systemone");
+  const url = decision
+    ? `${base}${decisionPath.replaceAll("{model}", "probe")}`
+    : anthropic ? `${base}/v1/models?limit=1` : gemini ? `${base}/models?pageSize=1` : `${base}/models`;
+  const decisionHeader = profile.authHeader ?? "authorization";
+  const decisionScheme = profile.authScheme !== undefined ? profile.authScheme : "Bearer";
+  const headers: Record<string, string> = decision
+    ? { "User-Agent": getUserAgent(), ...(profile.apiKey ? { [decisionHeader]: decisionScheme ? `${decisionScheme} ${profile.apiKey}` : profile.apiKey } : {}) }
+    : anthropic
+      ? { "User-Agent": getUserAgent(), "x-api-key": profile.apiKey ?? "", "anthropic-version": "2023-06-01" }
+      : gemini
+        ? { "User-Agent": getUserAgent(), ...(profile.apiKey ? { "x-goog-api-key": profile.apiKey } : {}) }
+        : { "User-Agent": getUserAgent(), ...(profile.apiKey ? { authorization: `Bearer ${profile.apiKey}` } : {}) };
 
   let target: URL;
   try {
@@ -62,7 +73,8 @@ export async function testModelProviderConnection(
   let response: Response;
   try {
     response = await fetchImpl(url, {
-      headers,
+      ...(decision ? { method: "POST", body: "{}" } : {}),
+      ...(decision ? { headers: { ...headers, "content-type": "application/json" } } : { headers }),
       redirect: "manual",
       signal: withTimeout(undefined, PROVIDER_TEST_TIMEOUT_MS),
     });
@@ -76,6 +88,8 @@ export async function testModelProviderConnection(
 
   const status = response.status;
   if (status >= 200 && status < 300) return { ok: true, latencyMs };
+  // 决策端点用空对象 POST 探测：结构化校验拒绝（400/405/422）说明端点可达且未触发计费调用
+  if (decision && (status === 400 || status === 405 || status === 422)) return { ok: true, latencyMs, note: "决策端点可达（空请求被校验拒绝）" };
   if (status === 401 || status === 403) return { ok: false, error: `认证失败（${status}），请检查 API Key` };
   if (status === 404) return { ok: false, error: "接口不存在（404），请检查 Base URL 是否正确" };
   // 429 说明服务可达且请求被接收，仅触发限流——视为连接成功并提示

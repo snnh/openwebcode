@@ -44,6 +44,7 @@ interface ModelEditForm {
   reasoningModes: string[];
   persistentReasoning: boolean;
   background: boolean;
+  decision: boolean;
 }
 
 export function ModelCatalogSection(): ReactElement {
@@ -190,6 +191,7 @@ export function ModelCatalogSection(): ReactElement {
       reasoningModes: [...(model.capabilities.reasoningModes ?? [])],
       persistentReasoning: model.capabilities.persistentReasoning === true,
       background: model.capabilities.background === true,
+      decision: model.capabilities.decision === true,
     });
   };
 
@@ -230,6 +232,7 @@ export function ModelCatalogSection(): ReactElement {
         reasoningModes: editing.reasoningModes as NonNullable<ModelProfile["capabilities"]["reasoningModes"]>,
         persistentReasoning: editing.persistentReasoning,
         background: editing.background,
+        decision: editing.decision,
       },
     })
       .then(() => {
@@ -277,7 +280,7 @@ export function ModelCatalogSection(): ReactElement {
         <tbody>
           {models.data.map((model) => {
             // 能力/思考/力度合并为一列：徽标为主，思考与力度以小字附行呈现
-            const hasBadges = model.capabilities.modalities.includes("image") || model.capabilities.modalities.includes("video") || model.capabilities.modalities.includes("audio") || Boolean(model.capabilities.imageOutput);
+            const hasBadges = model.capabilities.modalities.includes("image") || model.capabilities.modalities.includes("video") || model.capabilities.modalities.includes("audio") || Boolean(model.capabilities.imageOutput) || model.capabilities.decision === true;
             // 思考以控制类型描述：可开关 → 仅开关；带力度档位 → 强度调节（档位内联括号）；声明 adaptive → 自适应
             const thinkingModes: string[] = [];
             if (model.capabilities.thinking.includes("enabled") || model.capabilities.thinking.includes("disabled")) thinkingModes.push(t("仅开关", "Toggle only"));
@@ -389,6 +392,18 @@ export function ModelCatalogSection(): ReactElement {
                 onChange={(event) => setEditing((prev) => prev && { ...prev, imageOutput: event.target.checked })}
               />
               {t("支持", "Supported")}
+            </label>
+          </div>
+          <div className="capability-row">
+            <span className="capability-title">{t("模型类型", "Model kind")}</span>
+            <label className="theme-option">
+              <input
+                type="checkbox"
+                aria-label={t("决策模型", "Decision model")}
+                checked={editing.decision}
+                onChange={(event) => setEditing((prev) => prev && { ...prev, decision: event.target.checked })}
+              />
+              {t("决策模型（不参与对话）", "Decision model (not for chat)")}
             </label>
           </div>
           <div className="capability-row">

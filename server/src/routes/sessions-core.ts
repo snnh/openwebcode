@@ -223,6 +223,9 @@ export function registerSessionCoreRoutes(app: FastifyInstance, ctx: RouteContex
       return reply.code(400).send({ error: `Provider ${provider} is not configured` });
     }
     const model = request.body.model ?? implicitSelection?.model ?? resolveDefaultModel(provider, dependencies.models);
+    if (dependencies.models?.get(model, provider).capabilities.decision === true) {
+      return reply.code(400).send({ error: `Model ${model} is a decision model and cannot be used for chat sessions` });
+    }
     const sandboxModeError = validateSandboxMode(request.body.sandboxMode);
     if (sandboxModeError) return reply.code(400).send({ error: sandboxModeError });
     if (isLocal && request.body.sandboxMode === "wsb") {
