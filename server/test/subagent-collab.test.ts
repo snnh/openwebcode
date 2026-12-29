@@ -20,7 +20,7 @@ const textOf = (request: StreamChatRequest): string =>
   request.messages.flatMap((message) => message.content).map((block) => block.text ?? block.content ?? "").join("\n");
 const toolNamesOf = (request: StreamChatRequest): string[] => request.tools.map((tool) => tool.name);
 
-const waitFor = async (check: () => boolean, timeoutMs = 5_000): Promise<void> => {
+const waitFor = async (check: () => boolean, timeoutMs = 10_000): Promise<void> => {
   const deadline = Date.now() + timeoutMs;
   while (!check()) {
     if (Date.now() > deadline) throw new Error("condition not met before timeout");
@@ -94,12 +94,9 @@ describe("子代理并行与通信边界", () => {
     let mainTurns = 0;
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    let bothEntered!: () => void;
-    const entered = new Promise<void>((resolve) => { bothEntered = resolve; });
     providers.register(makeStubProvider("main", async function* (request): AsyncIterable<ProviderEvent> {
       if (request.system.includes("exploration sub-agent")) {
         subCount += 1;
-        if (subCount === 2) bothEntered();
         await gate;
         yield { type: "text_delta", text: "done" };
         yield { type: "done", stopReason: "end_turn" };
@@ -118,11 +115,15 @@ describe("子代理并行与通信边界", () => {
     }));
     const runner = new AgentRunner(sessions, providers, makeFakeCore(), events, pricing);
     const run = runner.run(session.id, "go");
-    await Promise.race([entered, new Promise((_, reject) => setTimeout(() => reject(new Error("subagents did not overlap")), 2_000))]);
-    expect(subCount).toBe(2);
-    release();
-    await run;
-  }, 20_000);
+    try {
+      // Windows CI 并行跑多个测试文件时启动较慢：轮询等待两个子代理都进入 provider，而不是固定 2s 竞速超时。
+      await waitFor(() => subCount >= 2, 10_000);
+      expect(subCount).toBe(2);
+    } finally {
+      release();
+      await run;
+    }
+  }, 30_000);
 
   it("用户向运行中子代理发送要求：202 入队、下一轮注入并落转录；结束后返回 409", async () => {
     let releaseSub!: () => void;
