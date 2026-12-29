@@ -17,7 +17,20 @@ export function SteeringQueue({ items, onRemove }: SteeringQueueProps): ReactEle
           {entries.map((item, index) => (
             <div key={item.id} className="steering-queue-item">
               <span className="steering-queue-item-index">{index + 1}</span>
-              <p className="steering-queue-item-content" title={item.content}>{item.content}</p>
+              <p className="steering-queue-item-content" title={item.content}>
+                {item.content || [
+                  item.images?.length ? t(`[图片 ×${item.images.length}]`, `[Image ×${item.images.length}]`) : "",
+                  item.attachments?.length ? t(`[文件 ×${item.attachments.length}]`, `[File ×${item.attachments.length}]`) : "",
+                ].filter(Boolean).join(" ")}
+              </p>
+              {item.content && ((item.images?.length ?? 0) > 0 || (item.attachments?.length ?? 0) > 0) && (
+                <span className="steering-queue-item-media mono">
+                  {[
+                    item.images?.length ? `🖼 ${item.images.length}` : "",
+                    item.attachments?.length ? `📎 ${item.attachments.length}` : "",
+                  ].filter(Boolean).join(" ")}
+                </span>
+              )}
               <button className="steering-queue-item-remove" onClick={() => onRemove(item.id)} title={t("撤销", "Remove")} aria-label={t("撤销", "Remove")}>{t("撤销", "Remove")}</button>
             </div>
           ))}

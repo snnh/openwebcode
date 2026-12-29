@@ -13,6 +13,9 @@ import { DEFAULT_RUNTIME_MODE, isRuntimeMode, runtimeProfile, type RuntimeMode }
 export const DEFAULT_CHAT_RUN_TIMEOUT_MS = 30 * 60_000;
 /** Chat 运行超时上限（ms）：24 小时，防止配置值溢出 setTimeout。 */
 export const MAX_CHAT_RUN_TIMEOUT_MS = 24 * 60 * 60_000;
+/** 消息附件文本直接注入模型上下文的总字符预算默认值与上限；超出后暂存内存由 read_attachment 分段读取。 */
+export const DEFAULT_ATTACHMENT_TEXT_BUDGET_CHARS = 32_000;
+export const MAX_ATTACHMENT_TEXT_BUDGET_CHARS = 1_000_000;
 
 /** 可显式 pin 的快照后端名单（settings snapshotBackend 的非 auto 选项）；与探测链支持的后端保持一致。 */
 export const SNAPSHOT_BACKENDS = ["git-shadow", "btrfs", "zfs", "overlayfs", "refs"] as const;
@@ -53,6 +56,8 @@ export interface ServerConfig {
   defaultCurrency: "USD" | "CNY";
   /** 单条用户消息允许的最大 agent 轮次，达到后以失败收尾；设置页可调（热生效）。 */
   agentMaxTurns: number;
+  /** 单条用户消息附件文本可直接内联进上下文的总字符预算（0–1000000，0 = 全部暂存）；设置页可调（热生效）。 */
+  attachmentTextBudgetChars: number;
   /** 子代理（subagent/spawn_swarm/手动启动）默认最大轮次；调用方可显式覆盖，设置页可调（热生效）。 */
   subAgentMaxTurns: number;
   /** 同一 assistant 消息内连续 subagent 调用的最大并行数（设置 subAgentConcurrency / OWC_SUB_AGENT_CONCURRENCY，
@@ -345,6 +350,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     memoryBudgetEnabled: env.OWC_MEMORY_BUDGET_ENABLED === "1" || env.OWC_MEMORY_BUDGET_ENABLED === "true",
     memoryBudgetMB: boundedInteger(env.OWC_MEMORY_BUDGET_MB, 32768) ?? null,
     agentMaxTurns: boundedInteger(env.OWC_AGENT_MAX_TURNS, 1000) ?? 50,
+    attachmentTextBudgetChars: boundedNonNegativeInteger(env.OWC_ATTACHMENT_TEXT_BUDGET_CHARS, DEFAULT_ATTACHMENT_TEXT_BUDGET_CHARS, MAX_ATTACHMENT_TEXT_BUDGET_CHARS),
     subAgentMaxTurns: boundedInteger(env.OWC_SUB_AGENT_MAX_TURNS, 1000) ?? 100,
     subAgentConcurrency: boundedInteger(env.OWC_SUB_AGENT_CONCURRENCY, 16) ?? 2,
     spawnSwarmConcurrency: (() => {

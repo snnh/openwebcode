@@ -7,7 +7,7 @@
  * 终态自动停止，因此刷新页面/重连后也能从转录恢复。
  */
 import { useEffect, useRef, useState, type ReactElement } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { writeClipboard } from "../lib/clipboard";
 import { contentBlockKey } from "../lib/content-groups";
@@ -146,6 +146,7 @@ export function SubagentThread({ sessionId, run }: { sessionId: string; run: Liv
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
   const [copied, setCopied] = useState(false);
+  const [draft, setDraft] = useState("");
   const copyTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => { if (copyTimerRef.current) clearTimeout(copyTimerRef.current); }, []);
   const transcript = useQuery({
@@ -155,6 +156,13 @@ export function SubagentThread({ sessionId, run }: { sessionId: string; run: Liv
     staleTime: 0,
     gcTime: 60_000,
     refetchInterval: run.status === "running" ? 5_000 : false,
+  });
+  const sendMessage = useMutation({
+    mutationFn: (text: string) => api.sendSubagentMessage(sessionId, run.taskId, text),
+    onSuccess: () => {
+      setDraft("");
+      void transcript.refetch();
+    },
   });
   const messages = transcript.data?.messages ?? [];
   const shownMessages = messages.length > THREAD_MESSAGE_DISPLAY_LIMIT
@@ -255,6 +263,33 @@ export function SubagentThread({ sessionId, run }: { sessionId: string; run: Liv
           </div>
         )}
       </div>
+      {run.status === "running" && (
+        <form
+          className="subagent-thread-composer"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const text = draft.trim();
+            if (!text || sendMessage.isPending) return;
+            sendMessage.mutate(text);
+          }}
+        >
+          <input
+            className="input subagent-thread-composer-input"
+            value={draft}
+            placeholder={t("向子代理发送要求…", "Send instructions to the subagent…")}
+            aria-label={t("向子代理发送要求", "Send instructions to the subagent")}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <button type="submit" className="btn small" disabled={!draft.trim() || sendMessage.isPending}>
+            {sendMessage.isPending ? t("发送中…", "Sending…") : t("发送", "Send")}
+          </button>
+          {sendMessage.isError && (
+            <p className="subagent-thread-error" role="alert">
+              {sendMessage.error instanceof Error ? sendMessage.error.message : t("发送失败", "Failed to send")}
+            </p>
+          )}
+        </form>
+      )}
     </div>
   );
 }

@@ -9,19 +9,40 @@ import { clearDraft, loadDraft, saveDraft } from "../lib/drafts";
  */
 
 export interface PendingImage {
+  kind?: "image";
+  id?: string;
   mediaType: string;
   data: string;
   previewUrl: string;
 }
 
+export interface PendingFile {
+  kind: "file";
+  id: string;
+  name: string;
+  size: number;
+  file: File;
+  status: "uploading" | "ready" | "error";
+  progress?: number;
+  path?: string;
+  uploadedName?: string;
+  error?: string;
+}
+
+export type PendingAttachment = PendingImage | PendingFile;
+
+export function isPendingFile(attachment: PendingAttachment): attachment is PendingFile {
+  return attachment.kind === "file";
+}
+
 interface ComposerEntry {
   draft: string;
-  attachments: PendingImage[];
+  attachments: PendingAttachment[];
 }
 
 type ComposerState = Record<string, ComposerEntry>;
 
-const EMPTY_ATTACHMENTS: PendingImage[] = [];
+const EMPTY_ATTACHMENTS: PendingAttachment[] = [];
 
 const composerStore = createStore<ComposerState>({});
 
@@ -64,7 +85,7 @@ export function useDraft(sessionId: string | undefined): [string, (value: string
 
 /**
  * 只关心「可发送」布尔的订阅（如命令体系 when 上下文、发送按钮禁用态）：
- * 草稿非空 **或** 待发附件非空（纯图片/PDF 消息无文字也可发送）；
+ * 草稿非空 **或** 待发附件就绪（纯图片/PDF/文件消息无文字也可发送）；
  * 选择器返回布尔，内容变化但布尔不变时 useSyncExternalStore 不触发重渲染，
  * 避免每次击键带着订阅整棵树重渲染。
  */
@@ -72,29 +93,73 @@ export function useComposerSendable(sessionId: string | undefined): boolean {
   useComposerSession(sessionId);
   return useStore(composerStore, (state) => {
     const entry = sessionId ? state[sessionId] : undefined;
-    return Boolean(entry && (entry.draft.trim() || entry.attachments.length > 0));
+    if (!entry) return false;
+    if (entry.draft.trim()) return true;
+    return entry.attachments.some((attachment) => !isPendingFile(attachment) || attachment.status === "ready");
   });
 }
 
-
-export function getAttachments(sessionId: string): PendingImage[] {
+export function getAttachments(sessionId: string): PendingAttachment[] {
   return ensureEntry(sessionId).attachments;
 }
 
-function setAttachmentsValue(sessionId: string, value: PendingImage[] | ((previous: PendingImage[]) => PendingImage[])): void {
+function setAttachmentsValue(sessionId: string, value: PendingAttachment[] | ((previous: PendingAttachment[]) => PendingAttachment[])): void {
   const entry = ensureEntry(sessionId);
   const next = typeof value === "function" ? value(entry.attachments) : value;
   if (next === entry.attachments) return;
   composerStore.set({ [sessionId]: { ...entry, attachments: next } });
 }
 
-export function useAttachments(sessionId: string | undefined): [PendingImage[], (value: PendingImage[] | ((previous: PendingImage[]) => PendingImage[])) => void] {
+export function addAttachment(sessionId: string, attachment: PendingAttachment): void {
+  const entry = ensureEntry(sessionId);
+  composerStore.set({ [sessionId]: { ...entry, attachments: [...entry.attachments, attachment] } });
+}
+
+/** 按 id 原地更新文件附件（图片/PDF 转换项不走此路径）；未找到或未变化时不写 store。 */
+export function updateAttachment(
+  sessionId: string,
+  id: string,
+  update: (attachment: PendingAttachment) => PendingAttachment,
+): void {
+  const entry = ensureEntry(sessionId);
+  let changed = false;
+  const next = entry.attachments.map((item) => {
+    if (item.kind !== "file" || item.id !== id) return item;
+    const updated = update(item);
+    if (updated !== item) changed = true;
+    return updated;
+  });
+  if (!changed) return;
+  composerStore.set({ [sessionId]: { ...entry, attachments: next } });
+}
+
+
+export function useAttachments(sessionId: string | undefined): [PendingAttachment[], (value: PendingAttachment[] | ((previous: PendingAttachment[]) => PendingAttachment[])) => void] {
   useComposerSession(sessionId);
   const attachments = useStore(composerStore, (state) => (sessionId ? state[sessionId]?.attachments : undefined)) ?? EMPTY_ATTACHMENTS;
-  const set = useCallback((value: PendingImage[] | ((previous: PendingImage[]) => PendingImage[])) => {
+  const set = useCallback((value: PendingAttachment[] | ((previous: PendingAttachment[]) => PendingAttachment[])) => {
     if (sessionId) setAttachmentsValue(sessionId, value);
   }, [sessionId]);
   return [attachments, set];
+}
+
+export interface ComposerSnapshot {
+  draft: string;
+  attachments: PendingAttachment[];
+}
+
+/**
+ * 发送成功后只清理本次提交的快照：请求在途期间用户新输入的草稿/新加的附件保留，
+ * 避免响应回来时把下一条输入连同上传任务一起抹掉。
+ */
+export function clearSentComposerState(sessionId: string, snapshot: ComposerSnapshot): void {
+  const entry = ensureEntry(sessionId);
+  const sent = new Set(snapshot.attachments);
+  const attachments = entry.attachments.filter((item) => !sent.has(item));
+  const draft = entry.draft === snapshot.draft ? "" : entry.draft;
+  if (draft === entry.draft && attachments.length === entry.attachments.length) return;
+  composerStore.set({ [sessionId]: { ...entry, draft, attachments } });
+  if (entry.draft !== draft && draft === "") clearDraft(sessionId);
 }
 
 /** 发送成功后清空该会话的草稿（含 localStorage 镜像）与附件 */

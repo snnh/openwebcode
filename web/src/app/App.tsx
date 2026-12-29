@@ -39,6 +39,7 @@ import { clearOlderMessages, trimPaginationCaches } from "../chat/pagination-sto
 import { readRuntimeMode, setWebRuntimeMode, webRuntimeProfile } from "../lib/runtime-mode";
 import { pruneSessionQueries } from "./query-budget";
 import { clearComposerState, useComposerSendable } from "../composer/drafts";
+import { cancelSessionUploads } from "../composer/file-uploads";
 import { chatBridge } from "./chat-bridge";
 import { registerBuiltinCommands, useGlobalKeybindings, buildWhenContext, mergeKeybindings, DEFAULT_KEYBINDINGS, cycleZone, type CommandActions, type WhenContext } from "./commands";
 import { CommandPalette } from "../dialogs/CommandPalette";
@@ -327,6 +328,7 @@ export function App(): ReactElement {
     subagentTabs.removeSession(id);
     terminalTabs.removeSession(id);
     chatMode.removeSession(id);
+    cancelSessionUploads(id);
     clearComposerState(id);
     streamBuffer.discard(id);
     clearOlderMessages(id);

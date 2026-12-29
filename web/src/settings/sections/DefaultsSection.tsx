@@ -1,8 +1,8 @@
 import type { ReactElement } from "react";
-import { useModelsQuery, useProvidersQuery } from "../../app/queries";
 import type { PermissionMode } from "../../lib/contracts";
 import { useSessionDefaults, setSessionDefaults } from "../../app/prefs-store";
 import { useI18n } from "../../i18n";
+import { SettingsCard, SettingsRow } from "../controls";
 
 const PERMISSION_OPTIONS: Array<{ value: PermissionMode | ""; zh: string; en: string }> = [
   { value: "", zh: "不预设", en: "Not set" },
@@ -16,42 +16,18 @@ export function DefaultsSection(): ReactElement {
   const { t } = useI18n();
   const defaults = useSessionDefaults();
   const setDefaults = setSessionDefaults;
-  const providers = useProvidersQuery().data ?? [];
-  const models = useModelsQuery().data ?? [];
-  const availableModels = models.filter((item) => providers.includes(item.provider) && item.capabilities.decision !== true);
-  const selected = defaults.provider && defaults.model ? JSON.stringify([defaults.provider, defaults.model]) : "";
   return (
-    <div className="settings-grid">
-      <label className="settings-field">
-        <span>{t("默认模型", "Default model")}</span>
+    <SettingsCard title={t("默认权限模式（本机）", "Default permission mode (this browser)")}>
+      <SettingsRow label={t("默认权限模式", "Default permission mode")} description={t("新建会话对话框预填的权限模式，保存在本机；模型、思考力度与快照方式在下方服务端默认中配置。", "Permission mode prefilled in the new-session dialog and saved on this device; model, effort, and snapshot defaults are configured below as server defaults.")}>
         <select
           className="input"
-          value={selected}
-          onChange={(event) => {
-            if (!event.target.value) setDefaults({ ...defaults, provider: undefined, model: undefined });
-            else {
-              const [provider, model] = JSON.parse(event.target.value) as [string, string];
-              setDefaults({ ...defaults, provider, model });
-            }
-          }}
-        >
-          <option value="">{t("不预设", "Not set")}</option>
-          {availableModels.map((item) => {
-            const value = JSON.stringify([item.provider, item.id]);
-            return <option key={value} value={value}>{t(`${item.id}【${item.provider}】`, `${item.id} (${item.provider})`)}</option>;
-          })}
-        </select>
-      </label>
-      <label className="settings-field">
-        <span>{t("默认权限模式", "Default permission mode")}</span>
-        <select
-          className="input"
+          aria-label={t("默认权限模式", "Default permission mode")}
           value={defaults.permissionMode ?? ""}
           onChange={(event) => setDefaults({ ...defaults, permissionMode: (event.target.value || undefined) as PermissionMode | undefined })}
         >
           {PERMISSION_OPTIONS.map((option) => <option key={option.value} value={option.value}>{t(option.zh, option.en)}</option>)}
         </select>
-      </label>
-    </div>
+      </SettingsRow>
+    </SettingsCard>
   );
 }

@@ -102,8 +102,29 @@ function ContentBlock({ block, toolIndex, liveSubagents }: {
   const { t } = useI18n();
   const { sessionId, running } = useChatActions();
   switch (block.type) {
-    case "text":
-      return <Markdown>{block.text ?? ""}</Markdown>;
+    case "text": {
+      const content = block.text ?? "";
+      if (content.startsWith("[Attachment ")) {
+        const newline = content.indexOf("\n");
+        const header = newline >= 0 ? content.slice(0, newline) : content;
+        const body = newline >= 0 ? content.slice(newline + 1) : "";
+        const attachmentPath = header.slice("[Attachment ".length, header.endsWith("]") ? -1 : undefined).trim();
+        const name = attachmentPath.split(/[\\/]/).pop() || attachmentPath;
+        const dot = name.lastIndexOf(".");
+        const extension = dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toUpperCase().slice(0, 6) : "FILE";
+        return (
+          <details className="attachment-block">
+            <summary>
+              <span className="attachment-block-icon" aria-hidden>{extension}</span>
+              <span className="attachment-block-name" title={attachmentPath}>{name}</span>
+              {body && <span className="attachment-block-meta">{t(`${body.length} 字符`, `${body.length} chars`)}</span>}
+            </summary>
+            {body && <div className="attachment-block-body"><Markdown>{body}</Markdown></div>}
+          </details>
+        );
+      }
+      return <Markdown>{content}</Markdown>;
+    }
     case "thinking":
       return <ThinkingBlock text={block.text ?? ""} />;
     case "tool_call": {

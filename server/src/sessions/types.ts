@@ -43,7 +43,7 @@ export interface ToolResultContent {
   /** subagent/spawn_swarm 产生的子代理转录 id（<contextRoot>/subagents/<taskId>.json），供 UI 查看转录。 */
   subagentTaskIds?: string[];
   /** subagent/spawn_swarm 逐项终态（index 显式对应 swarm item 序号，subagent 恒为 0）；部分失败/中断后刷新仍可还原每项状态。 */
-  subagentTasks?: Array<{ taskId: string; index: number; status: "done" | "failed"; error?: string }>;
+  subagentTasks?: Array<{ taskId: string; index: number; status: "running" | "done" | "failed"; error?: string }>;
   /** 工具结果附带的媒体块（read_media）：并非所有 provider 都能在 tool 角色内携带媒体，
    * 进 provider 前由各适配层按端点能力投递（anthropic 内联进 tool_result；openai 系拆出
    * 合成 user 消息；见 providers/tool-result-media.ts）。 */

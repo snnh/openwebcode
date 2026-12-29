@@ -270,6 +270,7 @@ agent.setGlobalPermissionRuleAppender(async (rule) => {
   });
 });
 agent.setMaxTurns(() => settings.effective().agentMaxTurns);
+agent.setAttachmentTextBudget(() => settings.effective().attachmentTextBudgetChars);
 agent.setExecTimeoutMs(() => settings.effective().execTimeoutMs);
 agent.setSubAgentMaxTurns(() => settings.effective().subAgentMaxTurns);
 agent.setSubAgentConcurrency(() => settings.effective().subAgentConcurrency);

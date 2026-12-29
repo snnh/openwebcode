@@ -18,7 +18,25 @@ export function ContextSection({ onDirtyChange }: {
       <ServerSettingsFields
         showGroup={(groupId) => groupId === "context"}
         onDirtyChange={onDirtyChange}
-        hideGroupHeading
+        fieldGroups={[
+          {
+            title: t("上下文压缩", "Context compaction"),
+            keys: ["compactionThresholdPercent", "compactMaxTokens"],
+          },
+          {
+            title: t("Agent 运行", "Agent runtime"),
+            keys: ["agentMaxTurns", "chatRunTimeoutMs"],
+          },
+          {
+            title: t("消息附件", "Message attachments"),
+            keys: ["attachmentTextBudgetChars"],
+            description: t("文本附件在预算内直接注入上下文；超出后暂存内存，由模型用 read_attachment 分段读取。", "Text attachments are inlined within the budget; text beyond it is staged in memory and read in chunks by the model with read_attachment."),
+          },
+          {
+            title: t("子代理并行", "Sub-agent parallelism"),
+            keys: ["subAgentMaxTurns", "subAgentConcurrency", "spawnSwarmConcurrency"],
+          },
+        ]}
       />
     </>
   );

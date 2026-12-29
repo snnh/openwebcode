@@ -331,7 +331,7 @@ export function SubagentTabView({ sessionId, toolCallId, runs }: {
           <SubagentStatusChip status={activeRun.status} />
           <SubagentRunStats run={activeRun} />
         </header>
-        <SubagentThread sessionId={sessionId} run={activeRun} />
+        <SubagentThread key={activeRun.taskId} sessionId={sessionId} run={activeRun} />
       </section>
     </div>
   );

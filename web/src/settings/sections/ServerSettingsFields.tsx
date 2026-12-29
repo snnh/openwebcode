@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api";
 import type { SettingsField, SettingValue } from "../../lib/contracts";
 import { useI18n } from "../../i18n";
-import { Switch } from "../controls";
+import { SettingsCard, Switch } from "../controls";
 import {
   formatSettingValue,
   sameValue,
@@ -16,7 +16,7 @@ import {
 } from "./shared";
 
 /** 服务设置字段表单：按分组过滤渲染，draft/校验/保存逻辑在各页签间共享。 */
-export function ServerSettingsFields({ showGroup, note, onDirtyChange, hideGroupHeading = false, fieldVisible }: {
+export function ServerSettingsFields({ showGroup, note, onDirtyChange, hideGroupHeading = false, fieldVisible, cardTitle, cardDescription, fieldGroups }: {
   showGroup(groupId: string): boolean;
   /** 分组列表前的说明文案 [zh, en]；不传则不渲染 */
   note?: [string, string];
@@ -25,6 +25,11 @@ export function ServerSettingsFields({ showGroup, note, onDirtyChange, hideGroup
   hideGroupHeading?: boolean;
   /** 按当前草稿/生效值决定字段是否渲染（如参数模式决定的从属字段）；缺省全部显示 */
   fieldVisible?(field: SettingsField, valueOf: (key: string) => SettingValue | null): boolean;
+  /** 单分组页面用卡片标题覆盖分组标题；配合 note 使用 */
+  cardTitle?: string;
+  cardDescription?: string;
+  /** 把同组字段拆成多张语义卡片（keys 按显示顺序；未匹配字段追加到「其他」） */
+  fieldGroups?: Array<{ title: string; description?: string; keys: string[] }>;
 }): ReactElement {
   const { t, language } = useI18n();
   const queryClient = useQueryClient();
@@ -208,45 +213,78 @@ export function ServerSettingsFields({ showGroup, note, onDirtyChange, hideGroup
   const renderField = (field: SettingsField): ReactElement => {
     const pending = draft[field.key];
     const resetting = pending === null;
+    const stack = field.type === "pathList" || field.key === "dataDir" || field.key === "corePath" || field.key === "allowedOrigins";
     return (
-      <div className="settings-field" key={field.key}>
-        <div className="settings-field-head">
-          <span>{fieldLabel(field)}</span>
-          <span className="settings-badges">
-            {field.source === "env" && <span className="pill small accent">{t("环境变量", "Environment")}</span>}
-            {field.source === "file" && <span className="pill small ok">{t("已覆盖", "Overridden")}</span>}
-            {field.restartRequired && <span className="pill small">{t("重启后生效", "Restart required")}</span>}
-            {resetting && <span className="pill small danger">{t("将重置", "Will reset")}</span>}
-            {!resetting && pending !== undefined && <span className="pill small danger">{t("未保存", "Unsaved")}</span>}
-            {resetting && (
-              <button className="btn small" onClick={() => resetField(field.key)}>{t("撤销", "Undo")}</button>
-            )}
-            {!resetting && field.editable && field.type === "secret" && field.hasValue && (
-              <button className="btn small" onClick={() => setField(field.key, null)}>{t("清除", "Clear")}</button>
-            )}
-            {!resetting && field.editable && field.type !== "secret" && field.source === "file" && (
-              <button className="btn small" onClick={() => setField(field.key, null)}>{t("重置", "Reset")}</button>
-            )}
-          </span>
+      <div className={`settings-row settings-field-row${stack ? " stack" : ""}`} key={field.key}>
+        <div className="settings-row-text">
+          <div className="settings-field-head">
+            <span className="settings-row-label">{fieldLabel(field)}</span>
+            <span className="settings-badges">
+              {field.source === "env" && <span className="pill small accent">{t("环境变量", "Environment")}</span>}
+              {field.source === "file" && <span className="pill small ok">{t("已覆盖", "Overridden")}</span>}
+              {field.restartRequired && <span className="pill small">{t("重启后生效", "Restart required")}</span>}
+              {resetting && <span className="pill small danger">{t("将重置", "Will reset")}</span>}
+              {!resetting && pending !== undefined && <span className="pill small danger">{t("未保存", "Unsaved")}</span>}
+              {resetting && (
+                <button className="btn small" onClick={() => resetField(field.key)}>{t("撤销", "Undo")}</button>
+              )}
+              {!resetting && field.editable && field.type === "secret" && field.hasValue && (
+                <button className="btn small" onClick={() => setField(field.key, null)}>{t("清除", "Clear")}</button>
+              )}
+              {!resetting && field.editable && field.type !== "secret" && field.source === "file" && (
+                <button className="btn small" onClick={() => setField(field.key, null)}>{t("重置", "Reset")}</button>
+              )}
+            </span>
+          </div>
+          {fieldDescription(field) && <p className="settings-row-desc">{fieldDescription(field)}</p>}
+          {!resetting && field.source === "file" && field.installDefault !== undefined && !sameValue(field.value, field.installDefault) && (
+            <p className="settings-row-desc">{t(`安装默认值现为 ${formatSettingValue(field.installDefault)}，可点「重置」采纳`, `Install default is now ${formatSettingValue(field.installDefault)}; click "Reset" to adopt`)}</p>
+          )}
+          {!field.editable && <p className="settings-row-desc">{t("由环境变量控制，界面内不可修改", "Controlled by an environment variable and cannot be changed here")}</p>}
         </div>
-        {renderInput(field)}
-        {fieldDescription(field) && <p className="settings-note">{fieldDescription(field)}</p>}
-        {!resetting && field.source === "file" && field.installDefault !== undefined && !sameValue(field.value, field.installDefault) && (
-          <p className="settings-note">{t(`安装默认值现为 ${formatSettingValue(field.installDefault)}，可点「重置」采纳`, `Install default is now ${formatSettingValue(field.installDefault)}; click "Reset" to adopt`)}</p>
-        )}
-        {!field.editable && <p className="settings-note">{t("由环境变量控制，界面内不可修改", "Controlled by an environment variable and cannot be changed here")}</p>}
+        <div className="settings-row-control">{renderInput(field)}</div>
       </div>
     );
   };
 
+  const visibleGroups = settings.data.groups
+    .filter((group) => showGroup(group.id))
+    .map((group) => ({
+      group,
+      fields: group.fields.filter((field) => fieldVisible?.(field, currentValueOf) ?? true),
+    }))
+    .filter((entry) => entry.fields.length > 0);
+
+  const cards: Array<{ key: string; title?: string; description?: string; fields: SettingsField[] }> = [];
+  if (fieldGroups) {
+    const used = new Set<string>();
+    for (const group of fieldGroups) {
+      const keys = new Set(group.keys);
+      const fields = visibleGroups.flatMap((entry) => entry.fields).filter((field) => keys.has(field.key) && !used.has(field.key));
+      for (const field of fields) used.add(field.key);
+      if (fields.length > 0) cards.push({ key: group.title, title: group.title, ...(group.description ? { description: group.description } : {}), fields });
+    }
+    const rest = visibleGroups.flatMap((entry) => entry.fields).filter((field) => !used.has(field.key));
+    if (rest.length > 0) cards.push({ key: "other", title: t("其他", "Other"), fields: rest });
+  } else {
+    for (const { group, fields } of visibleGroups) {
+      const title = cardTitle ?? (hideGroupHeading ? undefined : (language === "en" ? (SETTINGS_GROUP_EN[group.id] ?? group.label) : group.label));
+      cards.push({ key: group.id, ...(title ? { title } : {}), ...(cardDescription ? { description: cardDescription } : {}), fields });
+    }
+  }
+
   return (
     <>
-      {note && <p className="settings-note">{t(note[0], note[1])}</p>}
-      {settings.data.groups.filter((group) => showGroup(group.id)).map((group) => (
-        <div className="server-settings-group" key={group.id}>
-          {!hideGroupHeading && <h4>{language === "en" ? (SETTINGS_GROUP_EN[group.id] ?? group.label) : group.label}</h4>}
-          {group.fields.filter((field) => fieldVisible?.(field, currentValueOf) ?? true).map(renderField)}
-        </div>
+      {note && <p className="settings-note settings-section-note">{t(note[0], note[1])}</p>}
+      {cards.map((card) => (
+        <SettingsCard
+          key={card.key}
+          className="settings-card-server"
+          {...(card.title !== undefined ? { title: card.title } : {})}
+          {...(card.description !== undefined ? { description: card.description } : {})}
+        >
+          {card.fields.map(renderField)}
+        </SettingsCard>
       ))}
       {error && <p className="settings-error">{error}</p>}
       <div className="dialog-actions">

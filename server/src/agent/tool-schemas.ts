@@ -67,6 +67,22 @@ export function bashTool(backgroundTasksEnabled: boolean, shell: ResolvedShell, 
   };
 }
 
+export const READ_ATTACHMENT_TOOL: ProviderTool = {
+  name: "read_attachment",
+  description:
+    "Read a staged in-memory attachment (image/file) from this session by attachmentId. Text attachments support offset/limit paging; image attachments are returned as image content.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      attachmentId: { type: "string", description: "Staged attachment id (att-...) from the attachment notice in the conversation." },
+      offset: { type: "integer", minimum: 0, description: "Text offset in characters (default 0)." },
+      limit: { type: "integer", minimum: 1, maximum: 32000, description: "Maximum characters to return (default 8000, max 32000)." },
+    },
+    required: ["attachmentId"],
+    additionalProperties: false,
+  },
+};
+
 export const READ_ARTIFACT_TOOL: ProviderTool = {
   name: "read_artifact",
   description: "Read a bounded slice of a tool-output artifact when an evicted or truncated result points to an artifact ID.",
@@ -310,6 +326,57 @@ export const WEB_SEARCH_TOOL: ProviderTool = {
     type: "object",
     properties: { query: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 10 } },
     required: ["query"],
+    additionalProperties: false,
+  },
+};
+
+
+/** 主/子代理通用：向另一个参与者发送消息。 */
+export const SEND_AGENT_MESSAGE_TOOL: ProviderTool = {
+  name: "send_agent_message",
+  description:
+    "Swarm communication only: send a message to the main agent (to=\"main\") or a running member of the same Swarm (to=<taskId>). " +
+    "Ordinary sub-agents are isolated and cannot receive or send these messages. Messages are queued and injected into the recipient's next model turn; " +
+    "messaging main while it is idle starts a follow-up run.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      to: { type: "string", description: "Recipient: \"main\" for the main agent, or a running sub-agent taskId." },
+      message: { type: "string", description: "Message text (at most 8000 characters)." },
+    },
+    required: ["to", "message"],
+    additionalProperties: false,
+  },
+};
+
+/** 主代理专用：列出当前会话最近的子代理运行（含后台运行与终态）。 */
+export const SUBAGENT_LIST_TOOL: ProviderTool = {
+  name: "subagent_list",
+  description:
+    "List recent sub-agent runs in this session with taskId, agent, status, turns, toolsUsed and prompt excerpt. " +
+    "Use it to find a background sub-agent or running Swarm member to wait for (or, for Swarm members, to message).",
+  inputSchema: {
+    type: "object",
+    properties: {
+      includeFinished: { type: "boolean", description: "Include finished/failed runs (default true). Set false to list only running sub-agents." },
+    },
+    additionalProperties: false,
+  },
+};
+
+/** 主代理专用：等待后台子代理结束并取回结论（或超时返回运行中快照）。 */
+export const SUBAGENT_WAIT_TOOL: ProviderTool = {
+  name: "subagent_wait",
+  description:
+    "Wait for a background sub-agent or background Swarm member to finish and return its status/conclusion. Returns a running snapshot on timeout; " +
+    "use subagent_list to see active taskIds. Completion also notifies main automatically.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      taskId: { type: "string", description: "Sub-agent taskId returned by subagent with background=true." },
+      timeoutSeconds: { type: "number", description: "Wait timeout in seconds (default 120, max 300)." },
+    },
+    required: ["taskId"],
     additionalProperties: false,
   },
 };

@@ -1,10 +1,10 @@
 /**
  * 设置对话框（Phase 3 重写）：零 props 外壳，开合/深链页签读 uiStore，
  * 偏好（主题/强调色/发送键/桌面通知/会话默认）经各 store hook 自取，
- * 十六个分区在 sections/ 内自取数。移动端钻取 + 未保存改动确认保留。
+ * 设置分区在 sections/ 内自取数。移动端钻取 + 未保存改动确认保留。
  * 左侧应用导航轨（navRail）刻意裁剪：导航经活动栏/移动菜单触达。
  */
-import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { api } from "../lib/api";
 import type { SettingsTab } from "../lib/contracts";
 import { useStore } from "../app/store";
@@ -33,6 +33,7 @@ import { PromptSection } from "./sections/PromptSection";
 import { ServerInfoSection } from "./sections/ServerInfoSection";
 import { SystemStorageSection } from "./sections/SystemStorageSection";
 import { NotificationsSection } from "./sections/NotificationsSection";
+import { PermissionsSection } from "./sections/PermissionsSection";
 
 export type { SettingsTab } from "../lib/contracts";
 
@@ -51,9 +52,9 @@ const SETTINGS_GROUPS: Array<{ id: string; zh: string; en: string; tabs: Setting
     zh: "个人偏好",
     en: "Preferences",
     tabs: [
-      { id: "appearance", zh: "外观", en: "Appearance", descriptionZh: "语言、主题、强调色、字体与动效", descriptionEn: "Language, theme, accent, fonts, and motion", icon: "sun" },
-      { id: "general", zh: "通用", en: "General", descriptionZh: "输入方式、模型语言货币与工作区布局", descriptionEn: "Input behavior, model language & currency, and workspace layout", icon: "settings" },
-      { id: "defaults", zh: "会话默认", en: "Session defaults", descriptionZh: "新会话的模型与运行参数", descriptionEn: "Model and runtime defaults for new sessions", icon: "history" },
+      { id: "appearance", zh: "外观", en: "Appearance", descriptionZh: "语言、主题、强调色、字体、布局与动效", descriptionEn: "Language, theme, accent, fonts, layout, and motion", icon: "sun" },
+      { id: "general", zh: "通用", en: "General", descriptionZh: "输入方式与模型语言、货币、模式", descriptionEn: "Input behavior, model language, currency, and mode", icon: "settings" },
+      { id: "defaults", zh: "会话默认", en: "Session defaults", descriptionZh: "新会话的默认模型、思考力度、快照与权限模式", descriptionEn: "Default model, effort, snapshot, and permission mode for new sessions", icon: "history" },
       { id: "shortcuts", zh: "快捷键", en: "Shortcuts", descriptionZh: "查看可用的键盘操作", descriptionEn: "Browse available keyboard actions", icon: "keyboard" },
     ],
   },
@@ -63,9 +64,9 @@ const SETTINGS_GROUPS: Array<{ id: string; zh: string; en: string; tabs: Setting
     en: "AI & services",
     tabs: [
       { id: "models", zh: "模型目录", en: "Models", descriptionZh: "模型服务商、目录同步与可用模型能力", descriptionEn: "Model providers, catalog sync, and model capabilities", icon: "layers" },
-      { id: "modelSelection", zh: "模型选择", en: "Model selection", descriptionZh: "会话默认、四档角色模型与参数、快速模型", descriptionEn: "Session default, tier role models and parameters, and fast model", icon: "list" },
-      { id: "context", zh: "上下文", en: "Context", descriptionZh: "自动压缩水位与 agent 运行参数", descriptionEn: "Auto-compaction threshold and agent runtime limits", icon: "compress" },
-      { id: "web", zh: "联网服务", en: "Web services", descriptionZh: "联网搜索与抓取服务商配置", descriptionEn: "Web search and fetch provider profiles", icon: "search" },
+      { id: "modelSelection", zh: "模型选择", en: "Model selection", descriptionZh: "四档角色模型与参数、快速模型", descriptionEn: "Tier role models and parameters, and fast model", icon: "list" },
+      { id: "context", zh: "上下文与运行", en: "Context & runtime", descriptionZh: "自动压缩、Agent 限制、附件预算与子代理并行", descriptionEn: "Auto-compaction, agent limits, attachment budget, and sub-agent parallelism", icon: "compress" },
+      { id: "web", zh: "联网服务", en: "Web services", descriptionZh: "联网搜索与抓取服务商、代理与出站设置", descriptionEn: "Web search/fetch providers, proxy, and outbound settings", icon: "search" },
       { id: "pricing", zh: "模型定价", en: "Pricing", descriptionZh: "管理 token 价格、计费币种与汇率", descriptionEn: "Manage token prices, billing currencies, and exchange rates", icon: "chart" },
       { id: "prompt", zh: "提示词", en: "Prompt", descriptionZh: "查看生效顺序，配置提示词覆盖与追加指令", descriptionEn: "Review precedence and configure prompt overrides and custom instructions", icon: "wrench" },
     ],
@@ -78,7 +79,8 @@ const SETTINGS_GROUPS: Array<{ id: string; zh: string; en: string; tabs: Setting
       { id: "skills", zh: "技能", en: "Skills", descriptionZh: "查看内置与工作区技能", descriptionEn: "Browse built-in and workspace skills", icon: "check" },
       { id: "agentPresets", zh: "Agent 预设", en: "Agent presets", descriptionZh: "先预览再应用；每个预设都可提前编辑", descriptionEn: "Preview before applying; edit any preset ahead of time", icon: "layers" },
       { id: "extensions", zh: "扩展", en: "Extensions", descriptionZh: "安装、启用与配置扩展", descriptionEn: "Install, enable, and configure extensions", icon: "plus" },
-      { id: "remote", zh: "远程访问", en: "Remote access", descriptionZh: "检查网络暴露与访问安全", descriptionEn: "Review network exposure and access security", icon: "shield" },
+      { id: "permissions", zh: "权限", en: "Permissions", descriptionZh: "全局放行规则与追加高危项", descriptionEn: "Global allow rules and additional high-risk items", icon: "shield" },
+      { id: "remote", zh: "远程访问", en: "Remote access", descriptionZh: "检查网络暴露与访问安全", descriptionEn: "Review network exposure and access security", icon: "globe" },
     ],
   },
   {
@@ -86,8 +88,8 @@ const SETTINGS_GROUPS: Array<{ id: string; zh: string; en: string; tabs: Setting
     zh: "系统",
     en: "System",
     tabs: [
-      { id: "notifications", zh: "通知", en: "Notifications", descriptionZh: "后台任务、诊断与更新提醒", descriptionEn: "Background task, diagnostics, and update alerts", icon: "bell" },
-      { id: "info", zh: "服务信息", en: "Server info", descriptionZh: "运行状态、版本、执行器与存储", descriptionEn: "Runtime status, version, executor, and storage", icon: "alert" },
+      { id: "notifications", zh: "通知", en: "Notifications", descriptionZh: "桌面通知、后台任务、诊断与更新提醒", descriptionEn: "Desktop notifications, background tasks, diagnostics, and update alerts", icon: "bell" },
+      { id: "info", zh: "服务信息", en: "Server info", descriptionZh: "运行状态、版本、执行器、存储与资源", descriptionEn: "Runtime status, version, executor, storage, and resources", icon: "alert" },
     ],
   },
 ];
@@ -112,16 +114,35 @@ export function SettingsDialog(): ReactElement | null {
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   // 字段标签在打开时经 api.settings 拉取（不经 react-query，i18n 等无 Provider 的渲染也能工作）；失败按无字段匹配处理
   const [fieldLabels, setFieldLabels] = useState<Array<{ key: string; label: string; tab: SettingsTab }>>([]);
-  // 服务设置/定价 JSON/提示词的未保存改动由各页签内的分区组件上报
-  const serverDirtyRef = useRef(false);
-  // 稳定的 dirty 上报回调：内联箭头会让子分区 dirty effect 在对话框每次重渲染（如确认对话框开合）时重跑并互相覆盖 ref
-  const reportDirty = useCallback((dirty: boolean): void => { serverDirtyRef.current = dirty; }, []);
+  // 服务设置/定价 JSON/提示词的未保存改动按来源分别登记（避免多分区共用布尔时互相覆盖）
+  const dirtySourcesRef = useRef<Set<string>>(new Set());
+  // 稳定的 dirty 上报回调：内联箭头会让子分区 dirty effect 在对话框每次重渲染（如确认对话框开合）时重跑
+  const reportDirty = useMemo(() => {
+    const make = (source: string) => (dirty: boolean): void => {
+      if (dirty) dirtySourcesRef.current.add(source);
+      else dirtySourcesRef.current.delete(source);
+    };
+    return {
+      general: make("general"),
+      defaults: make("defaults"),
+      permissions: make("permissions"),
+      remote: make("remote"),
+      modelSync: make("modelSync"),
+      modelSelection: make("modelSelection"),
+      context: make("context"),
+      web: make("web"),
+      pricing: make("pricing"),
+      exchange: make("exchange"),
+      prompt: make("prompt"),
+      systemStorage: make("systemStorage"),
+    };
+  }, []);
   const { ask: askConfirm, dialogElement: confirmDialogElement } = useConfirmDialog();
 
   useEffect(() => {
     if (!open) return;
     // 每次打开从干净状态开始（关闭时未保存改动已随分区组件卸载丢弃）
-    serverDirtyRef.current = false;
+    dirtySourcesRef.current.clear();
     let cancelled = false;
     api.settings()
       .then((view) => {
@@ -177,7 +198,7 @@ export function SettingsDialog(): ReactElement | null {
 
   // 放弃未保存改动前的统一确认（服务设置 / 定价 JSON / 提示词）
   const confirmDiscard = (run: () => void): void => {
-    if (!serverDirtyRef.current) {
+    if (dirtySourcesRef.current.size === 0) {
       run();
       return;
     }
@@ -207,7 +228,10 @@ export function SettingsDialog(): ReactElement | null {
   const selectTab = (tab: SettingsTab): void => {
     // 切换页签会卸载当前分区（key 重挂载），有未保存改动时先确认
     if (tab !== activeTab) {
-      confirmDiscard(() => applySelectTab(tab));
+      confirmDiscard(() => {
+        dirtySourcesRef.current.clear();
+        applySelectTab(tab);
+      });
       return;
     }
     applySelectTab(tab);
@@ -320,18 +344,21 @@ export function SettingsDialog(): ReactElement | null {
           )}
           {activeTab === "general" && (
             <section>
-              <GeneralSection onDirtyChange={reportDirty} />
+              <GeneralSection onDirtyChange={reportDirty.general} />
             </section>
           )}
           {activeTab === "defaults" && (
             <section>
-              <p className="settings-note">{t("新建会话时预填的取值，可在对话框中再改。", "These values prefill the new-session dialog and can still be changed there.")}</p>
-              <DefaultsSection />
+              <p className="settings-note">{t("新建会话时使用的默认模型、思考力度与快照方式；可在新建会话对话框中单独覆盖。", "Default model, effort, and snapshot mode for new sessions; each can still be overridden in the new-session dialog.")}</p>
               <ServerSettingsFields
                 showGroup={(groupId) => groupId === "defaults"}
-                onDirtyChange={reportDirty}
-                hideGroupHeading
+                onDirtyChange={reportDirty.defaults}
+                fieldGroups={[
+                  { title: t("模型与推理", "Model & reasoning"), keys: ["defaultModel", "defaultEffort"] },
+                  { title: t("快照", "Snapshots"), keys: ["defaultSnapshotMode", "snapshotBackend"] },
+                ]}
               />
+              <DefaultsSection />
             </section>
           )}
           {activeTab === "shortcuts" && (
@@ -339,34 +366,42 @@ export function SettingsDialog(): ReactElement | null {
               <ShortcutsSection />
             </section>
           )}
+          {activeTab === "permissions" && (
+            <section>
+              <PermissionsSection onDirtyChange={reportDirty.permissions} />
+            </section>
+          )}
           {activeTab === "remote" && (
             <section>
-              <RemoteAccessSection onDirtyChange={reportDirty} />
+              <RemoteAccessSection onDirtyChange={reportDirty.remote} />
             </section>
           )}
           {activeTab === "models" && (
             <section>
               <ModelProvidersSection />
               <ModelCatalogSection />
-              <ModelCatalogSyncSection onDirtyChange={reportDirty} />
+              <ModelCatalogSyncSection onDirtyChange={reportDirty.modelSync} />
             </section>
           )}
           {activeTab === "modelSelection" && (
             <section>
-              <ModelSelectionSection onDirtyChange={reportDirty} />
+              <ModelSelectionSection onDirtyChange={reportDirty.modelSelection} />
             </section>
           )}
           {activeTab === "context" && (
             <section>
-              <ContextSection onDirtyChange={reportDirty} />
+              <ContextSection onDirtyChange={reportDirty.context} />
             </section>
           )}
           {activeTab === "web" && (
             <section>
               <ServerSettingsFields
                 showGroup={(groupId) => groupId === "webSearch"}
-                onDirtyChange={reportDirty}
-                hideGroupHeading
+                onDirtyChange={reportDirty.web}
+                fieldGroups={[
+                  { title: t("联网模式", "Network mode"), keys: ["webSearchMode", "offlineMode"] },
+                  { title: t("出站请求", "Outbound requests"), keys: ["userAgent"] },
+                ]}
               />
               <WebProvidersSection />
             </section>
@@ -384,16 +419,16 @@ export function SettingsDialog(): ReactElement | null {
           {activeTab === "agentPresets" && <AgentPresetsSection />}
           {activeTab === "pricing" && (
             <section>
-              <PricingSection onDirtyChange={reportDirty} />
+              <PricingSection onDirtyChange={reportDirty.pricing} />
               <ServerSettingsFields
                 showGroup={(groupId) => groupId === "exchangeRate"}
-                onDirtyChange={reportDirty}
+                onDirtyChange={reportDirty.exchange}
               />
             </section>
           )}
           {activeTab === "prompt" && (
             <section>
-              <PromptSection {...(currentSession.data?.cwd ? { sessionCwd: currentSession.data.cwd } : {})} onDirtyChange={reportDirty} onOpenAgentPresets={() => selectTab("agentPresets")} />
+              <PromptSection {...(currentSession.data?.cwd ? { sessionCwd: currentSession.data.cwd } : {})} onDirtyChange={reportDirty.prompt} onOpenAgentPresets={() => selectTab("agentPresets")} />
             </section>
           )}
           {activeTab === "notifications" && (
@@ -405,7 +440,7 @@ export function SettingsDialog(): ReactElement | null {
             <section>
               <ServerInfoSection />
               <h4>{t("系统与存储", "System and storage")}</h4>
-              <SystemStorageSection onDirtyChange={reportDirty} />
+              <SystemStorageSection onDirtyChange={reportDirty.systemStorage} />
             </section>
           )}
             </div>

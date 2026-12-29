@@ -28,6 +28,7 @@
   "defaultSnapshotMode": "auto",
   "snapshotBackend": "auto",
   "agentMaxTurns": 50,
+  "attachmentTextBudgetChars": 32000,
   "subAgentMaxTurns": 100,
   "subAgentConcurrency": 2,
   "spawnSwarmConcurrency": 4,

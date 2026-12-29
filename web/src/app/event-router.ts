@@ -220,7 +220,7 @@ export function createEventRouter(deps: EventRouterDeps): EventRouter {
     // 子代理生命周期跨会话跟踪：驱动消息轨道实时卡片与子代理面板（终态保留）
     deps.applySubagentEvent(event);
     // 子代理每轮/每批工具结束后已追加转录：立即失效该会话的活动转录查询（打开中的标签页实时刷新）
-    if (event.sessionId && (event.type === "subagent.progress" || event.type === "subagent.finished")) {
+    if (event.sessionId && (event.type === "subagent.progress" || event.type === "subagent.finished" || event.type === "subagent.message")) {
       queryClient.invalidateQueries({ queryKey: ["subagent-transcript", event.sessionId], refetchType: "active" });
     }
     if (event.type === "run.accepted" && event.sessionId) {

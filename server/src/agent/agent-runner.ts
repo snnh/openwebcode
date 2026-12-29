@@ -41,6 +41,7 @@ import {
   runSubAgent,
   SUB_AGENT_TOOL_NAMES,
   type BuiltinSubAgent,
+  type SubAgentResult,
 } from "./sub-agent.js";
 import {
   bashTool,
@@ -56,9 +57,13 @@ import {
   filterBuiltInTools,
   isSubagentToolName,
   READ_ARTIFACT_TOOL,
+  READ_ATTACHMENT_TOOL,
   readMediaTool,
   REPO_MAP_TOOL,
+  SEND_AGENT_MESSAGE_TOOL,
   SUBAGENT_LEGACY_NAME,
+  SUBAGENT_LIST_TOOL,
+  SUBAGENT_WAIT_TOOL,
   SUBAGENT_TOOL,
   TEST_RUNNER_TOOL,
   toolAllowedBySession,
@@ -104,13 +109,15 @@ import { RunStore, type AgentRunSnapshot, type AgentRunState } from "./run-store
 import { PersistentShellManager, PersistentShellUnavailableError } from "./persistent-shell.js";
 import { coreExecShell, resolveShell, type ResolvedShell } from "./shell-detect.js";
 import { wrapCommandWithSessionEnv } from "./session-env.js";
-import type { QueueItem } from "./message-queue.js";
+import type { QueueItem, QueuedMessagePayload } from "./message-queue.js";
 import type { InteractionKind, InteractionQuestion, InteractionRequest } from "./interaction-coordinator.js";
 import { RunControl } from "./run-control.js";
 import { MemorySectionBuilder } from "./memory-section.js";
 export { SteeringError } from "./run-control.js";
 import { ModelRoleResolver, MODEL_ROLES, isModelRole, type ModelRole } from "../model-roles.js";
 import { maybeGc } from "../gc-utils.js";
+import { getStagedAttachment, resolveAttachmentBlocks, stagedAttachmentCount } from "../attachments.js";
+import { AgentMessageError, formatAgentMessageForPrompt, SubagentChannel, truncateAgentMessage, type AgentMessage } from "./subagent-channel.js";
 
 interface ExecutionContext {
   sessionId: string;
@@ -296,6 +303,9 @@ const SPAWN_SUBAGENT_TOOL: ProviderTool = {
   description:
     "Launch a sub-agent with an isolated context to work on a task. " +
     "The sub-agent does not share this session's context; only its final conclusion (at most 64000 characters) is returned. " +
+    "Set background=true to launch it in parallel with the main agent: the call returns {taskId,status:'started'} immediately; " +
+    "the main agent continues working, can poll subagent_list or wait with subagent_wait, and is automatically notified when the background sub-agent finishes. " +
+    "Ordinary sub-agents are isolated: they cannot exchange messages with the main agent or other sub-agents; only their conclusion is returned (Swarm members are separate). " +
     "Built-in agent types: explore (default; read-only read_file, glob, grep, read_artifact) and general (write-capable coding tools, run through the session permission chain and sandbox). " +
     "Custom sub-agents from the catalog are always read-only. Sub-agents cannot spawn further sub-agents.",
   inputSchema: {
@@ -316,6 +326,10 @@ const SPAWN_SUBAGENT_TOOL: ProviderTool = {
       maxTurns: {
         type: "number",
         description: "Optional per-call turn limit (1-1000) overriding the session default; the sub-agent stops after this many provider turns.",
+      },
+      background: {
+        type: "boolean",
+        description: "Run the sub-agent in the background and return {taskId,status:'started'} immediately so the main agent continues in parallel. Use subagent_list/subagent_wait to track it; ordinary sub-agents stay isolated and report only their conclusion.",
       },
     },
     required: ["prompt"],
@@ -372,10 +386,48 @@ export interface SubagentRunSnapshot {
   role?: string;
   model?: string;
   swarm?: { index: number; total: number };
+  /** 后台模式启动（subagent background=true）：主代理不等它即返回。 */
+  background?: boolean;
   status: "running" | "done" | "failed";
   turns: number;
   toolsUsed: string[];
   error?: string;
+}
+
+/** 后台子代理终态摘要（subagent_wait / 完成通知 / 主循环回执共用）。 */
+export interface SubagentOutcomeSummary {
+  taskId: string;
+  status: "done" | "failed";
+  turns?: number;
+  toolsUsed?: string[];
+  conclusion?: string;
+  error?: string;
+}
+
+interface SwarmItemSpec { task: string; agent?: string; role?: string; maxTurns?: number }
+interface SwarmSynthesizeSpec { role?: ModelRole; maxTurns?: number }
+interface PreparedSwarmSpec {
+  swarmId: string;
+  boardPath: string;
+  template: string;
+  items: SwarmItemSpec[];
+  prompts: string[];
+  resolvedDefault: ResolvedSubAgent;
+  itemResolutions: Map<number, ResolvedSubAgent>;
+  callMaxTurns?: number;
+  synthesizeSpec?: SwarmSynthesizeSpec;
+  roster: SwarmRosterMember[];
+  taskIds: string[];
+  startedTaskIds: string[];
+}
+interface SwarmTaskStatus { taskId: string; index: number; status: "done" | "failed"; error?: string; role?: string; model?: string }
+interface SwarmRunResult {
+  swarmId: string;
+  content: string;
+  truncated: boolean;
+  failed: number;
+  subagentTaskIds: string[];
+  subagentTasks: SwarmTaskStatus[];
 }
 
 /** 每会话保留的子代理运行快照上限（含终态；超出优先淘汰最旧终态）。 */
@@ -392,7 +444,9 @@ const SPAWN_SWARM_TOOL: ProviderTool = {
     "structured post kinds (finding/question/request/blocker/progress/decision), private messages (to=<member>), replies (replyTo), and swarm_wait to block on someone's reply. " +
     "Mix model tiers per item (e.g. cheap/fast for bulk fan-out, balanced/premium for review passes). " +
     "Only each sub-agent's final conclusion (at most 64000 characters) is returned, aggregated as numbered results with a kind-aware board digest " +
-    "(decisions and blockers are pinned on top); pass synthesize to add a final no-tool LLM round that merges conclusions into a structured report (findings/disagreements/risks/decisions/todos).",
+    "(decisions and blockers are pinned on top); pass synthesize to add a final no-tool LLM round that merges conclusions into a structured report (findings/disagreements/risks/decisions/todos). " +
+    "Set background=true to launch the Swarm in parallel with the main agent: the call returns the swarmId and member taskIds immediately; " +
+    "the main agent continues working, can exchange messages with running Swarm members via send_agent_message, and is notified when the Swarm finishes.",
   inputSchema: {
     type: "object",
     properties: {
@@ -426,6 +480,10 @@ const SPAWN_SWARM_TOOL: ProviderTool = {
       maxTurns: {
         type: "number",
         description: "Optional call-level turn limit (1-1000) applied to every launch unless an item overrides it.",
+      },
+      background: {
+        type: "boolean",
+        description: "Launch the Swarm in the background and return {swarmId,status:'started',taskIds} immediately so the main agent stays parallel; use send_agent_message to guide running Swarm members or subagent_wait for a member result.",
       },
       synthesize: {
         type: "object",
@@ -598,7 +656,9 @@ function builtInTools(options: {
     GIT_WORKTREE_MERGE_TOOL,
     ...(options.skillsAvailable ? [LOAD_SKILL_TOOL] : []),
     SPAWN_SUBAGENT_TOOL,
-    ...(options.swarmEnabled ? [SPAWN_SWARM_TOOL] : []),
+    SUBAGENT_LIST_TOOL,
+    SUBAGENT_WAIT_TOOL,
+    ...(options.swarmEnabled ? [SPAWN_SWARM_TOOL, SEND_AGENT_MESSAGE_TOOL] : []),
     ...(options.timelineEnabled ? TIMELINE_TOOLS : []),
     ...(options.timelineEnabled && !options.timelineAllowTodo ? [] : [TODO_WRITE_TOOL]),
     REMEMBER_TOOL,
@@ -904,6 +964,8 @@ interface AgentRunOptions {
   /** 预组装的附件 text 块（app.ts 已读取+截断+包装为 `[Attachment <path>]\n<内容>`）；插入在 images 之后、正文之前。
    *  path 供纯附件消息生成占位正文（见 message-placeholder.ts）；缺省时占位不列文件名。 */
   attachments?: Array<{ path?: string; text: string }>;
+  /** 尚未解析的附件路径（排队 follow-up 消费时解析；与 attachments 合并使用）。 */
+  attachmentPaths?: Array<{ path: string }>;
   /** app.ts managed-workspace shared/exclusive lease; absent for direct/test runs. */
   managedWorkspace?: Omit<ManagedWorkspaceRunLease, "release">;
   /** A durable follow-up queue entry which becomes applied when its user message is written. */
@@ -941,6 +1003,14 @@ export class AgentRunner {
   private readonly runWrites = new Map<string, Promise<void>>();
   /** 每会话最近的子代理运行快照（事件驱动维护；页面刷新/重连后经 REST 水合前端 live-store）。 */
   private readonly subagentRunIndex = new Map<string, Map<string, SubagentRunSnapshot>>();
+  /** 会话级代理消息通道：主代理 ↔ 子代理 ↔ 用户。 */
+  private readonly subagentChannel: SubagentChannel;
+  /** 运行中的后台子代理 / 后台 Swarm 成员等待句柄（sessionId → taskId → 控制与等待句柄）。 */
+  private readonly backgroundSubagents = new Map<string, Map<string, { toolCallId: string; controller?: AbortController; done: Promise<SubagentOutcomeSummary> }>>();
+  /** 运行中的后台 Swarm 生命周期控制器（sessionId → swarmId → controller）。 */
+  private readonly backgroundSwarms = new Map<string, Map<string, AbortController>>();
+  /** 后台子代理终态缓存（sessionId → taskId → 摘要；subagent_wait 完成后读取）。 */
+  private readonly subagentResultIndex = new Map<string, Map<string, SubagentOutcomeSummary>>();
   /** Final assistant output is durable, but hooks/queue cleanup are not yet. */
   private readonly settling = new Set<string>();
   private readonly shells = new Map<string, AbortController>();
@@ -1108,6 +1178,14 @@ export class AgentRunner {
     this.spawnSwarmConcurrencyLimit = get;
   }
 
+  /** 消息附件文本直接注入预算取值函数：默认 32000，setAttachmentTextBudget 注入后走设置热生效值。 */
+  private attachmentTextBudgetChars: () => number = () => 32_000;
+
+  /** 注入附件文本直接注入预算的实时取值函数（index.ts 装配：settings.effective().attachmentTextBudgetChars）。 */
+  setAttachmentTextBudget(get: () => number): void {
+    this.attachmentTextBudgetChars = get;
+  }
+
   /** 自动压缩水位（百分比）取值函数：默认 85，setCompactionThreshold 注入后走设置热生效值。 */
   private compactionThresholdPercent: () => number = () => 85;
 
@@ -1218,6 +1296,11 @@ export class AgentRunner {
       settling: this.settling,
       run: (sessionId, text, options) => this.run(sessionId, text, options),
       notify: (payload) => this.runNotificationHook("Notification", payload),
+      resolveAttachments: (sessionId, attachments) => this.resolveAttachments(sessionId, attachments),
+    });
+    this.subagentChannel = new SubagentChannel({
+      events: this.events,
+      deliverToMain: (sessionId, message) => this.deliverAgentMessageToMain(sessionId, message),
     });
     this.permissions = new PermissionCoordinator(events);
     this.toolAliases = new ToolAliasResolver();
@@ -1293,6 +1376,7 @@ export class AgentRunner {
         ...(typeof payload.role === "string" && payload.role ? { role: payload.role } : {}),
         ...(typeof payload.model === "string" && payload.model ? { model: payload.model } : {}),
         ...(swarm ? { swarm } : {}),
+        ...(payload.background === true ? { background: true } : {}),
         status: "running",
         turns: 0,
         toolsUsed: [],
@@ -1304,6 +1388,7 @@ export class AgentRunner {
         ...(payload.role !== undefined && typeof payload.role === "string" && payload.role ? { role: payload.role } : {}),
         ...(payload.model !== undefined && typeof payload.model === "string" && payload.model ? { model: payload.model } : {}),
         ...(swarm ? { swarm } : {}),
+        ...(payload.background === true ? { background: true } : {}),
         ...(payloadTurns !== undefined ? { turns: payloadTurns } : {}),
         ...(payloadTools !== undefined ? { toolsUsed: payloadTools } : {}),
         ...(event.type === "subagent.finished"
@@ -1322,6 +1407,7 @@ export class AgentRunner {
         ...(typeof payload.role === "string" && payload.role ? { role: payload.role } : {}),
         ...(typeof payload.model === "string" && payload.model ? { model: payload.model } : {}),
         ...(swarm ? { swarm } : {}),
+        ...(payload.background === true ? { background: true } : {}),
         status: payload.status === "failed" ? "failed" : "done",
         turns: payloadTurns ?? 0,
         toolsUsed: payloadTools ?? [],
@@ -1345,6 +1431,240 @@ export class AgentRunner {
   /** 列出会话最近的子代理运行快照（实时状态或刷新后的水合来源）。 */
   listSubagentRuns(sessionId: string): SubagentRunSnapshot[] {
     return [...(this.subagentRunIndex.get(sessionId)?.values() ?? [])];
+  }
+
+  /** 子代理运行期消息通道绑定：所有子代理可收用户要求；仅 Swarm 成员可向主代理/同 Swarm 成员发消息。 */
+  private subagentChannelFor(sessionId: string, taskId: string, allowSend = false): { drain: () => Promise<AgentMessage[]>; send?: (to: string, text: string) => Promise<void> } {
+    return {
+      drain: async () => this.subagentChannel.drain(sessionId, taskId),
+      ...(allowSend
+        ? { send: async (to: string, text: string) => { await this.subagentChannel.send(sessionId, { from: taskId, to, text, source: "agent" }); } }
+        : {}),
+    };
+  }
+
+  /** 收到发给主代理的消息：运行中进 steering 队列，空闲时经 follow-up 唤醒主循环。 */
+  private async deliverAgentMessageToMain(sessionId: string, message: AgentMessage): Promise<void> {
+    const content = truncateAgentMessage(formatAgentMessageForPrompt(message), 7_500);
+    if (this.running.has(sessionId) && !this.settling.has(sessionId)) {
+      try {
+        await this.runControl.enqueueSteering(sessionId, content);
+        return;
+      } catch {
+        // 运行收尾/队列满时走 follow-up 队列，由 run 收尾或空闲启动兜底
+      }
+    }
+    await this.runControl.fireAgentFollowUp(sessionId, content);
+  }
+
+  /** 解析 @ 附件路径为注入块：短文本直接内联，超长/图片/二进制暂存内存供 read_attachment 读取。 */
+  async resolveAttachments(sessionId: string, attachments: Array<{ path: string }>): Promise<Array<{ path: string; text: string }>> {
+    const session = await this.sessions.getMeta(sessionId);
+    if (!session) throw new Error("Session not found");
+    await this.core.configureSession({ sessionId, cwd: session.cwd, sandbox: session.sandbox ?? defaultSandboxPolicy(session.cwd) });
+    return resolveAttachmentBlocks({
+      sessionId,
+      contextRoot: this.sessions.contextRoot(sessionId),
+      ...(session.contextExcludes ? { contextExcludes: session.contextExcludes } : {}),
+      attachments,
+      core: this.core,
+      directTextBudget: this.attachmentTextBudgetChars(),
+    });
+  }
+
+  /** 用户向运行中的子代理发送要求（REST / WebUI）：进入其收件箱，下一轮注入上下文。 */
+  async sendUserMessageToSubagent(sessionId: string, taskId: string, text: string): Promise<AgentMessage> {
+    if (!this.subagentChannel.isActive(sessionId, taskId)) {
+      throw new AgentMessageError(`Subagent is not running: ${taskId}`, "not_running");
+    }
+    return this.subagentChannel.send(sessionId, { from: "user", to: taskId, text, source: "user" });
+  }
+
+  /** 缓存后台子代理终态摘要（每会话最多保留 50 条）。 */
+  private rememberSubagentOutcome(sessionId: string, outcome: SubagentOutcomeSummary): void {
+    let results = this.subagentResultIndex.get(sessionId);
+    if (!results) {
+      results = new Map<string, SubagentOutcomeSummary>();
+      this.subagentResultIndex.set(sessionId, results);
+    }
+    results.set(outcome.taskId, outcome);
+    while (results.size > 50) {
+      const oldest = results.keys().next().value;
+      if (oldest === undefined) break;
+      results.delete(oldest);
+    }
+  }
+
+  /** 后台子代理完成/失败通知主代理；空闲时自动唤醒一轮，运行中作为 steering 消息交付。 */
+  private async notifyMainSubagentOutcome(sessionId: string, outcome: SubagentOutcomeSummary): Promise<void> {
+    if (!(await this.sessions.getMeta(sessionId).catch(() => undefined))) return;
+    const tools = outcome.toolsUsed?.length ? `, tools: ${outcome.toolsUsed.join(", ")}` : "";
+    const text = outcome.status === "done"
+      ? `finished (${outcome.turns ?? 0} turns${tools}). Conclusion:\n${outcome.conclusion ?? ""}`
+      : `failed: ${outcome.error ?? "unknown error"}`;
+    try {
+      const message: AgentMessage = {
+        id: `msg_${randomUUID().replace(/-/g, "").slice(0, 10)}`,
+        ts: new Date().toISOString(),
+        from: outcome.taskId,
+        to: "main",
+        text: truncateAgentMessage(text, 7_000),
+        source: "agent",
+      };
+      await this.deliverAgentMessageToMain(sessionId, message);
+    } catch (error) {
+      process.stderr.write(`[subagent] 主代理通知失败：${errorMessage(error)}\n`);
+    }
+  }
+
+  /** 后台子代理等待：完成返回摘要，超时/中止返回 undefined。 */
+  private async waitForBackgroundSubagent(sessionId: string, taskId: string, timeoutMs: number, signal: AbortSignal): Promise<SubagentOutcomeSummary | undefined> {
+    const cached = this.subagentResultIndex.get(sessionId)?.get(taskId);
+    if (cached) return cached;
+    const entry = this.backgroundSubagents.get(sessionId)?.get(taskId);
+    if (!entry) throw new Error(`Subagent is not running and has no cached result: ${taskId}`);
+    if (signal.aborted) return undefined;
+    return new Promise<SubagentOutcomeSummary | undefined>((resolve) => {
+      let settled = false;
+      const finish = (value: SubagentOutcomeSummary | undefined): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      };
+      const onAbort = (): void => finish(undefined);
+      const timer = setTimeout(() => finish(undefined), timeoutMs);
+      signal.addEventListener("abort", onAbort, { once: true });
+      entry.done.then((summary) => finish(summary), () => finish(undefined));
+    });
+  }
+
+  /**
+   * 启动后台子代理：独立 AbortController（不随主 run 的 signal 中止），立即返回 taskId，
+   * 任务在后台并行运行；完成后缓存结论并通知主代理。启动前失败会向调用方抛出。
+   */
+  private async spawnBackgroundSubagent(
+    sessionId: string,
+    session: SessionMeta,
+    resolved: ResolvedSubAgent,
+    context: {
+      providerName: string;
+      provider: Provider;
+      prompt: string;
+      effectiveModel: string;
+      toolCallId: string;
+      maxTurns: number;
+    },
+  ): Promise<string> {
+    const taskId = randomUUID();
+    const controller = new AbortController();
+    let markStarted!: () => void;
+    let failStarted!: (error: unknown) => void;
+    const started = new Promise<void>((resolve, reject) => { markStarted = resolve; failStarted = reject; });
+    let didStart = false;
+    this.subagentChannel.register(sessionId, taskId);
+    const done = (async (): Promise<SubagentOutcomeSummary> => {
+      let outcome: SubagentOutcomeSummary = { taskId, status: "failed", error: "not started" };
+      try {
+        const subUsageContext = new ContextManager(this.sessions.contextRoot(sessionId));
+        const systemExtra = await this.withSubAgentAppend(session.cwd, resolved.systemExtra);
+        const subCapabilities = this.getProfile(context.effectiveModel, context.providerName).capabilities;
+        const result: SubAgentResult = await runSubAgent({
+          provider: context.provider,
+          model: session.model,
+          reasoningContent: subCapabilities.reasoningContent !== false,
+          ...(subCapabilities.responsesEncryptedReplay ? { responsesEncryptedReplay: true } : {}),
+          ...(subCapabilities.thinkingStyle ? { thinkingStyle: subCapabilities.thinkingStyle } : {}),
+          serverWebSearch: this.getWebSearchMode() === "model-api",
+          ...(resolved.modelOverride ? { modelOverride: resolved.modelOverride } : {}),
+          ...(resolved.thinking ? { thinking: resolved.thinking } : {}),
+          ...(resolved.effort ? { effort: resolved.effort } : {}),
+          ...(systemExtra ? { systemExtra } : {}),
+          ...(resolved.name ? { agent: resolved.name } : {}),
+          agentKind: resolved.kind,
+          prompt: context.prompt,
+          toolNames: resolved.toolNames,
+          maxTurns: context.maxTurns,
+          shell: resolveShell(session.shellBackend ?? "default"),
+          ...(resolved.kind === "general" ? { executeTool: (call: { name: string; input: Record<string, unknown> }) => this.executeSubAgentTool(sessionId, call.name, call.input, controller.signal, "subagent") } : {}),
+          core: this.core,
+          sessionId,
+          cwd: session.cwd,
+          contextRoot: this.sessions.contextRoot(sessionId),
+          signal: controller.signal,
+          taskId,
+          channel: this.subagentChannelFor(sessionId, taskId, false),
+          onStart: async (id) => {
+            didStart = true;
+            markStarted();
+            this.events.publish({
+              source: "agent",
+              type: "subagent.started",
+              sessionId,
+              payload: { toolCallId: context.toolCallId, taskId: id, prompt: context.prompt.slice(0, 200), background: true, ...(resolved.name ? { agent: resolved.name } : {}) },
+            });
+            await this.runSubagentHook("SubagentStart", sessionId, session.cwd, { taskId: id, agent: resolved.name, kind: resolved.kind, prompt: context.prompt.slice(0, 200) });
+          },
+          onProgress: (progress) => {
+            this.events.publish({
+              source: "agent",
+              type: "subagent.progress",
+              sessionId,
+              payload: { toolCallId: context.toolCallId, taskId, turns: progress.turns, toolsUsed: progress.toolsUsed },
+            });
+          },
+          onUsage: (usage) => this.recordUsageEvent(sessionId, subUsageContext, context.providerName, context.effectiveModel, usage, { scope: "subagent" }),
+          onEnd: async () => { this.subagentChannel.unregister(sessionId, taskId); },
+        });
+        this.events.publish({
+          source: "agent",
+          type: "subagent.finished",
+          sessionId,
+          payload: { toolCallId: context.toolCallId, taskId: result.taskId, status: "done", turns: result.turns, toolsUsed: result.toolsUsed, background: true },
+        });
+        await this.runSubagentHook("SubagentStop", sessionId, session.cwd, { taskId: result.taskId, agent: resolved.name, kind: resolved.kind, status: "done" });
+        outcome = { taskId, status: "done", turns: result.turns, toolsUsed: result.toolsUsed, conclusion: result.conclusion };
+      } catch (error) {
+        const message = errorMessage(error);
+        if (!didStart) failStarted(error);
+        if (didStart) {
+          this.events.publish({
+            source: "agent",
+            type: "subagent.finished",
+            sessionId,
+            payload: { toolCallId: context.toolCallId, taskId, status: "failed", error: message, background: true },
+          });
+          await this.runSubagentHook("SubagentStop", sessionId, session.cwd, { taskId, agent: resolved.name, kind: resolved.kind, status: "failed", error: message });
+        }
+        outcome = { taskId, status: "failed", error: message };
+      } finally {
+        this.subagentChannel.unregister(sessionId, taskId);
+        const active = this.backgroundSubagents.get(sessionId);
+        active?.delete(taskId);
+        if (active && active.size === 0) this.backgroundSubagents.delete(sessionId);
+      }
+      if (didStart) {
+        this.rememberSubagentOutcome(sessionId, outcome);
+        // 显式中止/停止不唤醒主代理，避免停止后又被失败通知拉起一轮
+        if (!controller.signal.aborted) await this.notifyMainSubagentOutcome(sessionId, outcome);
+      }
+      return outcome;
+    })();
+    const active = this.backgroundSubagents.get(sessionId) ?? new Map<string, { toolCallId: string; controller?: AbortController; done: Promise<SubagentOutcomeSummary> }>();
+    active.set(taskId, { toolCallId: context.toolCallId, controller, done });
+    this.backgroundSubagents.set(sessionId, active);
+    await started;
+    return taskId;
+  }
+
+  /** 显式中止/删除会话：终止该会话的手动与后台子代理并释放消息通道。 */
+  async stopSubagentsForSession(sessionId: string): Promise<void> {
+    for (const controller of this.manualSubagentControllers.get(sessionId) ?? []) controller.abort();
+    for (const entry of this.backgroundSubagents.get(sessionId)?.values() ?? []) entry.controller?.abort();
+    for (const controller of this.backgroundSwarms.get(sessionId)?.values() ?? []) controller.abort();
+    this.subagentChannel.forgetSession(sessionId);
+    this.subagentResultIndex.delete(sessionId);
   }
 
   setDefaultLanguage(language: string): void {
@@ -1509,9 +1829,13 @@ export class AgentRunner {
       const startLedger = await new ContextManager(this.sessions.contextRoot(sessionId)).load();
       const configuredSession = await this.sessions.getActive(sessionId, pickSegmentBoundary(startLedger));
       if (!configuredSession) throw new Error("Session not found");
+      const queuedAttachmentBlocks = options?.attachmentPaths?.length
+        ? await this.resolveAttachments(sessionId, options.attachmentPaths)
+        : [];
+      const resolvedAttachments = [...(options?.attachments ?? []), ...queuedAttachmentBlocks];
       const appendUserMessage = async (message: string) => {
         const images = options?.images ?? [];
-        const attachments = options?.attachments ?? [];
+        const attachments = resolvedAttachments;
         return this.sessions.appendMessage(sessionId, "user", [
           ...images.map((image): MessageContent => ({ type: "image", mediaType: image.mediaType, data: image.data })),
           ...attachments.map((block): MessageContent => ({ type: "text", text: block.text })),
@@ -1930,6 +2254,11 @@ export class AgentRunner {
             shapedBuiltIns = [...shapedBuiltIns, READ_ARTIFACT_TOOL];
           }
         }
+        if (!firstTurnOnly || !isFirstTurn) {
+          if (!shapedBuiltIns.some((tool) => tool.name === "read_attachment") && !(session.toolsDeny ?? []).includes("read_attachment") && stagedAttachmentCount(sessionId) > 0) {
+            shapedBuiltIns = [...shapedBuiltIns, READ_ATTACHMENT_TOOL];
+          }
+        }
         this.toolAliases.setShaping(sessionId, shapingApplication.aliasMap, shapingApplication.aliasArgMaps);
 
         const tools = toolsEnabled
@@ -1988,12 +2317,23 @@ export class AgentRunner {
             "Members coordinate via the shared discussion board (swarm_board_post/swarm_board_read/swarm_wait): structured kinds, private messages (to=<member>), replies (replyTo), and swarm_wait to block on a reply. " +
             "Mix model roles per item (cheap/fast for bulk fan-out, balanced/premium for review). Pass synthesize for a final no-tool LLM round merging conclusions into a structured report (off by default, one extra LLM call)."
           : "";
+        const backgroundAgentsSection = availableToolNames.has("subagent_wait") || availableToolNames.has("subagent_list")
+          ? "## Background sub-agents\nUse subagent with background=true when a task can run in parallel with your own work: it returns {taskId,status:'started'} immediately and the sub-agent keeps running while you continue. " +
+            "Inspect running/recent sub-agents with subagent_list and collect a result with subagent_wait; a background sub-agent's completion arrives as a message (it may wake you if you are idle). " +
+            "Ordinary sub-agents are isolated: they do not chat with the main agent or each other — only their conclusion is returned."
+          : "";
+        const agentMessagingSection = availableToolNames.has("send_agent_message")
+          ? "## Swarm communication\nOnly Swarm members exchange direct messages with the main agent or members of the same Swarm via send_agent_message (to=\"main\" or a running Swarm member taskId). " +
+            "Ordinary sub-agents stay isolated; use subagent_wait to collect their conclusions. When Swarm runs in the background, use send_agent_message to guide running members and subagent_list to find their taskIds."
+          : "";
         const baseProductSections = [
           workDisciplineSection(availableToolNames),
           communicationSection(this.defaultLanguage),
           askUserAvailable ? ASK_USER_PROMPT_SECTION : "",
           timelineToolsActive ? TIMELINE_PROMPT_SECTION : "",
           swarmSection,
+          backgroundAgentsSection,
+          agentMessagingSection,
         ];
 
         // prompt.beforeBuild 钩子（agent-presets 等）：不缓存——结果依赖实时扩展配置，
@@ -2303,12 +2643,8 @@ export class AgentRunner {
           // a 202 that would later be discarded by finally.
           this.settling.add(sessionId);
           await this.state(sessionId, "settling");
-          try {
-            // Stop 钩子：run 正常结束时通知（abort/error 路径不触发）。
-            await this.runNotificationHook("Stop", { sessionId, cwd: session.cwd });
-          } finally {
-            this.settling.delete(sessionId);
-          }
+          // Stop 钩子：run 正常结束时通知（abort/error 路径不触发）。
+          await this.runNotificationHook("Stop", { sessionId, cwd: session.cwd });
           scheduleFollowUp = true;
           await context.commitTurn(turnLedger);
           activeTurn = undefined;
@@ -2317,85 +2653,95 @@ export class AgentRunner {
         if (toolCalls.length === 0) throw new Error("Provider stopped for tool use without a tool call");
         await this.state(sessionId, "executing_tools", true);
         const toolExecStart = performance.now();
-        // 同消息 subagent fan-out 并行：仅当设置并行数 ≥2 且本条消息全部为 subagent 类调用时启用
-        // （模型一次发起多个子代理的典型形态）；其余形状——混入非子代理工具、并行数 1、单调用——
-        // 走下方串行 for 循环，行为与历史完全一致。
-        if (this.subAgentConcurrencyLimit() >= 2 && toolCalls.length >= 2 &&
-            toolCalls.every((call) => isSubagentToolName(call.name))) {
-          await this.executeSubagentFanOut(sessionId, toolCalls, {
-            session,
-            availableToolNames,
-            toolsEnabled,
-            controller,
-            profile,
-            provider,
-          });
-        } else {
+        // 同消息 subagent 并行：本条消息出现 ≥2 个子代理调用且并行数 ≥2 时，在遇到首个
+        // subagent 调用时一次性预检并启动所有子代理（即使本条消息还混有 timeline_tree /
+        // bash 等非子代理工具），随后按原调用顺序等待并落盘结果。此前仅在整条消息全部
+        // 是 subagent 时才并行，模型把 subagent 与其他工具混在同一条消息里就退化成串行。
+        const subagentCalls = toolCalls.filter((call) => isSubagentToolName(call.name));
+        let subagentBatch: Map<string, { effectiveInput: Record<string, unknown>; promise: Promise<Extract<MessageContent, { type: "tool_result" }>> }> | undefined;
         for (const call of toolCalls) {
           let effectiveInput = call.input;
           let result: Extract<MessageContent, { type: "tool_result" }>;
-          // 子代理工具新旧名等价：旧会话/旧测试脚本发出的 spawn_task 调用等价于本轮的 subagent
-          const advertisedName = isSubagentToolName(call.name) ? SUBAGENT_TOOL : call.name;
-          if (!availableToolNames.has(advertisedName)) {
-            // Keep the plan-mode MCP safety boundary ahead of availability diagnostics: an
-            // unadvertised MCP name is still opaque and must be described as read/write unknown.
-            const externalLabel = call.name.startsWith("mcp__") ? "MCP 工具" : call.name.startsWith("ext__") ? "扩展工具" : undefined;
-            const content = session.agentMode === "plan" && externalLabel
-              ? `Plan 模式为只读：${externalLabel} ${call.name} 被拦截（无法判定读写）。请输出实施计划并请用户切换到 code 模式执行。`
-              : toolsEnabled
-                ? `Tool is not available in this turn: ${call.name}`
-                : `Tool calls are disabled for the selected model: ${call.name}`;
-            this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId: call.id, error: content } });
-            result = { type: "tool_result", toolCallId: call.id, content, isError: true };
+          const batchEntry = isSubagentToolName(call.name) && subagentCalls.length >= 2 && this.subAgentConcurrencyLimit() >= 2
+            ? await (async () => {
+                subagentBatch ??= await this.startSubagentBatch(sessionId, subagentCalls, {
+                  session,
+                  availableToolNames,
+                  toolsEnabled,
+                  controller,
+                  profile,
+                  provider,
+                });
+                return subagentBatch.get(call.id);
+              })()
+            : undefined;
+          if (batchEntry) {
+            effectiveInput = batchEntry.effectiveInput;
+            result = await batchEntry.promise;
           } else {
-            try {
-              const extensionOutcome = this.extensions
-                ? await this.extensions.beforeTool({ sessionId, cwd: session.cwd, tool: call.name, input: call.input })
-                : { sessionId, cwd: session.cwd, tool: call.name, input: call.input };
-              if (extensionOutcome.blocked) {
-                result = { type: "tool_result", toolCallId: call.id, content: extensionOutcome.reason ?? "Blocked by extension", isError: true };
-              } else {
-                effectiveInput = normalizeBuiltinToolInput(
-                  this.toolAliases.resolveBuiltinToolName(sessionId, call.name),
-                  this.toolAliases.translateAliasInput(sessionId, call.name, extensionOutcome.input),
-                );
-                const repeated = this.recordToolCall(sessionId, call.name, effectiveInput);
-                if (repeated >= 3) {
-                  const content = `Tool call blocked: ${call.name} was requested with identical arguments ${repeated} consecutive times.`;
-                  this.events.publish({ source: "agent", type: "tool.repeated", sessionId, payload: { name: call.name, ...boundToolEventInput(effectiveInput), count: repeated } });
-                  result = { type: "tool_result", toolCallId: call.id, content, isError: true };
-                } else {
-                  const permission = await this.authorizeTool(sessionId, call.name, effectiveInput, controller.signal);
-                  // eslint-disable-next-line max-depth -- 权限/钩子/执行三段串联，拆方法反而扩大改动面
-                  if (!permission.allowed) {
-                    result = { type: "tool_result", toolCallId: call.id, content: permission.reason ?? "Tool permission denied", isError: true };
-                  } else {
-                    // PreToolUse 钩子：exit 2 否决 → 工具不执行，stderr 回填 LLM。
-                    // tool 统一传内置名（与权限判定同名空间，matcher 按内置名配置）；
-                    // agent-presets 别名激活时另附 toolAlias 供钩子需要时识别展示形态。
-                    const builtinName = this.toolAliases.resolveBuiltinToolName(sessionId, call.name);
-                    const outcome = this.hooks
-                      ? await this.hooks.run("PreToolUse", { sessionId, cwd: session.cwd, tool: builtinName, input: effectiveInput, ...(builtinName !== call.name ? { toolAlias: call.name } : {}) })
-                      : undefined;
-                    result = outcome?.blocked
-                      ? { type: "tool_result", toolCallId: call.id, content: outcome.reason ?? "Blocked by hook", isError: true }
-                      : await this.executeTool(sessionId, call.name, call.id, effectiveInput, controller.signal, {
-                        // read_media 执行期门控：本轮有效模型的媒体模态 + provider 接口形态
-                        image: profile.capabilities.modalities.includes("image"),
-                        video: profile.capabilities.modalities.includes("video"),
-                        audio: profile.capabilities.modalities.includes("audio"),
-                        providerInterface: provider.interfaceType,
-                      });
-                  }
-                }
-              }
-            } catch (error) {
-              // Abort 仍按原语义结束整个 run；其他前置工具失败必须回填给 provider，
-              // 否则已落盘的 tool_call 会永久没有对应 tool_result。
-              if (controller.signal.aborted) throw error;
-              const content = errorMessage(error);
+            // 子代理工具新旧名等价：旧会话/旧测试脚本发出的 spawn_task 调用等价于本轮的 subagent
+            const advertisedName = isSubagentToolName(call.name) ? SUBAGENT_TOOL : call.name;
+            if (!availableToolNames.has(advertisedName)) {
+              // Keep the plan-mode MCP safety boundary ahead of availability diagnostics: an
+              // unadvertised MCP name is still opaque and must be described as read/write unknown.
+              const externalLabel = call.name.startsWith("mcp__") ? "MCP 工具" : call.name.startsWith("ext__") ? "扩展工具" : undefined;
+              const content = session.agentMode === "plan" && externalLabel
+                ? `Plan 模式为只读：${externalLabel} ${call.name} 被拦截（无法判定读写）。请输出实施计划并请用户切换到 code 模式执行。`
+                : toolsEnabled
+                  ? `Tool is not available in this turn: ${call.name}`
+                  : `Tool calls are disabled for the selected model: ${call.name}`;
               this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId: call.id, error: content } });
               result = { type: "tool_result", toolCallId: call.id, content, isError: true };
+            } else {
+              try {
+                const extensionOutcome = this.extensions
+                  ? await this.extensions.beforeTool({ sessionId, cwd: session.cwd, tool: call.name, input: call.input })
+                  : { sessionId, cwd: session.cwd, tool: call.name, input: call.input };
+                if (extensionOutcome.blocked) {
+                  result = { type: "tool_result", toolCallId: call.id, content: extensionOutcome.reason ?? "Blocked by extension", isError: true };
+                } else {
+                  effectiveInput = normalizeBuiltinToolInput(
+                    this.toolAliases.resolveBuiltinToolName(sessionId, call.name),
+                    this.toolAliases.translateAliasInput(sessionId, call.name, extensionOutcome.input),
+                  );
+                  const repeated = this.recordToolCall(sessionId, call.name, effectiveInput);
+                  if (repeated >= 3) {
+                    const content = `Tool call blocked: ${call.name} was requested with identical arguments ${repeated} consecutive times.`;
+                    this.events.publish({ source: "agent", type: "tool.repeated", sessionId, payload: { name: call.name, ...boundToolEventInput(effectiveInput), count: repeated } });
+                    result = { type: "tool_result", toolCallId: call.id, content, isError: true };
+                  } else {
+                    const permission = await this.authorizeTool(sessionId, call.name, effectiveInput, controller.signal);
+                    // eslint-disable-next-line max-depth -- 权限/钩子/执行三段串联，拆方法反而扩大改动面
+                    if (!permission.allowed) {
+                      result = { type: "tool_result", toolCallId: call.id, content: permission.reason ?? "Tool permission denied", isError: true };
+                    } else {
+                      // PreToolUse 钩子：exit 2 否决 → 工具不执行，stderr 回填 LLM。
+                      // tool 统一传内置名（与权限判定同名空间，matcher 按内置名配置）；
+                      // agent-presets 别名激活时另附 toolAlias 供钩子需要时识别展示形态。
+                      const builtinName = this.toolAliases.resolveBuiltinToolName(sessionId, call.name);
+                      const outcome = this.hooks
+                        ? await this.hooks.run("PreToolUse", { sessionId, cwd: session.cwd, tool: builtinName, input: effectiveInput, ...(builtinName !== call.name ? { toolAlias: call.name } : {}) })
+                        : undefined;
+                      result = outcome?.blocked
+                        ? { type: "tool_result", toolCallId: call.id, content: outcome.reason ?? "Blocked by hook", isError: true }
+                        : await this.executeTool(sessionId, call.name, call.id, effectiveInput, controller.signal, {
+                          // read_media 执行期门控：本轮有效模型的媒体模态 + provider 接口形态
+                          image: profile.capabilities.modalities.includes("image"),
+                          video: profile.capabilities.modalities.includes("video"),
+                          audio: profile.capabilities.modalities.includes("audio"),
+                          providerInterface: provider.interfaceType,
+                        });
+                    }
+                  }
+                }
+              } catch (error) {
+                // Abort 仍按原语义结束整个 run；其他前置工具失败必须回填给 provider，
+                // 否则已落盘的 tool_call 会永久没有对应 tool_result。
+                if (controller.signal.aborted) throw error;
+                const content = errorMessage(error);
+                this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId: call.id, error: content } });
+                result = { type: "tool_result", toolCallId: call.id, content, isError: true };
+              }
             }
           }
           // tool.afterExecute 扩展钩子：工具完成通知；扩展可经 waterfall 变换 content/isError，
@@ -2424,7 +2770,6 @@ export class AgentRunner {
           if (!result.isError && ["write_file", "edit_file"].includes(this.toolAliases.resolveBuiltinToolName(sessionId, call.name))) {
             this.events.publish({ source: "agent", type: "scm.updated", sessionId, payload: { sessionId, reason: "file.write", ...(typeof effectiveInput.path === "string" ? { path: effectiveInput.path } : {}) } });
           }
-        }
         }
         perfToolExecMs += performance.now() - toolExecStart;
         perfTurnCount++;
@@ -2619,8 +2964,10 @@ export class AgentRunner {
 
   abort(sessionId: string): boolean {
     const controller = this.running.get(sessionId);
-    // 手动子代理独立于主 run：无论主循环是否在跑都一并取消；其挂起的权限请求同样解除
+    // 手动/后台子代理独立于主 run：无论主循环是否在跑都一并取消；其挂起的权限请求同样解除
     for (const sub of this.manualSubagentControllers.get(sessionId) ?? []) sub.abort();
+    for (const entry of this.backgroundSubagents.get(sessionId)?.values() ?? []) entry.controller?.abort();
+    for (const controller of this.backgroundSwarms.get(sessionId)?.values() ?? []) controller.abort();
     this.permissions.cancelSession(sessionId);
     // ask_user 挂起等待：与权限挂起同样主动解除，避免 signal 事件注册竞态导致永久挂起
     // （controller.abort() 触发 signal abort 事件，但 listener 可能在事件之后才注册而漏掉）。
@@ -2780,6 +3127,7 @@ export class AgentRunner {
     },
   ): Promise<void> {
     const { taskId, toolCallId, prompt, signal } = context;
+    this.subagentChannel.register(sessionId, taskId);
     try {
       const session = await this.sessions.getMeta(sessionId);
       if (!session) throw new Error("Session not found");
@@ -2824,6 +3172,7 @@ export class AgentRunner {
         contextRoot: this.sessions.contextRoot(sessionId),
         signal,
         taskId,
+        channel: this.subagentChannelFor(sessionId, taskId, false),
         onStart: async (id) => {
           this.events.publish({
             source: "agent",
@@ -2842,6 +3191,7 @@ export class AgentRunner {
           });
         },
         onUsage: (usage) => this.recordUsageEvent(sessionId, subUsageContext, context.providerName, resolved.modelOverride ?? session.model, usage, { scope: "subagent" }),
+        onEnd: async () => { this.subagentChannel.unregister(sessionId, taskId); },
       });
       this.events.publish({
         source: "agent",
@@ -2856,6 +3206,8 @@ export class AgentRunner {
       // SubagentStop 尽力触发：会话已不可读时跳过（此时子代理多半未真正启动）
       const session = await this.sessions.getMeta(sessionId).catch(() => undefined);
       if (session) await this.runSubagentHook("SubagentStop", sessionId, session.cwd, { taskId, agent: resolved.name, kind: resolved.kind, status: "failed", error: message });
+    } finally {
+      this.subagentChannel.unregister(sessionId, taskId);
     }
   }
 
@@ -3262,12 +3614,12 @@ export class AgentRunner {
     }
   }
 
-  async enqueueSteering(sessionId: string, content: string, requestId?: string): Promise<{ id: string; position: number; reused: boolean }> {
-    return this.runControl.enqueueSteering(sessionId, content, requestId);
+  async enqueueSteering(sessionId: string, content: string, requestId?: string, payload?: QueuedMessagePayload): Promise<{ id: string; position: number; reused: boolean }> {
+    return this.runControl.enqueueSteering(sessionId, content, requestId, payload);
   }
 
-  async enqueueFollowUp(sessionId: string, content: string, requestId?: string): Promise<{ id: string; position: number; reused: boolean }> {
-    return this.runControl.enqueueFollowUp(sessionId, content, requestId);
+  async enqueueFollowUp(sessionId: string, content: string, requestId?: string, payload?: QueuedMessagePayload): Promise<{ id: string; position: number; reused: boolean }> {
+    return this.runControl.enqueueFollowUp(sessionId, content, requestId, payload);
   }
 
   /**
@@ -3338,19 +3690,15 @@ export class AgentRunner {
   }
 
   /**
-   * 同消息 subagent fan-out 并行执行（设置 subAgentConcurrency>1 且消息全为 subagent 类调用时启用）。
-   *
-   * 与串行路径（run() 内 for 循环）的分工：可用性检查/扩展前处理/别名/重复守卫/授权/PreToolUse
-   * 钩子按调用顺序**串行**执行——守卫计数、权限卡与钩子语义与串行路径一致，不引入并发权限卡；
-   * 通过预检的调用经 worker 池并发调 executeTool（上限 = min(并行数, 调用数)），超出的调用在池内
-   * 排队依次执行（并行数只限并发、不截断调用总量）。全部就绪后按**原调用顺序**逐条落盘 tool_result，
-   * 满足 DeepSeek 并行回放 fc…fc → fco…fco 的历史布局约束。中断语义与串行路径一致：在途调用经
-   * signal 收尾（executeTool 内部 catch 转为失败结果并保留 taskId），未启动的排队项在此抛出让外层
-   * catch 的 backfillAbortedToolResults 补齐占位结果。
+   * 同消息子代理并行批处理：预检（可用性/扩展 beforeTool/别名/重复守卫/权限/PreToolUse）
+   * 按调用顺序串行，通过预检的调用经 worker 池并发执行（上限 = subAgentConcurrency），
+   * 返回每个调用的独立 Promise，由主循环按原调用顺序等待并落盘 tool_result。
+   * 与主循环的串行非子代理工具互不阻塞：批处理 Promise 在后台推进，主循环遇到首个
+   * subagent 调用后立即启动整批，之后可继续执行/等待其他调用。
    */
-  private async executeSubagentFanOut(
+  private async startSubagentBatch(
     sessionId: string,
-    toolCalls: Array<Extract<MessageContent, { type: "tool_call" }>>,
+    calls: Array<Extract<MessageContent, { type: "tool_call" }>>,
     context: {
       session: SessionMeta;
       availableToolNames: Set<string>;
@@ -3359,21 +3707,23 @@ export class AgentRunner {
       profile: ModelProfile;
       provider: Provider;
     },
-  ): Promise<void> {
+  ): Promise<Map<string, { effectiveInput: Record<string, unknown>; promise: Promise<Extract<MessageContent, { type: "tool_result" }>> }>> {
     const { session, availableToolNames, toolsEnabled, controller, profile, provider } = context;
-    type ToolResult = MessageContent & { type: "tool_result" };
-    const prepared: Array<{ call: (typeof toolCalls)[number]; result?: ToolResult; run?: () => Promise<ToolResult> }> = [];
-    for (const call of toolCalls) {
-      const entry: { call: (typeof toolCalls)[number]; result?: ToolResult; run?: () => Promise<ToolResult> } = { call };
-      // 拦截路径（不可用/扩展 beforeTool/重复调用/权限拒绝/PreToolUse 否决）也要进 prepared：
-      // 「每条落盘 tool_call 必须有对应 tool_result」的不变量对 fan-out 与串行路径同等成立，
-      // 直接 continue 会让模型看不到拒绝原因且历史形状非法。
+    type ToolResult = Extract<MessageContent, { type: "tool_result" }>;
+    interface PreparedEntry {
+      call: (typeof calls)[number];
+      effectiveInput: Record<string, unknown>;
+      result?: ToolResult;
+      run?: () => Promise<ToolResult>;
+    }
+    const prepared: PreparedEntry[] = [];
+    for (const call of calls) {
+      const entry: PreparedEntry = { call, effectiveInput: call.input };
       const blocked = (content: string): void => {
         entry.result = { type: "tool_result", toolCallId: call.id, content, isError: true };
         prepared.push(entry);
       };
       try {
-        // 1) 可用性 + 扩展前处理 + 重复守卫：与串行路径同一顺序与判定
         const advertisedName = isSubagentToolName(call.name) ? SUBAGENT_TOOL : call.name;
         if (!availableToolNames.has(advertisedName)) {
           const externalLabel = call.name.startsWith("mcp__") ? "MCP 工具" : call.name.startsWith("ext__") ? "扩展工具" : undefined;
@@ -3393,40 +3743,37 @@ export class AgentRunner {
           blocked(extensionOutcome.reason ?? "Blocked by extension");
           continue;
         }
-        const effectiveInput = normalizeBuiltinToolInput(
+        entry.effectiveInput = normalizeBuiltinToolInput(
           this.toolAliases.resolveBuiltinToolName(sessionId, call.name),
           this.toolAliases.translateAliasInput(sessionId, call.name, extensionOutcome.input),
         );
-        const repeated = this.recordToolCall(sessionId, call.name, effectiveInput);
+        const repeated = this.recordToolCall(sessionId, call.name, entry.effectiveInput);
         if (repeated >= 3) {
           const content = `Tool call blocked: ${call.name} was requested with identical arguments ${repeated} consecutive times.`;
-          this.events.publish({ source: "agent", type: "tool.repeated", sessionId, payload: { name: call.name, ...boundToolEventInput(effectiveInput), count: repeated } });
+          this.events.publish({ source: "agent", type: "tool.repeated", sessionId, payload: { name: call.name, ...boundToolEventInput(entry.effectiveInput), count: repeated } });
           blocked(content);
           continue;
         }
-        // 2) 授权（plan 门禁/权限链，可挂起）与 PreToolUse 钩子：逐调用串行
-        const permission = await this.authorizeTool(sessionId, call.name, effectiveInput, controller.signal);
+        const permission = await this.authorizeTool(sessionId, call.name, entry.effectiveInput, controller.signal);
         if (!permission.allowed) {
           blocked(permission.reason ?? "Tool permission denied");
           continue;
         }
         const builtinName = this.toolAliases.resolveBuiltinToolName(sessionId, call.name);
         const outcome = this.hooks
-          ? await this.hooks.run("PreToolUse", { sessionId, cwd: session.cwd, tool: builtinName, input: effectiveInput, ...(builtinName !== call.name ? { toolAlias: call.name } : {}) })
+          ? await this.hooks.run("PreToolUse", { sessionId, cwd: session.cwd, tool: builtinName, input: entry.effectiveInput, ...(builtinName !== call.name ? { toolAlias: call.name } : {}) })
           : undefined;
         if (outcome?.blocked) {
           blocked(outcome.reason ?? "Blocked by hook");
           continue;
         }
-        entry.run = () => this.executeTool(sessionId, call.name, call.id, effectiveInput, controller.signal, {
-          // read_media 执行期门控：与本轮调用链一致（本轮均为子代理工具，实际不消费图片/视频模态）
+        entry.run = () => this.executeTool(sessionId, call.name, call.id, entry.effectiveInput, controller.signal, {
           image: profile.capabilities.modalities.includes("image"),
           video: profile.capabilities.modalities.includes("video"),
           audio: profile.capabilities.modalities.includes("audio"),
           providerInterface: provider.interfaceType,
         });
       } catch (error) {
-        // Abort 仍按原语义结束整个 run；其他前置失败必须回填给 provider（同串行路径 catch）
         if (controller.signal.aborted) throw error;
         const content = errorMessage(error);
         this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId: call.id, error: content } });
@@ -3434,48 +3781,44 @@ export class AgentRunner {
       }
       prepared.push(entry);
     }
-    // 3) worker 池并发执行：executeTool 内部自带 try/catch（非中断失败转 error result、保留 taskId）；
-    //    中断后在途调用以失败结果收尾，不再启动排队项
-    const runnables = prepared.filter((entry): entry is typeof entry & { run: () => Promise<ToolResult> } => entry.run !== undefined);
-    let next = 0;
-    await Promise.all(Array.from({ length: Math.max(1, Math.min(this.subAgentConcurrencyLimit(), runnables.length)) }, async () => {
-      while (!controller.signal.aborted && next < runnables.length) {
-        const index = next;
-        next += 1;
-        try {
-          runnables[index]!.result = await runnables[index]!.run();
-        } catch (error) {
-          if (controller.signal.aborted) throw error;
-          const content = errorMessage(error);
-          this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId: runnables[index]!.call.id, error: content } });
-          runnables[index]!.result = { type: "tool_result", toolCallId: runnables[index]!.call.id, content, isError: true };
-        }
-      }
-    }));
-    // tool.afterExecute 扩展钩子：与串行路径同一语义——扩展可变换结果，失败只记录。
-    if (this.extensions) {
-      for (const entry of prepared) {
-        if (!entry.result) continue;
-        try {
-          const afterOutcome = await this.extensions.afterTool({ sessionId, cwd: session.cwd, tool: entry.call.name, input: entry.call.input, result: { content: entry.result.content, ...(entry.result.isError ? { isError: true } : {}) } });
-          entry.result = {
-            ...entry.result,
-            content: afterOutcome.result.content,
-            ...(afterOutcome.result.isError === true ? { isError: true } : {}),
-          };
-        } catch {
-          /* afterTool 失败只记录，不变换结果 */
-        }
-      }
-    }
-    // 4) 按原调用顺序落盘 tool_result（appendMessage 对同会话串行化，逐条等待保证顺序）
+    const batch = new Map<string, { effectiveInput: Record<string, unknown>; promise: Promise<ToolResult> }>();
+    const runnable: Array<{ entry: PreparedEntry; resolve: (result: ToolResult) => void; promise: Promise<ToolResult> }> = [];
     for (const entry of prepared) {
       if (entry.result) {
-        await this.sessions.appendMessage(sessionId, "tool", [entry.result], this.messageLineage(sessionId));
+        batch.set(entry.call.id, { effectiveInput: entry.effectiveInput, promise: Promise.resolve(entry.result) });
+        continue;
       }
+      let resolve!: (result: ToolResult) => void;
+      const promise = new Promise<ToolResult>((done) => { resolve = done; });
+      batch.set(entry.call.id, { effectiveInput: entry.effectiveInput, promise });
+      if (entry.run) runnable.push({ entry, resolve, promise });
     }
-    // 排队项因中断未启动：抛出走外层 catch，由 backfillAbortedToolResults 补齐占位结果
-    if (controller.signal.aborted) throw new Error("Agent run aborted");
+    let next = 0;
+    const workers = Array.from({ length: Math.max(1, Math.min(this.subAgentConcurrencyLimit(), runnable.length)) }, async () => {
+      while (!controller.signal.aborted && next < runnable.length) {
+        const item = runnable[next];
+        next += 1;
+        if (!item) break;
+        try {
+          item.resolve(await item.entry.run!());
+        } catch (error) {
+          const content = controller.signal.aborted ? "Agent run aborted" : errorMessage(error);
+          if (!controller.signal.aborted) {
+            this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId: item.entry.call.id, error: content } });
+          }
+          item.resolve({ type: "tool_result", toolCallId: item.entry.call.id, content, isError: true });
+        }
+      }
+    });
+    if (runnable.length > 0) {
+      void Promise.all(workers).then(() => {
+        for (let index = next; index < runnable.length; index += 1) {
+          const item = runnable[index]!;
+          item.resolve({ type: "tool_result", toolCallId: item.entry.call.id, content: "Agent run aborted", isError: true });
+        }
+      });
+    }
+    return batch;
   }
 
   /** 会话生效沙盒上下文：权限引擎的只读快道/构建测试快道与 review 提示词共用。 */
@@ -3833,11 +4176,79 @@ export class AgentRunner {
         return { type: "tool_result", toolCallId, content, isError: true };
       }
     }
+    if (name === "read_attachment") {
+      this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
+      void this.state(sessionId, "tool_running");
+      try {
+        const attachmentId = typeof input.attachmentId === "string" ? input.attachmentId.trim() : "";
+        if (!attachmentId) throw new Error("read_attachment requires a non-empty attachmentId");
+        const item = getStagedAttachment(sessionId, attachmentId);
+        if (!item) throw new Error(`Staged attachment not found: ${attachmentId}`);
+        if (item.kind === "image" && item.data) {
+          this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId, result: { attachmentId, kind: "image", mediaType: item.mediaType, chars: item.data.length } } });
+          return {
+            type: "tool_result", toolCallId, content: `[Image attachment ${item.name}]`, isError: false,
+            media: [{ type: "image", mediaType: item.mediaType, data: item.data }],
+          };
+        }
+        const text = item.text ?? "";
+        const offsetRaw = input.offset === undefined ? 0 : Number(input.offset);
+        const limitRaw = input.limit === undefined ? 8_000 : Number(input.limit);
+        const offset = Number.isInteger(offsetRaw) && offsetRaw > 0 ? offsetRaw : 0;
+        const limit = Number.isInteger(limitRaw) && limitRaw > 0 ? Math.min(limitRaw, 32_000) : 8_000;
+        const slice = text.slice(offset, offset + limit);
+        const remaining = Math.max(0, text.length - offset - slice.length);
+        const content = `[Attachment ${item.name} — chars ${offset}..${offset + slice.length} of ${text.length}${remaining > 0 ? `, ${remaining} remaining` : ""}]\n${slice}`;
+        this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId, result: { attachmentId, kind: "text", chars: slice.length, remaining } } });
+        return { type: "tool_result", toolCallId, content, isError: false };
+      } catch (error) {
+        const content = errorMessage(error);
+        this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId, error: content } });
+        return { type: "tool_result", toolCallId, content, isError: true };
+      }
+    }
+    if (name === "send_agent_message" || name === "subagent_list" || name === "subagent_wait") {
+      this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
+      void this.state(sessionId, "tool_running");
+      try {
+        let value: unknown;
+        if (name === "send_agent_message") {
+          const to = typeof input.to === "string" ? input.to.trim() : "";
+          const message = typeof input.message === "string" ? input.message.trim() : "";
+          if (!to || !message) throw new Error("send_agent_message requires non-empty to and message");
+          const sent = await this.subagentChannel.send(sessionId, { from: "main", to, text: message, source: "agent" });
+          value = { sent: true, id: sent.id, to: sent.to };
+        } else if (name === "subagent_list") {
+          const includeFinished = input.includeFinished !== false;
+          value = { runs: this.listSubagentRuns(sessionId).filter((run) => includeFinished || run.status === "running") };
+        } else {
+          const target = typeof input.taskId === "string" ? input.taskId.trim() : "";
+          if (!target) throw new Error("subagent_wait requires a non-empty taskId");
+          const requested = input.timeoutSeconds === undefined ? 120 : Number(input.timeoutSeconds);
+          const seconds = Number.isFinite(requested) && requested > 0 ? Math.min(requested, 300) : 120;
+          const summary = await this.waitForBackgroundSubagent(sessionId, target, seconds * 1000, signal);
+          value = summary ?? {
+            taskId: target,
+            status: "running",
+            timeout: true,
+            ...(this.listSubagentRuns(sessionId).find((run) => run.taskId === target) ?? {}),
+          };
+        }
+        const bounded = await boundToolResult(this.sessions.contextRoot(sessionId), name, JSON.stringify(value));
+        this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId, result: toolEventResult(bounded) } });
+        return { type: "tool_result", toolCallId, content: bounded.content, isError: false };
+      } catch (error) {
+        const content = errorMessage(error);
+        this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId, error: content } });
+        return { type: "tool_result", toolCallId, content, isError: true };
+      }
+    }
     if (isSubagentToolName(name)) {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
       void this.state(sessionId, "tool_running");
       // catch 分支需引用（子代理启动后失败补发 subagent.finished），声明在 try 之外
       let taskId = "";
+      let registeredTaskId: string | undefined;
       // SubagentStop 钩子在 catch 也需引用（cwd/agent 类型），与 taskId 同步声明
       let hookContext: { cwd: string; agent?: string | undefined; kind?: string | undefined } | undefined;
       try {
@@ -3856,6 +4267,25 @@ export class AgentRunner {
         const provider = this.providers.get(providerName);
         if (!provider) throw new Error(`Provider ${providerName} is not configured`);
         const effectiveModel = resolved.modelOverride ?? session.model;
+        if (input.background === true) {
+          const backgroundTaskId = await this.spawnBackgroundSubagent(sessionId, session, resolved, {
+            providerName, provider, prompt, effectiveModel, toolCallId,
+            maxTurns: requestedMaxTurns ?? resolved.maxTurns ?? this.subAgentMaxTurnsLimit(),
+          });
+          const started = { taskId: backgroundTaskId, status: "started" as const, ...(resolved.name ? { agent: resolved.name } : {}), model: effectiveModel };
+          this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId, result: started } });
+          return {
+            type: "tool_result",
+            toolCallId,
+            content: JSON.stringify(started),
+            isError: false,
+            subagentTaskIds: [backgroundTaskId],
+            subagentTasks: [{ taskId: backgroundTaskId, index: 0, status: "running" }],
+          };
+        }
+        const plannedTaskId = randomUUID();
+        registeredTaskId = plannedTaskId;
+        this.subagentChannel.register(sessionId, plannedTaskId);
         // 子代理期间不发布 message.delta/thinking_delta，避免污染主聊天流；
         // 子代理 token 经 onUsage 复用主循环记账路径，计入会话成本
         const subUsageContext = new ContextManager(this.sessions.contextRoot(sessionId));
@@ -3892,6 +4322,8 @@ export class AgentRunner {
           cwd: session.cwd,
           contextRoot: this.sessions.contextRoot(sessionId),
           signal,
+          taskId: plannedTaskId,
+          channel: this.subagentChannelFor(sessionId, plannedTaskId, false),
           onStart: async (id) => {
             taskId = id;
             this.events.publish({
@@ -3912,6 +4344,7 @@ export class AgentRunner {
             });
           },
           onUsage: (usage) => this.recordUsageEvent(sessionId, subUsageContext, providerName, effectiveModel, usage, { scope: "subagent" }),
+          onEnd: async () => { this.subagentChannel.unregister(sessionId, plannedTaskId); },
         });
         this.events.publish({
           source: "agent",
@@ -3936,6 +4369,7 @@ export class AgentRunner {
         };
       } catch (error) {
         const content = errorMessage(error);
+        if (registeredTaskId) this.subagentChannel.unregister(sessionId, registeredTaskId);
         // 子代理已启动后失败（含中断）：补发 finished，与 spawn_swarm 单项失败语义一致
         if (taskId) {
           this.events.publish({ source: "agent", type: "subagent.finished", sessionId, payload: { toolCallId, taskId, status: "failed", error: content } });
@@ -3955,250 +4389,75 @@ export class AgentRunner {
     if (name === "spawn_swarm") {
       this.events.publish({ source: "agent", type: "tool.start", sessionId, payload: { toolCallId, name, ...boundToolEventInput(input) } });
       void this.state(sessionId, "tool_running");
-      // catch 分支需引用（中断/整体失败仍回报已启动项的 taskId 与逐项终态），声明在 try 之外
-      interface SwarmTaskStatus { taskId: string; index: number; status: "done" | "failed"; error?: string; role?: string; model?: string }
-      const subagentTaskIds: string[] = [];
-      const subagentTasks: SwarmTaskStatus[] = [];
+      let spec: PreparedSwarmSpec | undefined;
       try {
         const session = await this.sessions.getMeta(sessionId);
         if (!session) throw new Error("Session not found");
-        const template = String(input.prompt_template ?? "");
-        if (!template.includes("{{item}}")) throw new Error("spawn_swarm requires prompt_template to contain the {{item}} placeholder");
-        // items 兼容两种形态：纯字符串，或 { task, agent?, role?, maxTurns? }（agent/role/maxTurns 覆盖本次调用的整体值）
-        interface SwarmItemSpec { task: string; agent?: string; role?: string; maxTurns?: number }
-        const items: SwarmItemSpec[] = (Array.isArray(input.items) ? input.items : []).map((raw) => {
-          if (typeof raw === "string") return { task: raw };
-          if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-            const record = raw as Record<string, unknown>;
-            const agent = typeof record.agent === "string" ? record.agent.trim() : "";
-            const role = typeof record.role === "string" ? record.role.trim() : "";
-            return { task: String(record.task ?? ""), ...(agent ? { agent } : {}), ...(role ? { role } : {}), ...(record.maxTurns !== undefined ? { maxTurns: parseMaxTurns(record.maxTurns) as number } : {}) };
+        spec = await this.prepareSwarmSpec(sessionId, session, toolCallId, input);
+        if (input.background === true) {
+          const controller = new AbortController();
+          let swarms = this.backgroundSwarms.get(sessionId);
+          if (!swarms) {
+            swarms = new Map<string, AbortController>();
+            this.backgroundSwarms.set(sessionId, swarms);
           }
-          return { task: String(raw) };
-        });
-        if (items.length < 2) throw new Error("spawn_swarm requires at least 2 items; for a single task use subagent");
-        if (items.length > SPAWN_SWARM_MAX_ITEMS) throw new Error(`spawn_swarm supports at most ${SPAWN_SWARM_MAX_ITEMS} items (got ${items.length})`);
-        if (items.some((item) => !item.task.trim())) throw new Error("spawn_swarm items require a non-empty task");
-        const prompts = items.map((item) => template.split("{{item}}").join(item.task));
-        if (new Set(prompts).size !== prompts.length) throw new Error("spawn_swarm items must produce distinct filled-in prompts");
-        const agentName = typeof input.agent === "string" ? input.agent.trim() : "";
-        const callRole = typeof input.role === "string" && input.role.trim() ? input.role.trim() : undefined;
-        const callMaxTurns = parseMaxTurns(input.maxTurns);
-        const resolvedDefault = await this.resolveSubAgent(session.cwd, sessionId, agentName, undefined, callRole);
-        // 预解析逐项 agent/role/maxTurns 覆盖：未知名称或非法 role 直接拒绝整次调用（与调用级 agent 一致）
-        const itemResolutions = new Map<number, ResolvedSubAgent>();
-        for (const [index, item] of items.entries()) {
-          if (item.agent === undefined && item.role === undefined && item.maxTurns === undefined) continue;
-          try {
-            const resolved = await this.resolveSubAgent(session.cwd, sessionId, item.agent ?? agentName, undefined, item.role ?? callRole);
-            itemResolutions.set(index, item.maxTurns !== undefined ? { ...resolved, maxTurns: item.maxTurns } : resolved);
-          } catch (error) {
-            const message = errorMessage(error);
-            throw new Error(`${message} (item ${index + 1})`);
-          }
-        }
-        // synthesize（默认关）：{ role?, maxTurns? }——全部成员结束后做一次无工具 LLM 合成轮
-        interface SynthesizeSpec { role?: ModelRole; maxTurns?: number }
-        let synthesizeSpec: SynthesizeSpec | undefined;
-        if (input.synthesize !== undefined) {
-          if (!input.synthesize || typeof input.synthesize !== "object" || Array.isArray(input.synthesize)) {
-            throw new Error("spawn_swarm synthesize must be an object { role?, maxTurns? }");
-          }
-          const raw = input.synthesize as Record<string, unknown>;
-          const role = typeof raw.role === "string" && raw.role.trim() ? raw.role.trim() : undefined;
-          if (role !== undefined && !isModelRole(role)) {
-            throw new Error(`Unknown model role: ${role} (expected one of ${MODEL_ROLES.join("/")})`);
-          }
-          const parsedMaxTurns = parseMaxTurns(raw.maxTurns);
-          synthesizeSpec = { ...(role ? { role: role as ModelRole } : {}), ...(parsedMaxTurns !== undefined ? { maxTurns: parsedMaxTurns } : {}) };
-        }
-        const subUsageContext = new ContextManager(this.sessions.contextRoot(sessionId));
-        const contextRoot = this.sessions.contextRoot(sessionId);
-        // 本次 swarm 的共享讨论板（<sessionDir>/subagents/swarm-<swarmId>-board.jsonl）：
-        // swarmId 取 toolCallId，含文件名异字符时回落 uuid
-        const swarmId = /^[\w-]+$/.test(toolCallId) ? toolCallId : randomUUID();
-        const boardPath = swarmBoardPath(contextRoot, swarmId);
-        // roster：成员名 = agent 名（缺省用内置类型名；重名加 -2/-3 后缀）；taskExcerpt = 填充后 prompt 截断。
-        // 启动前写 roster 系统贴，全员角色/模型/分工互相可见（成员 to= 校验也以此为准）。
-        const memberNames = new Map<string, number>();
-        const roster: SwarmRosterMember[] = items.map((item, index) => {
-          const effective = itemResolutions.get(index) ?? resolvedDefault;
-          const base = effective.name ?? effective.kind ?? "member";
-          const seen = memberNames.get(base) ?? 0;
-          memberNames.set(base, seen + 1);
-          const member = seen === 0 ? base : `${base}-${seen + 1}`;
-          const role = item.role ?? callRole;
-          const task = prompts[index] ?? item.task;
-          return {
-            index: index + 1,
-            member,
-            agent: effective.name ?? effective.kind,
-            ...(role ? { role } : {}),
-            model: effective.modelOverride ?? session.model,
-            taskExcerpt: task.length > SWARM_BOARD_EXCERPT_LIMIT ? `${task.slice(0, SWARM_BOARD_EXCERPT_LIMIT)}…` : task,
+          swarms.set(spec.swarmId, controller);
+          const preparedSpec = spec;
+          // runSwarmMembers 同步段会先注册全部成员通道，主代理拿到 taskIds 后即可发消息
+          const done = this.runSwarmMembers(sessionId, session, toolCallId, preparedSpec, controller.signal, { trackWait: true, controller });
+          void done.then(async (result) => {
+            if (!controller.signal.aborted) await this.notifyMainSwarmOutcome(sessionId, preparedSpec.swarmId, result);
+          }).catch(async (error) => {
+            if (!controller.signal.aborted) await this.notifyMainSwarmOutcome(sessionId, preparedSpec.swarmId, undefined, errorMessage(error));
+          }).finally(() => {
+            const current = this.backgroundSwarms.get(sessionId);
+            current?.delete(preparedSpec.swarmId);
+            if (current && current.size === 0) this.backgroundSwarms.delete(sessionId);
+          });
+          const started = {
+            swarmId: preparedSpec.swarmId,
+            status: "started" as const,
+            total: preparedSpec.taskIds.length,
+            taskIds: preparedSpec.taskIds,
           };
-        });
-        await writeSwarmRoster(boardPath, roster);
-        interface SwarmItemOutcome { ok: boolean; conclusion?: string; error?: string }
-        const runOne = async (prompt: string, index: number): Promise<SwarmItemOutcome> => {
-          const swarm = { index: index + 1, total: prompts.length };
-          const effective = itemResolutions.get(index) ?? resolvedDefault;
-          const rosterEntry = roster[index]!;
-          let taskId = "";
-          try {
-            // 生效 provider 按 effective resolution 逐项解析（角色档/frontmatter provider: 覆盖优先）
-            const providerName = effective.providerOverride ?? session.provider;
-            const provider = this.providers.get(providerName);
-            if (!provider) throw new Error(`Provider ${providerName} is not configured`);
-            const effectiveModel = effective.modelOverride ?? session.model;
-            const systemExtra = await this.withSubAgentAppend(session.cwd, effective.systemExtra);
-            // maxTurns 优先级：逐项显式 > 调用级 > 设置全局默认 > runSubAgent 兜底
-            const itemMaxTurns = items[index]?.maxTurns;
-            const maxTurns = itemMaxTurns ?? callMaxTurns ?? effective.maxTurns ?? this.subAgentMaxTurnsLimit();
-            // 能力档案解析一次复用（同一 model+provider 多次 getProfile 会重复走目录分层查找）
-            const subCapabilities = this.getProfile(effectiveModel, providerName).capabilities;
-            const result = await runSubAgent({
-              provider,
-              model: session.model,
-              reasoningContent: subCapabilities.reasoningContent !== false,
-              ...(subCapabilities.responsesEncryptedReplay
-                ? { responsesEncryptedReplay: true }
-                : {}),
-              ...(subCapabilities.thinkingStyle
-                ? { thinkingStyle: subCapabilities.thinkingStyle }
-                : {}),
-              serverWebSearch: this.getWebSearchMode() === "model-api",
-              ...(effective.modelOverride ? { modelOverride: effective.modelOverride } : {}),
-              ...(effective.thinking ? { thinking: effective.thinking } : {}),
-              ...(effective.effort ? { effort: effective.effort } : {}),
-              ...(systemExtra ? { systemExtra } : {}),
-              ...(effective.name ? { agent: effective.name } : {}),
-              agentKind: effective.kind,
-              prompt,
-              toolNames: effective.toolNames,
-              maxTurns,
-              shell: resolveShell(session.shellBackend ?? "default"),
-              // general 类型：工具调用经会话权限链 + 主循环同一沙盒执行（见 executeSubAgentTool）。
-              // swarm 成员同 subagent：内部工具默认模型审核（review），主 agent 切 yolo 时跟随 yolo
-              ...(effective.kind === "general" ? { executeTool: (call: { name: string; input: Record<string, unknown> }) => this.executeSubAgentTool(sessionId, call.name, call.input, signal, "subagent") } : {}),
-              core: this.core,
-              sessionId,
-              cwd: session.cwd,
-              contextRoot,
-              signal,
-              // swarm 成员共享讨论板：member 取 roster 署名（唯一），roster/role/model 注入系统提示
-              swarm: {
-                boardPath,
-                member: rosterEntry.member,
-                roster,
-                ...(rosterEntry.role ? { role: rosterEntry.role } : {}),
-                model: effectiveModel,
-              },
-              onStart: async (id) => {
-                taskId = id;
-                subagentTaskIds[index] = id;
-                this.events.publish({
-                  source: "agent",
-                  type: "subagent.started",
-                  sessionId,
-                  payload: {
-                    toolCallId, taskId: id, prompt: prompt.slice(0, 200), swarm,
-                    ...(effective.name ? { agent: effective.name } : {}),
-                    ...(rosterEntry.role ? { role: rosterEntry.role } : {}),
-                    model: effectiveModel,
-                  },
-                });
-                await this.runSubagentHook("SubagentStart", sessionId, session.cwd, { taskId: id, agent: effective.name, kind: effective.kind, swarm, prompt: prompt.slice(0, 200) });
-              },
-              onProgress: (progress) => {
-                if (!taskId) return;
-                this.events.publish({
-                  source: "agent",
-                  type: "subagent.progress",
-                  sessionId,
-                  payload: { toolCallId, taskId, turns: progress.turns, toolsUsed: progress.toolsUsed, swarm },
-                });
-              },
-              onUsage: (usage) => this.recordUsageEvent(sessionId, subUsageContext, providerName, effectiveModel, usage, { scope: "subagent" }),
-            });
-            this.events.publish({
-              source: "agent",
-              type: "subagent.finished",
-              sessionId,
-              payload: { toolCallId, taskId: result.taskId, status: "done", turns: result.turns, toolsUsed: result.toolsUsed, swarm },
-            });
-            await this.runSubagentHook("SubagentStop", sessionId, session.cwd, { taskId: result.taskId, agent: effective.name, kind: effective.kind, swarm, status: "done" });
-            subagentTasks.push({ taskId, index, status: "done", ...(rosterEntry.role ? { role: rosterEntry.role } : {}), model: effectiveModel });
-            return { ok: true, conclusion: result.conclusion };
-          } catch (error) {
-            const message = errorMessage(error);
-            this.events.publish({
-              source: "agent",
-              type: "subagent.finished",
-              sessionId,
-              payload: { toolCallId, taskId, status: "failed", error: message, swarm },
-            });
-            // 仅真正启动过的成员补 SubagentStop（与逐项终态口径一致）
-            if (taskId) await this.runSubagentHook("SubagentStop", sessionId, session.cwd, { taskId, agent: effective.name, kind: effective.kind, swarm, status: "failed", error: message });
-            // 启动前失败的项没有 taskId/转录，不进入逐项终态
-            if (taskId) subagentTasks.push({ taskId, index, status: "failed", error: message, ...(rosterEntry.role ? { role: rosterEntry.role } : {}), model: effective.modelOverride ?? session.model });
-            return { ok: false, error: message };
-          }
-        };
-        // 并发上限内的 worker-pool：超出项排队，单项失败不拖垮整批（allSettled 语义）；
-        // 中断后不再启动排队项（在途项经 signal 自然中止）。
-        // 并发成员数配置化：spawnSwarmConcurrencyLimit 现读设置项（2–16，默认 4）
-        const outcomes: SwarmItemOutcome[] = new Array(prompts.length) as SwarmItemOutcome[];
-        let next = 0;
-        const workers = Array.from({ length: Math.min(this.spawnSwarmConcurrencyLimit(), prompts.length) }, async () => {
-          while (!signal.aborted && next < prompts.length) {
-            const index = next;
-            next += 1;
-            outcomes[index] = await runOne(prompts[index]!, index);
-          }
-        });
-        await Promise.all(workers);
-        signal.throwIfAborted();
-        const failed = outcomes.filter((outcome) => !outcome.ok).length;
-        const aggregated = outcomes
-          .map((outcome, index) => outcome.ok
-            ? `[${index + 1}/${outcomes.length}] ${outcome.conclusion ?? ""}`
-            : `[${index + 1}/${outcomes.length}] FAILED: ${outcome.error ?? "unknown error"}`)
-          .join("\n\n");
-        // 讨论板摘要：kind 分组统计 + decision/blocker 置顶 + 末帖段；板为空/读取失败时省略（内部已降级）
-        const boardDigest = await digestSwarmBoard(boardPath);
-        // 合成轮（默认关）：全部成员结束后做一次无工具 LLM 调用；失败回落纯拼接并标注错误
-        const synthesisSection = synthesizeSpec
-          ? await this.runSwarmSynthesis(sessionId, toolCallId, session, synthesizeSpec, template, outcomes, roster, boardDigest, subUsageContext, signal)
-          : "";
-        const body = synthesisSection ? `${synthesisSection}\n\n---\nMember conclusions\n${aggregated}` : aggregated;
-        const summary = boardDigest ? `${body}\n\n---\nBoard digest\n${boardDigest}` : body;
-        const bounded = await boundToolResult(contextRoot, name, summary);
+          this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId, result: started } });
+          return {
+            type: "tool_result",
+            toolCallId,
+            content: JSON.stringify(started),
+            isError: false,
+            subagentTaskIds: preparedSpec.taskIds,
+            subagentTasks: preparedSpec.taskIds.map((taskId, index) => ({ taskId, index, status: "running" as const })),
+          };
+        }
+        const result = await this.runSwarmMembers(sessionId, session, toolCallId, spec, signal);
         this.events.publish({
           source: "agent",
           type: "tool.end",
           sessionId,
-          payload: { toolCallId, result: { total: outcomes.length, failed, ...toolEventResult(bounded) } },
+          payload: { toolCallId, result: { total: result.subagentTasks.length, failed: result.failed, chars: result.content.length, ...(result.truncated ? { truncated: true } : {}) } },
         });
         return {
           type: "tool_result",
           toolCallId,
-          content: bounded.content,
-          isError: failed === outcomes.length,
-          subagentTaskIds: subagentTaskIds.filter((id): id is string => typeof id === "string" && id.length > 0),
-          subagentTasks: [...subagentTasks].sort((a, b) => a.index - b.index),
+          content: result.content,
+          isError: result.failed === result.subagentTasks.length,
+          subagentTaskIds: result.subagentTaskIds,
+          subagentTasks: result.subagentTasks,
         };
       } catch (error) {
         const content = errorMessage(error);
         this.events.publish({ source: "agent", type: "tool.end", sessionId, payload: { toolCallId, error: content } });
-        // 中断/整体失败仍回报已启动子代理的 taskId 与逐项终态，页面刷新后历史可还原
-        const ids = subagentTaskIds.filter((id): id is string => typeof id === "string" && id.length > 0);
+        const startedIds = spec?.startedTaskIds ?? [];
         return {
           type: "tool_result",
           toolCallId,
           content,
           isError: true,
-          ...(ids.length > 0 ? { subagentTaskIds: ids, subagentTasks: [...subagentTasks].sort((a, b) => a.index - b.index) } : {}),
+          ...(startedIds.length > 0 ? {
+            subagentTaskIds: startedIds,
+            subagentTasks: startedIds.map((taskId, index) => ({ taskId, index, status: "failed" as const, error: content })),
+          } : {}),
         };
       }
     }
@@ -4928,6 +5187,254 @@ export class AgentRunner {
     const ensured = await this.pythonEnvManager.ensure(venvDir);
     if (!ensured.ok) return wrapCommandWithNote(cmd, ensured.note ?? "uv environment unavailable; using the host python environment");
     return wrapCommandWithVenv(cmd, venvDir, resolveShell(session.shellBackend ?? "default").flavor);
+  }
+
+  /** 解析并校验 spawn_swarm 入参、解析子代理与生成 roster/成员 taskId（前台/后台共用）。 */
+  private async prepareSwarmSpec(sessionId: string, session: SessionMeta, toolCallId: string, input: Record<string, unknown>): Promise<PreparedSwarmSpec> {
+    const template = String(input.prompt_template ?? "");
+    if (!template.includes("{{item}}")) throw new Error("spawn_swarm requires prompt_template to contain the {{item}} placeholder");
+    const items: SwarmItemSpec[] = (Array.isArray(input.items) ? input.items : []).map((raw) => {
+      if (typeof raw === "string") return { task: raw };
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+        const record = raw as Record<string, unknown>;
+        const agent = typeof record.agent === "string" ? record.agent.trim() : "";
+        const role = typeof record.role === "string" ? record.role.trim() : "";
+        return { task: String(record.task ?? ""), ...(agent ? { agent } : {}), ...(role ? { role } : {}), ...(record.maxTurns !== undefined ? { maxTurns: parseMaxTurns(record.maxTurns) as number } : {}) };
+      }
+      return { task: String(raw) };
+    });
+    if (items.length < 2) throw new Error("spawn_swarm requires at least 2 items; for a single task use subagent");
+    if (items.length > SPAWN_SWARM_MAX_ITEMS) throw new Error(`spawn_swarm supports at most ${SPAWN_SWARM_MAX_ITEMS} items (got ${items.length})`);
+    if (items.some((item) => !item.task.trim())) throw new Error("spawn_swarm items require a non-empty task");
+    const prompts = items.map((item) => template.split("{{item}}").join(item.task));
+    if (new Set(prompts).size !== prompts.length) throw new Error("spawn_swarm items must produce distinct filled-in prompts");
+    const agentName = typeof input.agent === "string" ? input.agent.trim() : "";
+    const callRole = typeof input.role === "string" && input.role.trim() ? input.role.trim() : undefined;
+    const callMaxTurns = parseMaxTurns(input.maxTurns);
+    const resolvedDefault = await this.resolveSubAgent(session.cwd, sessionId, agentName, undefined, callRole);
+    const itemResolutions = new Map<number, ResolvedSubAgent>();
+    for (const [index, item] of items.entries()) {
+      if (item.agent === undefined && item.role === undefined && item.maxTurns === undefined) continue;
+      try {
+        const resolved = await this.resolveSubAgent(session.cwd, sessionId, item.agent ?? agentName, undefined, item.role ?? callRole);
+        itemResolutions.set(index, item.maxTurns !== undefined ? { ...resolved, maxTurns: item.maxTurns } : resolved);
+      } catch (error) {
+        throw new Error(`${errorMessage(error)} (item ${index + 1})`);
+      }
+    }
+    let synthesizeSpec: SwarmSynthesizeSpec | undefined;
+    if (input.synthesize !== undefined) {
+      if (!input.synthesize || typeof input.synthesize !== "object" || Array.isArray(input.synthesize)) {
+        throw new Error("spawn_swarm synthesize must be an object { role?, maxTurns? }");
+      }
+      const raw = input.synthesize as Record<string, unknown>;
+      const role = typeof raw.role === "string" && raw.role.trim() ? raw.role.trim() : undefined;
+      if (role !== undefined && !isModelRole(role)) throw new Error(`Unknown model role: ${role} (expected one of ${MODEL_ROLES.join("/")})`);
+      const parsedMaxTurns = parseMaxTurns(raw.maxTurns);
+      synthesizeSpec = { ...(role ? { role: role as ModelRole } : {}), ...(parsedMaxTurns !== undefined ? { maxTurns: parsedMaxTurns } : {}) };
+    }
+    const contextRoot = this.sessions.contextRoot(sessionId);
+    const swarmId = /^[\w-]+$/.test(toolCallId) ? toolCallId : randomUUID();
+    const boardPath = swarmBoardPath(contextRoot, swarmId);
+    const memberNames = new Map<string, number>();
+    const roster: SwarmRosterMember[] = items.map((item, index) => {
+      const effective = itemResolutions.get(index) ?? resolvedDefault;
+      const base = effective.name ?? effective.kind ?? "member";
+      const seen = memberNames.get(base) ?? 0;
+      memberNames.set(base, seen + 1);
+      const member = seen === 0 ? base : `${base}-${seen + 1}`;
+      const role = item.role ?? callRole;
+      const task = prompts[index] ?? item.task;
+      return {
+        index: index + 1,
+        member,
+        agent: effective.name ?? effective.kind,
+        ...(role ? { role } : {}),
+        model: effective.modelOverride ?? session.model,
+        taskExcerpt: task.length > SWARM_BOARD_EXCERPT_LIMIT ? `${task.slice(0, SWARM_BOARD_EXCERPT_LIMIT)}…` : task,
+      };
+    });
+    await writeSwarmRoster(boardPath, roster);
+    return {
+      swarmId, boardPath, template, items, prompts, resolvedDefault, itemResolutions,
+      ...(callMaxTurns !== undefined ? { callMaxTurns } : {}),
+      ...(synthesizeSpec ? { synthesizeSpec } : {}), roster,
+      taskIds: items.map(() => randomUUID()),
+      startedTaskIds: [],
+    };
+  }
+
+  /** 执行 Swarm 成员（worker 池并发）与合成轮，返回聚合结果；前台/后台共用。 */
+  private async runSwarmMembers(
+    sessionId: string,
+    session: SessionMeta,
+    toolCallId: string,
+    spec: PreparedSwarmSpec,
+    signal: AbortSignal,
+    options: { trackWait?: boolean; controller?: AbortController } = {},
+  ): Promise<SwarmRunResult> {
+    const contextRoot = this.sessions.contextRoot(sessionId);
+    const subUsageContext = new ContextManager(contextRoot);
+    const { swarmId, boardPath, prompts, roster, resolvedDefault, itemResolutions, synthesizeSpec } = spec;
+    for (const taskId of spec.taskIds) this.subagentChannel.register(sessionId, taskId, { swarmId });
+    interface SwarmItemOutcome { ok: boolean; conclusion?: string; error?: string }
+    const subagentTaskIds: string[] = [];
+    const subagentTasks: SwarmTaskStatus[] = [];
+    const waitResolvers: Array<((summary: SubagentOutcomeSummary) => void) | undefined> = [];
+    if (options.trackWait) {
+      for (const taskId of spec.taskIds) {
+        let resolve!: (summary: SubagentOutcomeSummary) => void;
+        const done = new Promise<SubagentOutcomeSummary>((doneResolve) => { resolve = doneResolve; });
+        const waits = this.backgroundSubagents.get(sessionId) ?? new Map<string, { toolCallId: string; controller?: AbortController; done: Promise<SubagentOutcomeSummary> }>();
+        waits.set(taskId, { toolCallId, ...(options.controller ? { controller: options.controller } : {}), done });
+        this.backgroundSubagents.set(sessionId, waits);
+        waitResolvers.push(resolve);
+      }
+    }
+    const settleWait = (index: number, summary: SubagentOutcomeSummary): void => {
+      this.rememberSubagentOutcome(sessionId, summary);
+      const resolve = waitResolvers[index];
+      if (resolve) {
+        waitResolvers[index] = undefined;
+        resolve(summary);
+      }
+      const waits = this.backgroundSubagents.get(sessionId);
+      waits?.delete(spec.taskIds[index]!);
+      if (waits && waits.size === 0) this.backgroundSubagents.delete(sessionId);
+    };
+    const runOne = async (prompt: string, index: number): Promise<SwarmItemOutcome> => {
+      const swarm = { index: index + 1, total: prompts.length };
+      const effective = itemResolutions.get(index) ?? resolvedDefault;
+      const rosterEntry = roster[index]!;
+      const plannedTaskId = spec.taskIds[index]!;
+      let taskId = "";
+      try {
+        const providerName = effective.providerOverride ?? session.provider;
+        const provider = this.providers.get(providerName);
+        if (!provider) throw new Error(`Provider ${providerName} is not configured`);
+        const effectiveModel = effective.modelOverride ?? session.model;
+        const systemExtra = await this.withSubAgentAppend(session.cwd, effective.systemExtra);
+        const itemMaxTurns = spec.items[index]?.maxTurns;
+        const maxTurns = itemMaxTurns ?? spec.callMaxTurns ?? effective.maxTurns ?? this.subAgentMaxTurnsLimit();
+        const subCapabilities = this.getProfile(effectiveModel, providerName).capabilities;
+        const result = await runSubAgent({
+          provider,
+          model: session.model,
+          reasoningContent: subCapabilities.reasoningContent !== false,
+          ...(subCapabilities.responsesEncryptedReplay ? { responsesEncryptedReplay: true } : {}),
+          ...(subCapabilities.thinkingStyle ? { thinkingStyle: subCapabilities.thinkingStyle } : {}),
+          serverWebSearch: this.getWebSearchMode() === "model-api",
+          ...(effective.modelOverride ? { modelOverride: effective.modelOverride } : {}),
+          ...(effective.thinking ? { thinking: effective.thinking } : {}),
+          ...(effective.effort ? { effort: effective.effort } : {}),
+          ...(systemExtra ? { systemExtra } : {}),
+          ...(effective.name ? { agent: effective.name } : {}),
+          agentKind: effective.kind,
+          prompt,
+          toolNames: effective.toolNames,
+          maxTurns,
+          shell: resolveShell(session.shellBackend ?? "default"),
+          ...(effective.kind === "general" ? { executeTool: (call: { name: string; input: Record<string, unknown> }) => this.executeSubAgentTool(sessionId, call.name, call.input, signal, "subagent") } : {}),
+          core: this.core,
+          sessionId,
+          cwd: session.cwd,
+          contextRoot,
+          signal,
+          taskId: plannedTaskId,
+          channel: this.subagentChannelFor(sessionId, plannedTaskId, true),
+          swarm: { boardPath, member: rosterEntry.member, roster, ...(rosterEntry.role ? { role: rosterEntry.role } : {}), model: effectiveModel },
+          onStart: async (id) => {
+            taskId = id;
+            spec.startedTaskIds.push(id);
+            subagentTaskIds[index] = id;
+            this.events.publish({
+              source: "agent",
+              type: "subagent.started",
+              sessionId,
+              payload: { toolCallId, taskId: id, prompt: prompt.slice(0, 200), swarm, ...(effective.name ? { agent: effective.name } : {}), ...(rosterEntry.role ? { role: rosterEntry.role } : {}), model: effectiveModel },
+            });
+            await this.runSubagentHook("SubagentStart", sessionId, session.cwd, { taskId: id, agent: effective.name, kind: effective.kind, swarm, prompt: prompt.slice(0, 200) });
+          },
+          onProgress: (progress) => {
+            if (!taskId) return;
+            this.events.publish({ source: "agent", type: "subagent.progress", sessionId, payload: { toolCallId, taskId, turns: progress.turns, toolsUsed: progress.toolsUsed, swarm } });
+          },
+          onUsage: (usage) => this.recordUsageEvent(sessionId, subUsageContext, providerName, effectiveModel, usage, { scope: "subagent" }),
+          onEnd: async () => { this.subagentChannel.unregister(sessionId, plannedTaskId); },
+        });
+        this.events.publish({ source: "agent", type: "subagent.finished", sessionId, payload: { toolCallId, taskId: result.taskId, status: "done", turns: result.turns, toolsUsed: result.toolsUsed, swarm } });
+        await this.runSubagentHook("SubagentStop", sessionId, session.cwd, { taskId: result.taskId, agent: effective.name, kind: effective.kind, swarm, status: "done" });
+        subagentTasks.push({ taskId, index, status: "done", ...(rosterEntry.role ? { role: rosterEntry.role } : {}), model: effectiveModel });
+        settleWait(index, { taskId, status: "done", turns: result.turns, toolsUsed: result.toolsUsed, conclusion: result.conclusion });
+        return { ok: true, conclusion: result.conclusion };
+      } catch (error) {
+        const message = errorMessage(error);
+        this.subagentChannel.unregister(sessionId, plannedTaskId);
+        this.events.publish({ source: "agent", type: "subagent.finished", sessionId, payload: { toolCallId, taskId, status: "failed", error: message, swarm } });
+        if (taskId) await this.runSubagentHook("SubagentStop", sessionId, session.cwd, { taskId, agent: effective.name, kind: effective.kind, swarm, status: "failed", error: message });
+        if (taskId) subagentTasks.push({ taskId, index, status: "failed", error: message, ...(rosterEntry.role ? { role: rosterEntry.role } : {}), model: effective.modelOverride ?? session.model });
+        settleWait(index, { taskId: taskId || plannedTaskId, status: "failed", error: message });
+        return { ok: false, error: message };
+      }
+    };
+    const outcomes: SwarmItemOutcome[] = new Array(prompts.length) as SwarmItemOutcome[];
+    let next = 0;
+    try {
+      const workers = Array.from({ length: Math.min(this.spawnSwarmConcurrencyLimit(), prompts.length) }, async () => {
+        while (!signal.aborted && next < prompts.length) {
+          const index = next;
+          next += 1;
+          outcomes[index] = await runOne(prompts[index]!, index);
+        }
+      });
+      await Promise.all(workers);
+      signal.throwIfAborted();
+      const failed = outcomes.filter((outcome) => !outcome.ok).length;
+      const aggregated = outcomes.map((outcome, index) => outcome.ok ? `[${index + 1}/${outcomes.length}] ${outcome.conclusion ?? ""}` : `[${index + 1}/${outcomes.length}] FAILED: ${outcome.error ?? "unknown error"}`).join("\n\n");
+      const boardDigest = await digestSwarmBoard(boardPath);
+      const synthesisSection = synthesizeSpec
+        ? await this.runSwarmSynthesis(sessionId, toolCallId, session, synthesizeSpec, spec.template, outcomes, roster, boardDigest, subUsageContext, signal)
+        : "";
+      const body = synthesisSection ? `${synthesisSection}\n\n---\nMember conclusions\n${aggregated}` : aggregated;
+      const summary = boardDigest ? `${body}\n\n---\nBoard digest\n${boardDigest}` : body;
+      const bounded = await boundToolResult(contextRoot, "spawn_swarm", summary);
+      return {
+        swarmId,
+        content: bounded.content,
+        truncated: bounded.truncated,
+        failed,
+        subagentTaskIds: subagentTaskIds.filter((id): id is string => typeof id === "string" && id.length > 0),
+        subagentTasks: [...subagentTasks].sort((a, b) => a.index - b.index),
+      };
+    } finally {
+      for (const taskId of spec.taskIds) this.subagentChannel.unregister(sessionId, taskId);
+      const remainingError = signal.aborted ? "aborted" : "Swarm interrupted";
+      waitResolvers.forEach((resolve, index) => {
+        if (!resolve) return;
+        const taskId = spec.taskIds[index]!;
+        settleWait(index, { taskId, status: "failed", error: remainingError });
+      });
+    }
+  }
+
+  /** 后台 Swarm 完成/失败通知主代理：入 steering（运行中）或 follow-up 唤醒空闲主循环。 */
+  private async notifyMainSwarmOutcome(sessionId: string, swarmId: string, result: SwarmRunResult | undefined, error?: string): Promise<void> {
+    if (!(await this.sessions.getMeta(sessionId).catch(() => undefined))) return;
+    const text = result
+      ? `Swarm ${swarmId} finished (${result.subagentTasks.length} members, ${result.failed} failed).\n${result.content}`
+      : `Swarm ${swarmId} failed: ${error ?? "unknown error"}`;
+    try {
+      await this.deliverAgentMessageToMain(sessionId, {
+        id: `msg_${randomUUID().replace(/-/g, "").slice(0, 10)}`,
+        ts: new Date().toISOString(),
+        from: swarmId,
+        to: "main",
+        text: truncateAgentMessage(text, 7_000),
+        source: "agent",
+      });
+    } catch (notifyError) {
+      process.stderr.write(`[swarm] 主代理通知失败：${errorMessage(notifyError)}\n`);
+    }
   }
 
   /**

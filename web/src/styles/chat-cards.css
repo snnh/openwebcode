@@ -692,6 +692,7 @@
 .steering-queue-item-index { color: var(--amber); font-family: var(--font-mono); }
 .steering-queue-item-content { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .steering-queue-item-remove { color: var(--amber); text-decoration: underline; font-size: var(--text-xs); }
+.steering-queue-item-media { flex: none; color: var(--text-3); font-size: var(--text-2xs); white-space: nowrap; }
 
 /* ================= 会话内搜索 ================= */
 .conversation-search {
@@ -844,3 +845,11 @@ article.message.conv-search-active { outline: 2px solid color-mix(in srgb, var(-
   .message-actions { height: 36px; }
   .message-actions .action-btn { width: 36px; height: 36px; }
 }
+
+/* 附件文本块折叠：消息里默认只显示附件路径行，展开查看注入内容（避免大附件刷屏） */
+.attachment-block { margin: 6px 0; border: 1px solid var(--border-subtle); border-radius: var(--radius-s); background: var(--surface-card); }
+.attachment-block > summary { display: flex; align-items: center; gap: 7px; cursor: pointer; padding: 5px 9px; color: var(--text-3); font-size: var(--text-xs); overflow: hidden; white-space: nowrap; }
+.attachment-block-icon { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 22px; border-radius: var(--radius-s); background: var(--surface-inset); color: var(--accent); font-size: 8px; font-weight: var(--fw-600); }
+.attachment-block-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text-2); font-weight: var(--fw-500); }
+.attachment-block-meta { flex: 0 0 auto; color: var(--text-3); font-size: var(--text-2xs); }
+.attachment-block-body { padding: 6px 10px 8px; border-top: 1px solid var(--border-subtle); max-height: 280px; overflow: auto; }

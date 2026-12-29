@@ -7,6 +7,9 @@ import { MessageQueue, QueueLimitError, type QueueItem } from "./message-queue.j
 import { ContextManager } from "../context/context-manager.js";
 import { pickSegmentBoundary } from "../context/context-ledger-ops.js";
 import { InteractionCoordinator, type InteractionKind, type InteractionQuestion, type InteractionRequest } from "./interaction-coordinator.js";
+import type { QueuedMessagePayload } from "./message-queue.js";
+import { userMessageText } from "./message-placeholder.js";
+import type { MessageContent } from "../sessions/types.js";
 
 export class SteeringError extends Error {
   constructor(message: string, readonly code: "not_running" | "too_long" | "full") {
@@ -32,8 +35,9 @@ interface RunControlDeps {
   events: EventBus;
   running: Map<string, AbortController>;
   settling: Set<string>;
-  run: (sessionId: string, text: string, options: { queueItemId: string }) => Promise<void>;
+  run: (sessionId: string, text: string, options: { queueItemId: string; images?: Array<{ mediaType: string; data: string }>; attachmentPaths?: Array<{ path: string }> }) => Promise<void>;
   notify: (payload: HookPayload) => Promise<void>;
+  resolveAttachments: (sessionId: string, attachments: Array<{ path: string }>) => Promise<Array<{ path: string; text: string }>>;
 }
 
 /**
@@ -54,21 +58,21 @@ export class RunControl {
     this.interactions = new InteractionCoordinator((sessionId) => deps.sessions.contextRoot(sessionId));
   }
 
-  async enqueueSteering(sessionId: string, content: string, requestId?: string): Promise<{ id: string; position: number; reused: boolean }> {
+  async enqueueSteering(sessionId: string, content: string, requestId?: string, messagePayload?: QueuedMessagePayload): Promise<{ id: string; position: number; reused: boolean }> {
     if (!this.deps.running.has(sessionId)) throw new SteeringError("Session agent is not running", "not_running");
     if (this.deps.settling.has(sessionId)) throw new SteeringError("Session is settling; retry after it becomes idle", "not_running");
     if (content.length > MAX_STEERING_LENGTH) throw new SteeringError(`Steering message exceeds ${MAX_STEERING_LENGTH} characters`, "too_long");
-    const queued = await this.queueWithLimit(sessionId, "steer", content, requestId, "Steering queue is full");
+    const queued = await this.queueWithLimit(sessionId, "steer", content, requestId, "Steering queue is full", undefined, messagePayload);
     const payload = { ...queued.item, position: queued.position, reused: queued.reused };
     this.deps.events.publish({ source: "agent", type: "queue.queued", sessionId, payload });
     this.deps.events.publish({ source: "agent", type: "steering.queued", sessionId, payload });
     return { id: queued.item.id, position: queued.position, reused: queued.reused };
   }
 
-  async enqueueFollowUp(sessionId: string, content: string, requestId?: string): Promise<{ id: string; position: number; reused: boolean }> {
+  async enqueueFollowUp(sessionId: string, content: string, requestId?: string, messagePayload?: QueuedMessagePayload): Promise<{ id: string; position: number; reused: boolean }> {
     if (!this.deps.running.has(sessionId)) throw new SteeringError("Session agent is not running", "not_running");
     if (content.length > MAX_STEERING_LENGTH) throw new SteeringError(`Follow-up message exceeds ${MAX_STEERING_LENGTH} characters`, "too_long");
-    const queued = await this.queueWithLimit(sessionId, "follow_up", content, requestId, "Follow-up queue is full");
+    const queued = await this.queueWithLimit(sessionId, "follow_up", content, requestId, "Follow-up queue is full", undefined, messagePayload);
     const payload = { ...queued.item, position: queued.position, reused: queued.reused };
     this.deps.events.publish({ source: "agent", type: "queue.queued", sessionId, payload });
     return { id: queued.item.id, position: queued.position, reused: queued.reused };
@@ -81,10 +85,11 @@ export class RunControl {
     content: string,
     requestId: string | undefined,
     fullMessage: string,
-    source?: "cron",
+    source?: "cron" | "subagent",
+    payload?: QueuedMessagePayload,
   ): Promise<{ item: QueueItem; position: number; reused: boolean }> {
     try {
-      return await this.messageQueue.enqueue(sessionId, kind, content, requestId, source, MAX_STEERING_ITEMS);
+      return await this.messageQueue.enqueue(sessionId, kind, content, requestId, source, MAX_STEERING_ITEMS, payload);
     } catch (error) {
       if (error instanceof QueueLimitError) throw new SteeringError(fullMessage, "full");
       throw error;
@@ -97,9 +102,18 @@ export class RunControl {
    * 队列项标记 source:"cron" 随 queue.json 持久化。
    */
   async fireCronFollowUp(sessionId: string, content: string): Promise<{ id: string; position: number }> {
-    if (content.length > MAX_STEERING_LENGTH) throw new SteeringError(`Cron prompt exceeds ${MAX_STEERING_LENGTH} characters`, "too_long");
+    return this.fireFollowUp(sessionId, content, "cron");
+  }
+
+  /** 子代理发给主代理的消息/完成通知：与 cron 同一条自治 follow-up 通道（空闲即唤醒主代理）。 */
+  async fireAgentFollowUp(sessionId: string, content: string): Promise<{ id: string; position: number }> {
+    return this.fireFollowUp(sessionId, content, "subagent");
+  }
+
+  private async fireFollowUp(sessionId: string, content: string, source: "cron" | "subagent"): Promise<{ id: string; position: number }> {
+    if (content.length > MAX_STEERING_LENGTH) throw new SteeringError(`Follow-up prompt exceeds ${MAX_STEERING_LENGTH} characters`, "too_long");
     await this.recoverQueue(sessionId);
-    const queued = await this.queueWithLimit(sessionId, "follow_up", content, undefined, "Follow-up queue is full", "cron");
+    const queued = await this.queueWithLimit(sessionId, "follow_up", content, undefined, "Follow-up queue is full", source);
     const payload = { ...queued.item, position: queued.position, reused: queued.reused };
     this.deps.events.publish({ source: "agent", type: "queue.queued", sessionId, payload });
     // 运行中/settling 由 run 收尾的 startFollowUp 兜底；全空闲时这里立即启动
@@ -254,7 +268,15 @@ export class RunControl {
     const item = await this.messageQueue.take(sessionId, "steer");
     if (!item) return false;
     try {
-      const message = await this.deps.sessions.appendMessage(sessionId, "user", [{ type: "text", text: item.content }]);
+      const attachmentBlocks = item.attachments?.length
+        ? await this.deps.resolveAttachments(sessionId, item.attachments)
+        : [];
+      const content: MessageContent[] = [
+        ...(item.images ?? []).map((image): MessageContent => ({ type: "image", mediaType: image.mediaType, data: image.data })),
+        ...attachmentBlocks.map((block): MessageContent => ({ type: "text", text: block.text })),
+        { type: "text", text: userMessageText(item.content, item.images?.length ?? 0, attachmentBlocks.map((block) => block.path)) },
+      ];
+      const message = await this.deps.sessions.appendMessage(sessionId, "user", content);
       const applied = await this.messageQueue.apply(sessionId, item.id, message.id);
       if (!applied) throw new Error("Steering queue item disappeared while applying it");
       this.deps.events.publish({ source: "agent", type: "queue.applied", sessionId, payload: applied });
@@ -330,6 +352,8 @@ export class RunControl {
     // Avoid creating queue.json for the overwhelmingly common no-follow-up path.
     // This also keeps a just-finished session from racing its caller's cleanup.
     if (!(await this.messageQueue.list(sessionId, "follow_up")).some((item) => item.status === "queued")) return;
+    // 两个 await 期间可能已有另一路 startFollowUp 进入：再次检查后再占用标记，避免误删持有者保护。
+    if (this.deps.running.has(sessionId) || this.followUpStarting.has(sessionId)) return;
     this.followUpStarting.add(sessionId);
     let item: QueueItem | undefined;
     try {
@@ -342,7 +366,11 @@ export class RunControl {
     this.deps.events.publish({ source: "agent", type: "queue.consuming", sessionId, payload: item });
     let runPromise: Promise<void>;
     try {
-      runPromise = this.deps.run(sessionId, item.content, { queueItemId: item.id });
+      runPromise = this.deps.run(sessionId, item.content, {
+        queueItemId: item.id,
+        ...(item.images?.length ? { images: item.images } : {}),
+        ...(item.attachments?.length ? { attachmentPaths: item.attachments } : {}),
+      });
     } catch (error) {
       runPromise = Promise.reject(error);
     }

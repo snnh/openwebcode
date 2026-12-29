@@ -302,9 +302,66 @@
 .composer textarea:focus { outline: none; }
 
 /* ================= 附件缩略图与 @ 引用 chips ================= */
-.attachment-strip { display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
-.attachment { position: relative; display: inline-flex; }
+.attachment-strip { display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; align-items: stretch; }
+.attachment { position: relative; display: inline-flex; flex: 0 0 auto; }
 .attachment img { width: 56px; height: 56px; object-fit: cover; border-radius: var(--radius-s); border: 1px solid var(--border); }
+/* 通用文件卡片（参考 DSH 的文件卡交互）：类型徽标 + 文件名/大小/上传状态 + 进度条 + 重试/移除 */
+.attachment-file {
+  align-items: center;
+  gap: 8px;
+  width: min(232px, 100%);
+  height: 56px;
+  padding: 0 28px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-s);
+  background: var(--surface-inset);
+  overflow: hidden;
+}
+.attachment-file.error { border-color: var(--danger-border); }
+.attachment-file-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-s);
+  background: var(--surface-card);
+  color: var(--accent);
+  font-size: 9px;
+  font-weight: var(--fw-600);
+  letter-spacing: 0.02em;
+}
+.attachment-file-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.attachment-file-name { font-size: var(--text-xs); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachment-file-meta { font-size: var(--text-2xs); color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachment-file.error .attachment-file-meta { color: var(--danger); }
+.attachment-file-error-row { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.attachment-file-retry {
+  display: inline-flex;
+  align-items: center;
+  min-height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: var(--text-2xs);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-file-retry:hover { text-decoration: underline; }
+.attachment-file-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--border-subtle);
+}
+.attachment-file-progress > span { display: block; height: 100%; width: 35%; background: var(--accent); transition: width var(--dur-2) linear; }
 .attachment-remove {
   position: absolute;
   top: -6px;
@@ -322,6 +379,8 @@
   padding: 0;
 }
 .attachment-remove:hover { color: var(--danger); border-color: var(--danger-border); }
+.attachment-file .attachment-remove { top: 4px; right: 4px; width: 20px; height: 20px; }
+@media (hover: none) { .attachment-file .attachment-remove { width: 26px; height: 26px; top: 2px; right: 2px; } }
 .mention-strip { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 .mention-chip {
   display: inline-flex;

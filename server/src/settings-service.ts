@@ -6,7 +6,7 @@ import path from "node:path";
 import { writeUtf8Atomically } from "./atomic-file.js";
 import { ensureDirWithMode } from "./fs-utils.js";
 import type { AgentRunner } from "./agent/agent-runner.js";
-import { loadConfig, parseOriginList, defaultCorePath, DEFAULT_CHAT_RUN_TIMEOUT_MS, MAX_CHAT_RUN_TIMEOUT_MS, SNAPSHOT_BACKENDS, type RoleModelParams, type RoleModelTier, type RoleParamMode, type RoleParamsConfig, type ServerConfig, type SnapshotBackendName } from "./config.js";
+import { loadConfig, parseOriginList, defaultCorePath, DEFAULT_CHAT_RUN_TIMEOUT_MS, MAX_CHAT_RUN_TIMEOUT_MS, DEFAULT_ATTACHMENT_TEXT_BUDGET_CHARS, MAX_ATTACHMENT_TEXT_BUDGET_CHARS, SNAPSHOT_BACKENDS, type RoleModelParams, type RoleModelTier, type RoleParamMode, type RoleParamsConfig, type ServerConfig, type SnapshotBackendName } from "./config.js";
 import { MAX_SYNC_INTERVAL_MINUTES } from "./remote-sync-scheduler.js";
 import { DEFAULT_CORE_REQUEST_TIMEOUT_MS, DEFAULT_EXEC_TIMEOUT_MS, MAX_EXEC_TIMEOUT_MS } from "./exec-timeout.js";
 import type { CoreClientLike } from "./core-client.js";
@@ -123,7 +123,9 @@ const GROUPS = [
   { id: "defaults", label: "会话默认" },
   { id: "context", label: "上下文与运行" },
   { id: "executor", label: "执行器" },
-  { id: "service", label: "存储" },
+  { id: "service", label: "存储与资源" },
+  // 全局权限策略（放行规则/追加高危项）；Web 端在「权限」页签渲染
+  { id: "permissions", label: "权限与安全" },
   // 监听地址/端口单独分组：Web 端在"远程访问"页签渲染；分组 id 保持稳定，渲染位置由 Web 端决定
   { id: "network", label: "监听与端口" },
   // 出站代理：Web 端在"联网服务"页签由专门组件渲染（secret 字段按 mask 脱敏）
@@ -283,6 +285,12 @@ function requireAgentMaxTurns(value: SettingValue): void {
   }
 }
 
+function requireAttachmentTextBudget(value: SettingValue): void {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > MAX_ATTACHMENT_TEXT_BUDGET_CHARS) {
+    throw new SettingsValidationError(`附件文本直接注入预算需为 0–${MAX_ATTACHMENT_TEXT_BUDGET_CHARS} 的整数（0 = 全部暂存）`);
+  }
+}
+
 function requireSubAgentMaxTurns(value: SettingValue): void {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > 1000) {
     throw new SettingsValidationError("子代理最大轮次需为 1–1000 的整数");
@@ -421,6 +429,11 @@ function envNonNegativeInteger(raw: string): SettingValue | undefined {
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined;
 }
 
+function envAttachmentTextBudget(raw: string): SettingValue | undefined {
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed >= 0 && parsed <= MAX_ATTACHMENT_TEXT_BUDGET_CHARS ? parsed : undefined;
+}
+
 function envCompactionThresholdPercent(raw: string): SettingValue | undefined {
   const parsed = Number(raw);
   return Number.isSafeInteger(parsed) && parsed >= 50 && parsed <= 100 ? parsed : undefined;
@@ -486,7 +499,7 @@ const FIELDS: FieldSpec[] = [
   // 模型选择（modelSelection 组，顺序：会话默认 → 统一参数 → 极致 → 平衡 → 快速 → 廉价）：
   // 模型值统一为 [provider, model] 编码串，全部热生效；快速档直接复用既有 fastModel 键。
   // 四档角色参数各有来源模式：follow 跟随会话主模型 / uniform 使用统一参数 / custom 单独设置。
-  { key: "defaultModel", group: "modelSelection", label: "会话默认模型", type: "select", env: "OWC_DEFAULT_MODEL", defaultValue: null, restartRequired: false, description: "新建会话的默认服务商与模型；留空回落第一个已启用服务商的首个目录模型；模型来自已启用服务商的统一模型目录" },
+  { key: "defaultModel", group: "defaults", label: "会话默认模型", type: "select", env: "OWC_DEFAULT_MODEL", defaultValue: null, restartRequired: false, description: "新建会话的默认服务商与模型；留空回落第一个已启用服务商的首个目录模型；模型来自已启用服务商的统一模型目录" },
   { key: "roleParamUniformThinking", group: "modelSelection", label: "统一档位思考", type: "select", env: "OWC_ROLE_PARAM_UNIFORM_THINKING", defaultValue: "disabled", restartRequired: false, options: THINKING_OPTIONS, description: "任一档位参数来源设为「统一设置」时使用的思考开关" },
   { key: "roleParamUniformEffort", group: "modelSelection", label: "统一档位力度", type: "select", env: "OWC_ROLE_PARAM_UNIFORM_EFFORT", defaultValue: "none", restartRequired: false, options: EFFORT_OPTIONS, description: "任一档位参数来源设为「统一设置」时使用的思考力度；none 表示不设置（跟随模型默认）" },
   { key: "roleModelPremium", group: "modelSelection", label: "极致档模型", type: "select", env: "OWC_ROLE_MODEL_PREMIUM", defaultValue: null, restartRequired: false, description: "子代理 premium（极致）角色使用的模型：高难度推理/深度评审；未配置时回落平衡档" },
@@ -514,7 +527,7 @@ const FIELDS: FieldSpec[] = [
   { key: "chatModeEnabled", group: "general", label: "启用 Chat 模式", type: "boolean", env: "OWC_CHAT_MODE_ENABLED", defaultValue: false, restartRequired: false, fromEnv: envBoolean, description: "默认关闭；开启后界面显示 Chat / Workbench 模式切换，可使用 ChatGPT 风格对话模式" },
   // 出站 User-Agent（热生效）：留空使用官方默认 owc/openwebcode{version}；agent-presets 扩展的拟态 UA 优先于自定义值；
   // 更新检查/更新应用链路恒走官方 UA，不受此项影响
-  { key: "userAgent", group: "general", label: "出站 User-Agent", type: "text", env: "OWC_USER_AGENT", defaultValue: null, restartRequired: false, validate: requireUserAgent, description: "自定义所有出站 HTTP 请求的 User-Agent（联网搜索/抓取、模型 API、MCP 等）；留空 = 官方默认 owc/openwebcode{版本号}；不含换行、≤200 字符。Agent 预设激活时以拟态值为准" },
+  { key: "userAgent", group: "webSearch", label: "出站 User-Agent", type: "text", env: "OWC_USER_AGENT", defaultValue: null, restartRequired: false, validate: requireUserAgent, description: "自定义所有出站 HTTP 请求的 User-Agent（联网搜索/抓取、模型 API、MCP 等）；留空 = 官方默认 owc/openwebcode{版本号}；不含换行、≤200 字符。Agent 预设激活时以拟态值为准" },
   // 离线模式（热生效）：只关 server 自身的遥测/更新/同步类出站（更新检查、远程目录/定价后台同步、
   // 汇率在线刷新）；provider API、web_search/web_fetch、MCP 与扩展联网等用户/agent 主动网络行为不受影响。
   // 归联网组：Web 端在「联网服务」页签渲染。
@@ -527,6 +540,7 @@ const FIELDS: FieldSpec[] = [
   { key: "compactionThresholdPercent", group: "context", label: "自动压缩水位（%）", type: "number", env: "OWC_COMPACTION_THRESHOLD_PERCENT", defaultValue: 85, restartRequired: false, fromEnv: envCompactionThresholdPercent, validate: requireCompactionThresholdPercent, description: "上下文占用达到该水位时自动压缩（50–100）；建议压缩水位为该值减 15 个百分点；100 表示关闭阈值型强制压缩（Provider 上下文溢出时仍会触发一次安全压缩）。核心安全网，不随 context-saver 扩展开关" },
   { key: "compactMaxTokens", group: "context", label: "压缩输出上限（tokens）", type: "number", env: "OWC_COMPACT_MAX_TOKENS", defaultValue: 65536, restartRequired: false, fromEnv: envCompactMaxTokens, validate: requireCompactMaxTokens, description: "上下文压缩时快速模型的输出上限（1024–256000）；思考型快速模型（fastModelThinking）需要较大余量，缺省 65536" },
   { key: "agentMaxTurns", group: "context", label: "单条消息最大轮次", type: "number", env: "OWC_AGENT_MAX_TURNS", defaultValue: 50, restartRequired: false, fromEnv: envNumber, validate: requireAgentMaxTurns, description: "每条用户消息允许的最大 agent 轮次，达到后当前任务以失败收尾；长任务可调大（1–1000）" },
+  { key: "attachmentTextBudgetChars", group: "context", label: "附件文本直接注入预算（字符）", type: "number", env: "OWC_ATTACHMENT_TEXT_BUDGET_CHARS", defaultValue: DEFAULT_ATTACHMENT_TEXT_BUDGET_CHARS, restartRequired: false, fromEnv: envAttachmentTextBudget, validate: requireAttachmentTextBudget, description: `用户消息附件中的文本文件在总预算内直接内联进模型上下文；超出或单文件超过预算时暂存内存，由模型调用 read_attachment 分段读取（0–${MAX_ATTACHMENT_TEXT_BUDGET_CHARS}，0 = 全部暂存）` },
   { key: "chatRunTimeoutMs", group: "context", label: "Chat 单次运行超时 (ms)", type: "number", env: "OWC_CHAT_RUN_TIMEOUT_MS", defaultValue: DEFAULT_CHAT_RUN_TIMEOUT_MS, restartRequired: false, fromEnv: envNonNegativeInteger, validate: requireChatRunTimeoutMs, description: "Chat 模式单次运行的总时长兜底（0 = 不限）；默认 30 分钟，达到后中止当前 run 并保留已生成内容" },
   { key: "subAgentMaxTurns", group: "context", label: "子代理最大轮次", type: "number", env: "OWC_SUB_AGENT_MAX_TURNS", defaultValue: 100, restartRequired: false, fromEnv: envNumber, validate: requireSubAgentMaxTurns, description: "子代理（subagent / spawn_swarm / 手动启动）的默认最大轮次；subagent / spawn_swarm 可传 maxTurns 参数按次覆盖（1–1000）" },
   { key: "subAgentConcurrency", group: "context", label: "子代理并行数", type: "number", env: "OWC_SUB_AGENT_CONCURRENCY", defaultValue: 2, restartRequired: false, fromEnv: envNumber, validate: requireSubAgentConcurrency, description: "同一消息内多个 subagent 调用同时运行的数量上限（1–16，默认 2）：只限制并行数、不限制总执行数量——超出上限的调用排队依次执行。1 = 逐条串行；调大后（如 4）同一消息里的多个子代理可同时运行。spawn_swarm 成员并发由下一项单独控制" },
@@ -544,9 +558,9 @@ const FIELDS: FieldSpec[] = [
   // 默认不信任——克隆/下载的仓库可能自带这两个文件，打开会话即执行。开启前确认项目来源可信。
   { key: "trustProjectExecConfig", group: "executor", label: "信任项目级执行配置", type: "boolean", env: "OWC_TRUST_PROJECT_EXEC_CONFIG", defaultValue: false, restartRequired: false, fromEnv: envBoolean, description: "开启后才读取工作区内 .owc/hooks.json（事件钩子，宿主身份执行 shell）与 .owc/mcp.json（MCP server 配置，spawn 任意命令）；默认关闭，防止克隆来的恶意仓库携带执行入口配置。跳过时每个会话收到一次 hook.project_config_untrusted 通知" },
   // 全局权限策略（热生效）：放行规则与追加高危项对所有会话生效；会话规则优先匹配。
-  { key: "permissionGlobalRules", group: "defaults", label: "全局放行规则", type: "pathList", env: "OWC_PERMISSION_GLOBAL_RULES", defaultValue: [], restartRequired: false, fromEnv: envPermissionRuleList, validate: requirePermissionRuleList, description: "每行一条，最多 32 条：`tool` 或 `tool|参数前缀`（如 `bash|git status`、`web_fetch|https://docs.example.com`）。对所有会话生效；会话内 allow_always 规则优先。显式规则可覆盖高危分类，请只放行可信操作" },
-  { key: "permissionHighRiskCommands", group: "defaults", label: "追加高危命令", type: "pathList", env: "OWC_PERMISSION_HIGH_RISK_COMMANDS", defaultValue: [], restartRequired: false, fromEnv: envStringList, validate: (value) => requireStringList(value, "追加高危命令", 32), description: "每行一个命令前缀（最多 32 个），命中后强制人工确认（yolo 除外）；内置高危基线不可关闭，这里只追加" },
-  { key: "permissionHighRiskTools", group: "defaults", label: "追加高危工具", type: "pathList", env: "OWC_PERMISSION_HIGH_RISK_TOOLS", defaultValue: [], restartRequired: false, fromEnv: envStringList, validate: (value) => requireStringList(value, "追加高危工具", 32), description: "每行一个工具名（最多 32 个），命中后强制人工确认（yolo 除外）；MCP/扩展工具也可填写" },
+  { key: "permissionGlobalRules", group: "permissions", label: "全局放行规则", type: "pathList", env: "OWC_PERMISSION_GLOBAL_RULES", defaultValue: [], restartRequired: false, fromEnv: envPermissionRuleList, validate: requirePermissionRuleList, description: "每行一条，最多 32 条：`tool` 或 `tool|参数前缀`（如 `bash|git status`、`web_fetch|https://docs.example.com`）。对所有会话生效；会话内 allow_always 规则优先。显式规则可覆盖高危分类，请只放行可信操作" },
+  { key: "permissionHighRiskCommands", group: "permissions", label: "追加高危命令", type: "pathList", env: "OWC_PERMISSION_HIGH_RISK_COMMANDS", defaultValue: [], restartRequired: false, fromEnv: envStringList, validate: (value) => requireStringList(value, "追加高危命令", 32), description: "每行一个命令前缀（最多 32 个），命中后强制人工确认（yolo 除外）；内置高危基线不可关闭，这里只追加" },
+  { key: "permissionHighRiskTools", group: "permissions", label: "追加高危工具", type: "pathList", env: "OWC_PERMISSION_HIGH_RISK_TOOLS", defaultValue: [], restartRequired: false, fromEnv: envStringList, validate: (value) => requireStringList(value, "追加高危工具", 32), description: "每行一个工具名（最多 32 个），命中后强制人工确认（yolo 除外）；MCP/扩展工具也可填写" },
   { key: "pythonEnv", group: "executor", label: "Python 环境", type: "select", env: "OWC_PYTHON_ENV", defaultValue: "global", restartRequired: false, options: PYTHON_ENV_OPTIONS, description: "全局默认：bash 工具的 python 运行环境。global = 本机已有环境；uv-workspace = 在项目工作区 .owc/venv 创建 uv 虚拟环境；uv-config = 在数据目录 venvs/ 创建 uv 虚拟环境（POSIX 沙盒内读写挂载该 venv 目录，pip install 仅落进 venv，无法写入系统环境）。会话可在顶栏单独覆盖" },
   { key: "nodeEnv", group: "executor", label: "Node 环境", type: "select", env: "OWC_NODE_ENV", defaultValue: "global", restartRequired: false, options: NODE_ENV_OPTIONS, description: "全局默认：bash 工具的 node 运行环境。global = 本机已有环境；project = 工作区 node_modules/.bin 前置 PATH；fnm / nvm = 版本管理器激活（fnm 不支持 cmd；nvm 仅 POSIX bash/sh），POSIX 沙盒内读写挂载版本管理器目录，npm i -g 等安装仅落进该目录，无法写入整机环境。会话可在顶栏单独覆盖" },
   // 进程树资源限制（Windows Job Object / POSIX RLIMIT，重启生效）：注入 CoreRouter 全局下发，留空由 core 用默认值
@@ -810,6 +824,7 @@ export class SettingsService {
       memoryBudgetEnabled: value("memoryBudgetEnabled") as boolean,
       memoryBudgetMB: (value("memoryBudgetMB") as number | null),
       agentMaxTurns: value("agentMaxTurns") as number,
+      attachmentTextBudgetChars: value("attachmentTextBudgetChars") as number,
       subAgentMaxTurns: value("subAgentMaxTurns") as number,
       subAgentConcurrency: value("subAgentConcurrency") as number,
       spawnSwarmConcurrency: value("spawnSwarmConcurrency") as number,

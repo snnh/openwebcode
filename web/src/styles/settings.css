@@ -1,4 +1,4 @@
-/* 设置对话框与十六个分区 —— 自旧 styles.css 迁移（Phase 3），选择器未改动 */
+/* 设置对话框与设置分区 —— 自旧 styles.css 迁移（Phase 3），选择器未改动 */
 .preset-preview {
   margin-top: 6px;
   padding: var(--sp-8) 10px;
@@ -44,7 +44,6 @@
 .preset-card-edit { position: absolute; top: 5px; right: 5px; width: 24px; height: 24px; opacity: 0; }
 .preset-card:hover .preset-card-edit, .preset-card:focus-within .preset-card-edit { opacity: 1; }
 @media (hover: none) { .preset-card-edit { opacity: 1; width: 40px; height: 40px; top: 2px; right: 2px; } }
-.settings-card-server .server-settings-group h4 { display: none; }
 .settings-card-server .settings-field .input { width: 100%; max-width: 420px; }
 @media (max-width: 640px) { .settings-card-server .settings-field .input { max-width: none; } }
 .preset-badge { font-size: var(--text-2xs); padding: 1px 6px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-2); }
@@ -157,7 +156,6 @@
 }
 .settings-dialog .settings-search:hover:not(:disabled) { border-color: var(--border); }
 .settings-nav-empty { padding: 8px 10px; }
-.settings-nav-group + .settings-nav-group { border-top: 1px solid var(--border-subtle); padding-top: 6px; }
 .settings-nav-label {
   padding: 4px 8px 4px;
   color: var(--text-3);
@@ -366,14 +364,23 @@
 .prompt-save-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .prompt-save-row .dialog-actions { align-items: center; }
 .prompt-dirty { color: var(--amber); font-size: var(--text-xs); }
-.server-settings-group { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
+.server-settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 980px;
+  margin: 0 0 20px;
+  padding: 14px 20px 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-l);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
+}
 .server-settings-group h4 {
   margin: 0;
-  font-size: var(--text-xs);
+  font-size: var(--text-m);
   font-weight: var(--fw-600);
-  color: var(--text-2);
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 5px;
+  color: var(--text);
 }
 .settings-field { display: flex; flex-direction: column; gap: 5px; font-size: var(--text-xs); font-weight: var(--fw-500); color: var(--text-2); }
 .settings-field-head {
@@ -753,6 +760,16 @@ details.catalog-edit-form:not([open]) > :not(summary) { display: none; }
 .settings-card .settings-row-control { flex: 0 0 auto; display: flex; align-items: center; gap: var(--sp-8); min-width: 0; }
 .settings-card .settings-row.stack { flex-direction: column; align-items: stretch; gap: var(--sp-8); }
 .settings-row.stack .settings-row-control { width: 100%; }
+/* 服务端设置字段改用行式模板：说明在左、控件在右，宽文本/多行内容占整行 */
+.settings-card .settings-field-row { align-items: flex-start; }
+.settings-card .settings-field-row .settings-field-head { justify-content: flex-start; flex-wrap: wrap; gap: 6px var(--sp-8); }
+.settings-card .settings-field-row .settings-badges { flex-wrap: wrap; align-items: center; }
+.settings-card .settings-field-row .settings-row-control > .input { width: 300px; max-width: 100%; }
+.settings-card .settings-field-row.stack .settings-row-control > .input { width: 100%; max-width: 100%; }
+.settings-card .settings-field-row .settings-row-desc { max-width: 68ch; }
+.settings-card .settings-field-row textarea { resize: vertical; min-height: 58px; font-family: var(--font-mono); line-height: var(--lh-normal); }
+.settings-card .settings-field-row :is(input, select, textarea):disabled { opacity: 0.65; cursor: not-allowed; }
+.settings-section-note { margin: 0 0 12px; max-width: 980px; }
 .settings-panel :is(.input, select, .btn) { min-height: var(--setting-control-h); }
 .settings-panel .btn.small { min-height: var(--setting-control-h); padding-left: var(--sp-12); padding-right: var(--sp-12); }
 .settings-panel select { min-width: 160px; }
@@ -819,6 +836,7 @@ details.catalog-edit-form:not([open]) > :not(summary) { display: none; }
   .settings-panel { --setting-control-h: 40px; }
   .settings-card-body { padding: 0 14px; }
   .settings-card-head { padding: 13px 14px 11px; }
+  .server-settings-group { padding: 12px 14px 14px; }
   .settings-card .settings-row { flex-direction: column; align-items: stretch; gap: var(--sp-8); }
   .settings-card .settings-row.inline { flex-direction: row; align-items: center; }
   .settings-card .settings-row-control { width: 100%; }

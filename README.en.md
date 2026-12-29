@@ -90,7 +90,7 @@ Can't connect or see any models? Check the [provider FAQ](./help/faq.md#模型�
 | Task | How it works |
 |---|---|
 | Diagnose and verify a fix | Search files and symbols, build and test in a persistent shell, inspect failures in Problems, then review diffs, stage files, and commit in Source Control. |
-| Track long tasks | Delegate parallel research to sub-agents or enable Swarm. Use Timeline to check progress and blockers, leave comments, export the task tree, or generate reports with a fast model. |
+| Track long tasks | Run background sub-agents in parallel with the main agent, exchange messages while they work, or send them direct instructions; optionally enable Swarm. Use Timeline to check progress and blockers, leave comments, export the task tree, or generate reports with a fast model. |
 | Switch models | Change models for the next turn without interrupting a request. Configure up to three fallbacks and a separate fast model for summaries and titles. |
 | Manage context and costs | Inspect token usage, cache hits, and estimated costs in USD or CNY. Retrieve long logs on demand and compact context automatically near the window limit. |
 | Reuse results | Group or archive sessions and export HTML, Markdown, or JSONL. Optional [Chat mode](./help/usage.md#chat-模式) keeps its own sessions and permissions. |

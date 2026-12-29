@@ -130,10 +130,11 @@ export const SETTINGS_GROUP_EN: Record<string, string> = {
   defaults: "Session Defaults",
   context: "Context & Runtime",
   executor: "Executor",
-  service: "Storage",
+  service: "Storage & resources",
+  permissions: "Permissions & security",
   network: "Listen address and port",
   proxy: "Outbound proxy",
-  webSearch: "Network",
+  webSearch: "Network & outbound",
   exchangeRate: "Exchange rate",
   updateCheck: "Update check",
 };
@@ -145,8 +146,8 @@ export const NETWORK_SETTINGS_GROUP = "network";
  * 服务端设置分组 → 设置页签归属。分组 id 由服务端给出（见 server/src/settings-service.ts），
  * web 端决定每个分组渲染在哪个页签：模型选择 → 模型选择，模型目录与同步 → 模型目录，
  * 通用（语言/货币/模式开关）→ 通用，会话默认 → 会话默认，上下文与运行 → 上下文，
- * 汇率 → 模型定价，执行器/存储/更新检查 → 服务信息，监听与端口 → 远程访问，
- * 出站代理/联网（搜索模式、离线模式）→ 联网服务。
+ * 汇率 → 模型定价，执行器/存储与资源/更新检查 → 服务信息，监听与端口 → 远程访问，
+ * 出站代理/联网（搜索模式、离线模式、User-Agent）→ 联网服务，全局权限策略 → 权限。
  */
 export const SETTING_GROUP_TAB: Record<string, SettingsTab> = {
   modelSelection: "modelSelection",
@@ -156,6 +157,7 @@ export const SETTING_GROUP_TAB: Record<string, SettingsTab> = {
   context: "context",
   executor: "info",
   service: "info",
+  permissions: "permissions",
   network: "remote",
   proxy: "web",
   webSearch: "web",
@@ -197,6 +199,7 @@ export const SETTINGS_FIELD_EN: Record<string, { label: string; description?: st
   roleParamCheapEffort: { label: "Cheap tier effort", description: "Used when the cheap tier parameter source is Custom; none means model default" },
   defaultLanguage: { label: "Default model language" },
   agentMaxTurns: { label: "Max turns per message", description: "Maximum agent turns allowed per user message; the task ends with a failure once reached. Increase for long tasks (1-1000)" },
+  attachmentTextBudgetChars: { label: "Attachment inline text budget (chars)", description: "Total character budget for inlining attached text files directly into the model context. Text beyond the budget (or a single file over it) is staged in memory and read in chunks by the model with read_attachment (0-1000000; 0 stages everything)" },
   chatRunTimeoutMs: { label: "Chat run timeout (ms)", description: "Total run-time safety limit for one Chat run (0 = unlimited); defaults to 30 minutes. On timeout the run stops and generated content is kept" },
   subAgentMaxTurns: { label: "Max sub-agent turns", description: "Default turn limit for sub-agents (subagent / spawn_swarm / manual launch); subagent / spawn_swarm accept a maxTurns argument to override per call (1-1000)" },
   subAgentConcurrency: { label: "Sub-agent parallelism", description: "Maximum number of subagent calls that run at the same time within one message (1-16, default 2): this limits concurrency only, never the total number of sub-agents — calls beyond the limit queue and run in order. 1 = sequential; raise it (e.g. 4) so a multi-subagent fan-out runs in parallel. spawn_swarm member concurrency is controlled separately below" },
@@ -242,5 +245,5 @@ export const SETTINGS_FIELD_EN: Record<string, { label: string; description?: st
 
 export const MAX_SYNC_INTERVAL_MINUTES = 35_791;
 export const MAX_UPDATE_CHECK_INTERVAL_HOURS = 720;
-/** 允许填 0 的数值设置（0 表示仅手动/关闭）：远程同步间隔、更新检查间隔、流空闲超时 */
-export const ZERO_ALLOWED_NUMBER_KEYS = new Set(["syncIntervalMinutes", "updateCheckIntervalHours", "providerStreamIdleMs"]);
+/** 允许填 0 的数值设置（0 表示关闭/不限/仅手动）：远程同步间隔、更新检查间隔、流空闲超时、运行超时、命令超时、缓存空闲释放、附件文本预算 */
+export const ZERO_ALLOWED_NUMBER_KEYS = new Set(["syncIntervalMinutes", "updateCheckIntervalHours", "providerStreamIdleMs", "chatRunTimeoutMs", "execTimeoutMs", "sessionCacheIdleMinutes", "attachmentTextBudgetChars"]);

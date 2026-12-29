@@ -3,7 +3,7 @@ export type { Session, SessionDetail, PresetSummary, PresetDetail, PresetInput, 
 // ── sandbox ──
 export type { SandboxCapability, SandboxMode, SandboxNetwork, ShellBackend, PythonEnv, NodeEnv, SandboxCapabilities, SessionSandboxStatus, ManagedWorkspaceCapability, ManagedWorkspace, ManagedWorkspaceSyncChange, ManagedWorkspaceSyncPreview, ManagedWorkspaceSyncResult } from "./contracts/sandbox";
 // ── subagent ──
-export type { SubagentTranscript, SubagentSwarmRef, SubagentStartedEvent, SubagentProgressEvent, SubagentFinishedEvent, SubagentSynthesisEvent, LiveSubagentRun, LiveSubagentSynthesis, AgentInfo, AgentListResponse, StartSubagentResponse } from "./contracts/subagent";
+export type { SubagentTranscript, SubagentSwarmRef, SubagentStartedEvent, SubagentProgressEvent, SubagentFinishedEvent, SubagentSynthesisEvent, LiveSubagentRun, LiveSubagentSynthesis, AgentInfo, AgentListResponse, StartSubagentResponse, SendSubagentMessageResponse } from "./contracts/subagent";
 // ── timeline ──
 export type { TimelineTaskStatus, TimelinePriority, TimelineTaskRevision, TimelineTask, TimelineTree, TimelineView, TimelineAnnotation, TimelineReportStats, TimelineReport, TimelineReceipt, TimelineActionResponse, TimelineAction } from "./contracts/timeline";
 // ── message ──

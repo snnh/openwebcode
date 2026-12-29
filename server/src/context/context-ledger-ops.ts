@@ -317,13 +317,15 @@ export function recordCompaction(ledger: ContextLedger, record: CompactionRecord
 
 /**
  * /clear 边界在给定消息数组中的下标：优先按 uptoMessageId 定位（id 之后第一条消息的下标，
- * 即 messages[0..result) 被清空），自动适配活动路径/全量两个空间；边界消息不在数组或旧
- * ledger 无 id 时回退 uptoIndex 下标语义（钳制到数组长度）。
+ * 即 messages[0..result) 被清空），自动适配活动路径/全量两个空间。边界消息被分支/重试
+ * 带离活动路径（id 未命中）时不裁剪任何消息——与 compactionIndexIn 一致；旧 ledger 无 id
+ * 时仍回退 uptoIndex 下标语义（钳制到数组长度）。绝不能回退绝对 uptoIndex：它属于旧
+ * 全量/旧分支空间，分支更短时会 min(uptoIndex, len) 直接把整条新分支清空。
  */
 export function clearIndexIn(messages: ChatMessage[], cleared: ClearRecord): number {
   if (cleared.uptoMessageId) {
     const index = messages.findIndex((message) => message.id === cleared.uptoMessageId);
-    if (index >= 0) return index + 1;
+    return index >= 0 ? index + 1 : 0;
   }
   return Math.min(cleared.uptoIndex, messages.length);
 }

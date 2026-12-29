@@ -28,7 +28,7 @@ import type { UseTerminalTabsResult } from "../hooks/use-terminal-tabs";
 import { useStreamActive, useStreamBlocks } from "./stream-buffer";
 import { MOBILE_BREAKPOINT, useMediaQuery } from "../hooks/use-media-query";
 import { compatibleOlderMessages, loadOlderMessages, mergeOlderMessages, reconcileOlderMessages, useOlderMessages } from "./pagination-store";
-import { clearComposerState, getAttachments, getDraft, setDraftValue } from "../composer/drafts";
+import { clearSentComposerState, getAttachments, getDraft, isPendingFile, setDraftValue, type PendingAttachment } from "../composer/drafts";
 import { ChatActionsContext, type ChatActions, type EditingMessage, type MessageListProps } from "./types";
 import { MessageList } from "./MessageList";
 import { SubagentTabStrip, SubagentTabView, subagentTabButtonId, subagentTabPanelId } from "./SubagentTabs";
@@ -317,7 +317,8 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
       .join("\n")
       .trim();
     if (!text) return;
-    editStashRef.current = getDraft(sessionId);
+    // 连续点两条消息的「编辑」时，保留第一次进入编辑前的原始草稿。
+    if (!editingRef.current) editStashRef.current = getDraft(sessionId);
     setEditingMessage({ sessionId, messageId: message.id, hadAttachments: message.content.some((block) => block.type !== "text") });
     setDraftValue(sessionId, text);
     focusComposer();
@@ -330,15 +331,21 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
   }, [sessionId, cancelEdit]);
 
   const send = useMutation({
-    mutationFn: async (input: { sessionId: string; text: string; behavior: "start" | "steer" | "follow_up" }) => {
-      const images = getAttachments(input.sessionId).map(({ mediaType, data }) => ({ mediaType, data }));
-      const pathAttachments = toAttachments(extractAttachmentPaths(input.text));
+    mutationFn: async (input: { sessionId: string; text: string; behavior: "start" | "steer" | "follow_up"; composerSnapshot?: { draft: string; attachments: PendingAttachment[] } }) => {
+      const pending = input.composerSnapshot ? input.composerSnapshot.attachments : getAttachments(input.sessionId);
+      const images = pending.filter((attachment) => !isPendingFile(attachment)).map(({ mediaType, data }) => ({ mediaType, data }));
+      const attachmentPaths = [
+        ...extractAttachmentPaths(input.text),
+        ...pending.flatMap((attachment) => (isPendingFile(attachment) && attachment.status === "ready" && attachment.path ? [attachment.path] : [])),
+      ];
+      const uniquePaths = [...new Set(attachmentPaths)];
+      const pathAttachments = toAttachments(uniquePaths);
       // `!` 前缀走 shell 快捷路由：不进 agent run，权限挂起时后端 409 由 onError 提示
       if (input.text.startsWith("!")) return api.runShell(input.sessionId, input.text.slice(1).trim());
       return api.sendMessage(input.sessionId, input.text, images, pathAttachments.length ? pathAttachments : undefined, input.behavior);
     },
     onSuccess: (result, input) => {
-      clearComposerState(input.sessionId);
+      if (input.composerSnapshot) clearSentComposerState(input.sessionId, input.composerSnapshot);
       // 入队不再弹 toast：SteeringQueue 卡片就在输入栏上方，已按 kind 标注「下一轮纠偏 / 完成后续跑」并给出序号。
       // 卡片可见性因此不能只依赖 WS queue.queued 事件——响应成功即失效队列查询，事件延迟/丢失时卡片也可靠出现
       if ((result as { queued?: boolean } | undefined)?.queued) {
@@ -380,10 +387,16 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
   const submitDraft = useCallback((behavior?: "start" | "steer" | "follow_up"): void => {
     // 请求进行中（如 /compact 同步压缩可能耗时）防重复提交：避免二次压缩或 run 与压缩抢写账本
     if (send.isPending) return;
-    const text = getDraft(sessionId).trim();
-    // 纯图片/PDF 消息（无文字）也允许发送：正文由服务端落占位文本（会话格式不变）
-    const hasPendingAttachments = getAttachments(sessionId).length > 0;
+    const draftSnapshot = getDraft(sessionId);
+    const text = draftSnapshot.trim();
+    const pendingAttachments = [...getAttachments(sessionId)];
+    // 纯图片/PDF/文件消息（无文字）也允许发送：正文由服务端落占位文本（会话格式不变）
+    const hasPendingAttachments = pendingAttachments.length > 0;
     if (!text && !hasPendingAttachments) return;
+    if (pendingAttachments.some((attachment) => isPendingFile(attachment) && attachment.status !== "ready")) {
+      notify(t("请等待文件上传完成，或重试/移除失败的文件", "Wait for file uploads to finish, or retry/remove failed files"), "error");
+      return;
+    }
     // 编辑重发：走 retry（检出到父节点 + 附带编辑后的 user 消息重跑），不走普通消息 POST
     if (editingMessage && editingMessage.sessionId === sessionId) {
       // 重发必须带正文（editedContent 只支持文本）
@@ -395,7 +408,7 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
       cancelEdit(false);
       api.retryMessage(sessionId, target.messageId, { editedContent: text })
         .then(() => {
-          clearComposerState(sessionId);
+          clearSentComposerState(sessionId, { draft: draftSnapshot, attachments: [] });
           void queryClient.invalidateQueries({ queryKey: qk.session(sessionId) });
           void queryClient.invalidateQueries({ queryKey: qk.timeline(sessionId) });
         })
@@ -408,7 +421,12 @@ export function ChatView({ sessionId, currentRun, subagentTabs, terminalTabs, on
       ui.openSettings("shortcuts");
       return;
     }
-    send.mutate({ sessionId, text, behavior: behavior ?? (running ? "steer" : "start") });
+    send.mutate({
+      sessionId,
+      text,
+      behavior: behavior ?? (running ? "steer" : "start"),
+      composerSnapshot: { draft: draftSnapshot, attachments: pendingAttachments },
+    });
   }, [sessionId, editingMessage, cancelEdit, queryClient, notify, t, send, running]);
 
   // 命令体系（Ctrl+Enter/命令面板「发送消息」）经桥路由到 submitDraft

@@ -136,7 +136,7 @@ export const RAW_PREVIEW_MIME: Record<string, string> = {
  * also how rendered PDF pages are submitted.  30 MiB leaves JSON-envelope
  * headroom without granting other API routes a larger upload surface.
  */
-export const IMAGE_MESSAGE_BODY_LIMIT = 30 * 1024 * 1024;
+export const IMAGE_MESSAGE_BODY_LIMIT = 64 * 1024 * 1024;
 /** PDF uploads are decoded before they enter the message pipeline. Keep this
  * route-local cap high enough for a 20 MiB PDF's base64 envelope, while the
  * global Fastify limit remains 1 MiB for all unrelated APIs. */
@@ -271,7 +271,7 @@ export function safePdfUploadName(value: unknown): string | undefined {
   // later be represented as a literal workspace path in a prompt, so normalize
   // it out of the stored name rather than allowing it to create an accidental
   // attachment reference (for example: "report @README.md.pdf").
-  const name = value.normalize("NFC").replaceAll("@", "_");
+  const name = value.normalize("NFC").replaceAll("@", "_").replace(/\s+/g, "_");
   if (!name || name.length > MAX_PDF_UPLOAD_NAME_CHARACTERS || Buffer.byteLength(name, "utf8") > MAX_PDF_UPLOAD_NAME_BYTES || name.startsWith(".") || name.endsWith(".") || name.endsWith(" ")) return undefined;
   // eslint-disable-next-line no-control-regex -- 文件名校验需显式排除 NUL 与控制字符
   if (!name.toLowerCase().endsWith(".pdf") || /[\\/\u0000-\u001f<>:"|?*]/.test(name)) return undefined;
@@ -322,6 +322,32 @@ export function validatePdfUpload(value: unknown): string | undefined {
   const bytes = Buffer.from(value, "base64");
   if (bytes.length === 0 || bytes.length > MAX_PDF_UPLOAD_BYTES || bytes.toString("base64") !== value) return undefined;
   return bytes.subarray(0, 5).toString("ascii") === "%PDF-" ? value : undefined;
+}
+
+/**
+ * 通用附件上传：参考 DSH 不设扩展名白名单（文本/代码/配置/未知扩展名均可传），
+ * 只做跨平台安全文件名归一（去路径分隔符/控制字符/Windows 设备名；空白归一为下划线）。
+ */
+export function safeAttachmentUploadName(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const name = value.normalize("NFC").replaceAll("@", "_").replace(/\s+/g, "_");
+  if (!name || name.length > MAX_PDF_UPLOAD_NAME_CHARACTERS || Buffer.byteLength(name, "utf8") > MAX_PDF_UPLOAD_NAME_BYTES || name.endsWith(".") || name.endsWith(" ")) return undefined;
+  // eslint-disable-next-line no-control-regex -- 文件名校验需显式排除 NUL 与控制字符
+  if (/[\\/\u0000-\u001f<>:"|?*]/.test(name)) return undefined;
+  if (name === "." || name === ".." || WINDOWS_RESERVED_BASENAME.test(name)) return undefined;
+  return name;
+}
+
+export function validateAttachmentUpload(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length === 0 || value.length > MAX_PDF_UPLOAD_BASE64 || !isCanonicalBase64(value)) return undefined;
+  const bytes = Buffer.from(value, "base64");
+  if (bytes.length === 0 || bytes.length > MAX_PDF_UPLOAD_BYTES || bytes.toString("base64") !== value) return undefined;
+  return value;
+}
+
+export function attachmentUploadPath(name: string): string {
+  // 唯一目录 + 原始安全文件名：消息附件卡片/占位标题保留原文件名，而不是 UUID 后缀名。
+  return path.posix.join(".owc", "uploads", randomUUID(), path.basename(name));
 }
 
 export function pdfUploadPath(name: string): string {

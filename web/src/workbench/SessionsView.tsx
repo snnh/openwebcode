@@ -193,12 +193,11 @@ export function SessionsView({ sessions, currentId, agentStates: agentStatesProp
   // 一键本机会话：cwd=HOME、sandboxMode=off（命令直跑宿主机、env 跟随 server），
   // HOME 外的文件工具路径由服务端审批门拦下，需用户允许。provider/model 用会话默认。
   const createLocalSession = (): void => {
-    if (!defaults.provider || !defaults.model) {
-      ui.notify(t("请先在设置中配置默认模型（或使用新建会话对话框）", "Configure a default model in settings first (or use the new-session dialog)"), "error");
-      ui.setNewSessionOpen(true);
-      return;
-    }
-    api.createSession({ kind: "local", provider: defaults.provider, model: defaults.model })
+    // 未设置浏览器本地默认模型时交由服务端 defaultModel / 首个已启用模型决定
+    api.createSession({
+      kind: "local",
+      ...(defaults.provider && defaults.model ? { provider: defaults.provider, model: defaults.model } : {}),
+    })
       .then((session) => {
         ui.notify(t("已创建本机会话", "Local session created"));
         ui.selectSession(session.id);

@@ -14,6 +14,12 @@ describe("api 请求形状", () => {
     expect(path).toBe("/api/sessions/session%20id/pdf-upload");
     expect(init).toMatchObject({ method: "POST", headers: { "content-type": "application/json" } });
     expect(JSON.parse(String(init.body))).toEqual({ name: "report.pdf", data: "JVBERg==" });
+    const attachmentUpload = stubJson({ path: ".owc/uploads/readme-1.txt", name: "readme.txt" });
+    const attachmentFile = new File([new TextEncoder().encode("hello")], "readme.txt", { type: "text/plain" });
+    await expect(api.uploadAttachment("session id", attachmentFile)).resolves.toEqual({ path: ".owc/uploads/readme-1.txt", name: "readme.txt" });
+    const [attachmentPath, attachmentInit] = (attachmentUpload.mock.calls as unknown as Array<[string, RequestInit]>)[0]!;
+    expect(attachmentPath).toBe("/api/sessions/session%20id/attachments");
+    expect(JSON.parse(String(attachmentInit.body))).toEqual({ name: "readme.txt", data: "aGVsbG8=" });
     const status = stubJson({ sandboxCapability: "enforced", sandboxReason: "ok" });
     await expect(api.sessionSandboxStatus("session id")).resolves.toEqual({ sandboxCapability: "enforced", sandboxReason: "ok" });
     expect((status.mock.calls as unknown as Array<[string]>)[0]![0]).toBe("/api/sessions/session%20id/sandbox-status");

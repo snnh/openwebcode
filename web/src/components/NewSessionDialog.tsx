@@ -72,6 +72,16 @@ export function NewSessionDialog({ open, providers, models, defaults, busy = fal
   const [toolsDeny, setToolsDeny] = useState("");
   const [fallbacks, setFallbacks] = useState<{ provider: string; model: string }[]>([]);
 
+  const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: api.settings, enabled: open, staleTime: 30_000 });
+  const serverDefault = (() => {
+    const raw = settingsQuery.data?.groups.flatMap((group) => group.fields).find((field) => field.key === "defaultModel")?.value;
+    if (typeof raw !== "string") return undefined;
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed) && parsed.length === 2 && typeof parsed[0] === "string" && typeof parsed[1] === "string") return { provider: parsed[0], model: parsed[1] };
+    } catch { /* invalid saved selection falls back */ }
+    return undefined;
+  })();
   const dialogModels = models.filter((item) => providers.includes(item.provider) && item.capabilities.decision !== true);
   const selectedModel = dialogModels.find((item) => item.id === model && item.provider === provider);
   const selection = JSON.stringify([provider, model]);
@@ -79,8 +89,9 @@ export function NewSessionDialog({ open, providers, models, defaults, busy = fal
   useEffect(() => {
     if (!open) return;
     const current = dialogModels.find((item) => item.provider === provider && item.id === model);
-    const preset = defaults?.provider && defaults.model
-      ? dialogModels.find((item) => item.provider === defaults.provider && item.id === defaults.model)
+    const preferred = serverDefault ?? (defaults?.provider && defaults.model ? { provider: defaults.provider, model: defaults.model } : undefined);
+    const preset = preferred
+      ? dialogModels.find((item) => item.provider === preferred.provider && item.id === preferred.model)
       : undefined;
     const next = current ?? preset ?? dialogModels[0];
     setProvider(next?.provider ?? "");
@@ -89,7 +100,7 @@ export function NewSessionDialog({ open, providers, models, defaults, busy = fal
     // dialogModels is derived from these dependencies; retaining a valid current
     // pair avoids resetting a user's selection when the catalog refreshes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, providers, models, defaults]);
+  }, [open, providers, models, defaults, serverDefault?.provider, serverDefault?.model]);
 
   useEffect(() => {
     const dialog = dialogRef.current;

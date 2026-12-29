@@ -1,13 +1,12 @@
 import { createHash } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { SteeringError, WorkspaceWriteDeniedError } from "../agent/agent-runner.js";
-import { ContextManager, isPathExcluded } from "../context/context-manager.js";
+import { ContextManager } from "../context/context-manager.js";
 import { getModelProfile } from "../context/model-profile.js";
 import { INIT_COMMAND_PROMPT } from "../agent/prompts/init-prompt.js";
 import { CoreRpcError } from "../core-client.js";
 import { activePathMessages } from "../sessions/session-tree.js";
 import { defaultSandboxPolicy } from "../sessions/default-sandbox.js";
-import { boundToolResult } from "../context/tool-result-budget.js";
 import { resolveSessionPreset } from "../sessions/extension-state.js";
 import { loadPromptOverride } from "../agent/prompts/prompt-overrides.js";
 import { isSessionUpgrading } from "../extensions/session-format-upgrade.js";
@@ -18,6 +17,7 @@ import { beginSessionMutation, beginTerminalOpen, isSessionMutationActive, isSna
 import {
   IMAGE_MESSAGE_BODY_LIMIT, PDF_UPLOAD_BODY_LIMIT,
   safePdfUploadName, validatePdfUpload, pdfUploadPath, isCanonicalBase64,
+  safeAttachmentUploadName, validateAttachmentUpload, attachmentUploadPath,
   type MessageBody, type PdfUploadBody,
 } from "./route-context.js";
 import type { RouteContext } from "./route-context.js";
@@ -100,10 +100,10 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
   };
 
   const IMAGE_MEDIA_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
-  const MAX_IMAGES_PER_MESSAGE = 4;
+  const MAX_IMAGES_PER_MESSAGE = 8;
   // base64 字符上限（≈5MB 原始字节）：单一来源在 media-limits.ts
   const MAX_IMAGE_BASE64 = MAX_IMAGE_BASE64_CHARS;
-  const MAX_ATTACHMENTS_PER_MESSAGE = 10;
+  const MAX_ATTACHMENTS_PER_MESSAGE = 20;
   const isValidImage = (image: unknown): image is { mediaType: string; data: string } => {
     if (!image || typeof image !== "object") return false;
     const record = image as { mediaType?: unknown; data?: unknown };
@@ -181,6 +181,51 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
     },
   );
 
+  app.post<{ Params: { id: string }; Body: { name?: unknown; data?: unknown } }>(
+    "/api/sessions/:id/attachments",
+    { bodyLimit: PDF_UPLOAD_BODY_LIMIT },
+    async (request, reply) => {
+      const session = await sessions.getMeta(request.params.id);
+      if (!session) return reply.code(404).send({ error: "Session not found" });
+      if (snapshotMutationBusy(session.id)) return reply.code(409).send({ error: snapshotMutationError });
+      if (managedSyncingSessions.has(session.id)) return reply.code(409).send({ error: "Managed workspace sync is in progress" });
+      if (managedCheckpointingSessions.has(session.id)) return reply.code(409).send({ error: "Managed workspace checkpoint is in progress" });
+      if (isSessionUpgrading(session.id)) return reply.code(409).send({ error: "Session format upgrade is in progress" });
+      if (isShellPending(request.params.id)) return reply.code(409).send({ error: "A shell command is already pending; respond to its permission request first" });
+      const name = safeAttachmentUploadName(request.body?.name);
+      if (!name) return reply.code(400).send({ error: "name must be a safe filename" });
+      const data = validateAttachmentUpload(request.body?.data);
+      if (!data) return reply.code(400).send({ error: "data must be canonical base64 no larger than 20 MiB" });
+      if (!core.writeFileBase64) return reply.code(503).send({ error: "Core binary upload support is unavailable" });
+      const releaseWorkspace = acquireManagedWorkspaceUse(session);
+      if (!releaseWorkspace) return reply.code(409).send({ error: "Managed workspace checkpoint or sync is in progress" });
+      const releaseMutation = beginSessionMutation(session.id);
+      if (!releaseMutation) {
+        releaseWorkspace();
+        return reply.code(409).send({ error: mutationConflictMessage(session.id) });
+      }
+      try {
+        // 运行中的会话复用 agent 已配置的 core 会话（排队附件也要能上传）；仅空闲且未配置时下发配置。
+        if (!agent.isRunning(session.id) && !configuredSessions.has(session.id)) {
+          await core.configureSession({ sessionId: session.id, cwd: session.cwd, sandbox: session.sandbox ?? defaultSandboxPolicy(session.cwd) });
+          configuredSessions.add(session.id);
+        }
+        if (snapshotMutationBusy(session.id)) return reply.code(409).send({ error: snapshotMutationError });
+        if (managedSyncingSessions.has(session.id)) return reply.code(409).send({ error: "Managed workspace sync is in progress" });
+        if (managedCheckpointingSessions.has(session.id)) return reply.code(409).send({ error: "Managed workspace checkpoint is in progress" });
+        const uploadPath = attachmentUploadPath(name);
+        await core.writeFileBase64({ sessionId: session.id, path: uploadPath, data, createDirs: true });
+        return reply.code(201).send({ path: uploadPath, name });
+      } catch (error) {
+        request.log.error(error, "Attachment upload write failed");
+        return reply.code(500).send({ error: "Unable to save attachment upload" });
+      } finally {
+        releaseMutation();
+        releaseWorkspace();
+      }
+    },
+  );
+
   app.post<{ Params: { id: string }; Body: MessageBody }>(
     "/api/sessions/:id/messages",
     { bodyLimit: IMAGE_MESSAGE_BODY_LIMIT },
@@ -222,9 +267,6 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
           if (!profile.capabilities.modalities.includes("image") && !visionBridgeActive) {
             return reply.code(400).send({ error: `模型 ${session.model} 不支持图片输入` });
           }
-          if (agent.isRunning(request.params.id)) {
-            return reply.code(409).send({ error: "会话运行中，带图消息请等待完成或中断后再发送" });
-          }
         }
       }
       // @文件引用：基础结构验证 + 运行中拒绝（与 images 同等对待，避免附件被 steering 路径吞掉）
@@ -233,9 +275,6 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
         if (!Array.isArray(attachments) || attachments.length > MAX_ATTACHMENTS_PER_MESSAGE ||
           attachments.some((item) => !item || typeof item.path !== "string" || !item.path.trim())) {
           return reply.code(400).send({ error: `attachments 需为至多 ${MAX_ATTACHMENTS_PER_MESSAGE} 个 { path: string }` });
-        }
-        if (attachments.length > 0 && agent.isRunning(request.params.id)) {
-          return reply.code(409).send({ error: "会话运行中，带附件消息请等待完成或中断后再发送" });
         }
       }
       const clearCommand = request.body.content.match(/^\/clear\s*$/i);
@@ -298,12 +337,17 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
           : null;
         request.body.content = override?.initOverride ?? persona?.initPrompt ?? INIT_COMMAND_PROMPT;
       }
+      const queuePayload = {
+        ...(images?.length ? { images } : {}),
+        ...(attachments?.length ? { attachments } : {}),
+      };
+      const hasQueuePayload = Boolean(queuePayload.images?.length || queuePayload.attachments?.length);
       if (agent.isRunning(request.params.id)) {
         try {
           if (request.body.behavior === "start") return reply.code(409).send({ error: "Session is already running; use steer or follow_up" });
           const queued = request.body.behavior === "follow_up"
-            ? await agent.enqueueFollowUp(request.params.id, request.body.content, request.body.requestId)
-            : await agent.enqueueSteering(request.params.id, request.body.content, request.body.requestId);
+            ? await agent.enqueueFollowUp(request.params.id, request.body.content, request.body.requestId, hasQueuePayload ? queuePayload : undefined)
+            : await agent.enqueueSteering(request.params.id, request.body.content, request.body.requestId, hasQueuePayload ? queuePayload : undefined);
           return reply.code(202).send({ accepted: true, queued: true, behavior: request.body.behavior ?? "steer", ...queued });
         } catch (error) {
           const code = error instanceof SteeringError
@@ -333,33 +377,6 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
             budget,
           });
         }
-        // @文件引用：appendMessage 前对每个 path 调 core.readFile（受沙盒），过 boundToolResult（大文件截断 + artifact）；
-        // 越界/不可读降级为错误块而非抛错炸掉整个请求；组装为前置 text 块 `[Attachment <path>]\n<内容>`
-        const attachmentBlocks: Array<{ path: string; text: string }> = [];
-        if (attachments && attachments.length > 0) {
-          if (!agent.isRunning(session.id) && !configuredSessions.has(session.id)) {
-            await core.configureSession({ sessionId: session.id, cwd: session.cwd, sandbox: session.sandbox ?? defaultSandboxPolicy(session.cwd) });
-            configuredSessions.add(session.id);
-          }
-          const contextRoot = sessions.contextRoot(request.params.id);
-          const contextExcludes = session.contextExcludes ?? [];
-          for (const item of attachments) {
-            const attachmentPath = item.path.trim();
-            if (isPathExcluded(attachmentPath, contextExcludes)) {
-              attachmentBlocks.push({ path: attachmentPath, text: `[Attachment ${attachmentPath}]
-已被会话上下文排除清单跳过（排除只影响上下文组装，不是安全边界；工具仍可按权限读取该文件）` });
-              continue;
-            }
-            try {
-              const result = await core.readFile({ sessionId: request.params.id, path: attachmentPath });
-              const bounded = await boundToolResult(contextRoot, "read_file", result.content);
-              attachmentBlocks.push({ path: attachmentPath, text: `[Attachment ${attachmentPath}]\n${bounded.content}` });
-            } catch (error) {
-              const reason = errorMessage(error);
-              attachmentBlocks.push({ path: attachmentPath, text: `[Attachment ${attachmentPath}]\n错误：路径越界或不可读（${reason}）` });
-            }
-          }
-        }
         // 与回退互斥的最终关卡：检查后同步进入 agent.run（其首行即占位 running），
         // 与 restore 路由的 guard 块原子交错——要么这里 409，要么 restore 端看到 running 拒绝
         if (snapshotMutationBusy(request.params.id)) {
@@ -374,7 +391,7 @@ export function registerSessionRunRoutes(app: FastifyInstance, ctx: RouteContext
         try {
           void agent.run(request.params.id, request.body.content, {
             ...(images?.length ? { images } : {}),
-            ...(attachmentBlocks.length ? { attachments: attachmentBlocks } : {}),
+            ...(attachments?.length ? { attachmentPaths: attachments } : {}),
             managedWorkspace: {
               automaticSnapshotAllowed: workspaceLease.automaticSnapshotAllowed,
               ...(workspaceLease.downgradeAfterAutomaticSnapshot

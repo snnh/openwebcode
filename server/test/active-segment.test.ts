@@ -192,6 +192,31 @@ describe("SessionStore.getActive 活动段", () => {
     expect(await store.countMessages(sessionId)).toBe(9);
   });
 
+  it("清空边界离路径/裁剪起点变化：不清空新分支，增量缓存回退全量而不越界", async () => {
+    const root = await tempRoot("owc-clear-branch-");
+    const context = new ContextManager(root);
+    const messages: ChatMessage[] = [
+      { id: "u1", role: "user", content: [{ type: "text", text: "老问题" }], createdAt: "2026-01-01T00:00:00.000Z" },
+      { id: "a1", role: "assistant", content: [{ type: "text", text: "老回答" }], createdAt: "2026-01-01T00:00:01.000Z" },
+      { id: "u2", role: "user", content: [{ type: "text", text: "重试问题" }], createdAt: "2026-01-01T00:00:02.000Z" },
+    ];
+    // 边界 id 不在活动路径（分支/重试 checkout 到 /clear 之前）：不得用旧绝对 uptoIndex 清空整条分支
+    await context.updateLedger((ledger) => {
+      ledger.cleared = { uptoIndex: 12_209, at: "2026-01-01T00:00:03.000Z", uptoMessageId: "not-in-branch" };
+    });
+    const view = await context.buildView(messages);
+    expect(view.messages.map((message) => message.id)).toEqual(["u1", "a1", "u2"]);
+
+    // 同一结构键下切换为段模式（uptoIndex 0→1）：旧缓存不能用旧 fragments 下标访问 messages[1+i]
+    const next = [...messages, { id: "u3", role: "user", content: [{ type: "text" as const, text: "追加" }], createdAt: "2026-01-01T00:00:04.000Z" }];
+    await context.updateLedger((ledger) => { delete ledger.cleared; });
+    const full = await context.buildView(messages);
+    expect(full.stats.incremental).toBe(false);
+    const segmented = await context.buildView(next, { segmentBoundary: { uptoMessageId: next[0]!.id, kind: "cleared" } });
+    expect(segmented.stats.incremental).toBe(false);
+    expect(segmented.messages.map((message) => message.id)).toEqual(["a1", "u2", "u3"]);
+  });
+
   it("损坏尾行：段读取报告 recovered，且不丢段内完好消息", async () => {
     const { store, root, sessionId, messages } = await seeded(6);
     const context = new ContextManager(store.contextRoot(sessionId));

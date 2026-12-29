@@ -37,6 +37,8 @@ export interface SubagentStartedEvent {
   /** 实际生效模型（角色档/自定义 frontmatter 解析后）。 */
   model?: string;
   swarm?: SubagentSwarmRef;
+  /** 后台运行（subagent background=true）：主代理不等它即返回，完成时自动通知主代理。 */
+  background?: boolean;
 }
 
 /** WS 事件 subagent.progress 的 payload（仅元数据：轮次与已用工具，不含文本） */
@@ -68,6 +70,8 @@ export interface LiveSubagentRun {
   role?: string;
   model?: string;
   swarm?: SubagentSwarmRef;
+  /** 后台运行（subagent background=true）。 */
+  background?: boolean;
   status: "running" | "done" | "failed";
   turns: number;
   toolsUsed: string[];
@@ -109,4 +113,11 @@ export interface AgentListResponse {
 export interface StartSubagentResponse {
   taskId: string;
   toolCallId: string;
+}
+
+/** POST /api/sessions/:id/subagents/:taskId/messages 202 响应：用户要求已入队等待子代理下一轮读取 */
+export interface SendSubagentMessageResponse {
+  ok: true;
+  id: string;
+  taskId: string;
 }

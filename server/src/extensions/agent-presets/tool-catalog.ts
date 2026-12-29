@@ -19,6 +19,9 @@ export const PRESET_TOOLS: PresetToolInfo[] = [
   { name: "code_search", label: "符号搜索", labelEn: "Symbol search", group: "analysis", description: "Search the workspace symbol index." },
   { name: "test_runner", label: "运行测试", labelEn: "Run tests", group: "analysis", description: "Run the project test suite." },
   { name: "subagent", label: "子代理", labelEn: "Sub-agent", group: "orchestration", description: "Launch a sub-agent with an isolated context." },
+  { name: "send_agent_message", label: "代理间消息", labelEn: "Agent message", group: "orchestration", description: "Send a message to the main agent or a running sub-agent.", optional: true },
+  { name: "subagent_list", label: "子代理列表", labelEn: "Sub-agent list", group: "orchestration", description: "List recent sub-agent runs in this session.", optional: true },
+  { name: "subagent_wait", label: "等待子代理", labelEn: "Wait for sub-agent", group: "orchestration", description: "Wait for a background sub-agent to finish.", optional: true },
   { name: "spawn_swarm", label: "并行子代理", labelEn: "Parallel sub-agents", group: "orchestration", description: "Launch parallel sub-agents.", optional: true },
   { name: "task_output", label: "后台任务输出", labelEn: "Task output", group: "orchestration", description: "Read the output of a background task.", optional: true },
   { name: "task_stop", label: "停止后台任务", labelEn: "Stop task", group: "orchestration", description: "Stop a running background task.", optional: true },
@@ -37,6 +40,7 @@ export const PRESET_TOOLS: PresetToolInfo[] = [
   { name: "glob", label: "文件通配", labelEn: "Glob files", group: "analysis", description: "List workspace files matching a wildcard pattern.", advancedOnly: true },
   { name: "grep", label: "文本搜索", labelEn: "Search text", group: "analysis", description: "Recursively search workspace files for literal text.", advancedOnly: true },
   { name: "read_artifact", label: "读取截断产物", labelEn: "Read artifact", group: "analysis", description: "Read a bounded slice of a tool-output artifact.", optional: true, advancedOnly: true },
+  { name: "read_attachment", label: "读取暂存附件", labelEn: "Read attachment", group: "analysis", description: "Read a staged in-memory attachment attachmentId.", optional: true, advancedOnly: true },
 ];
 
 export const PRESET_TOOL_NAMES: string[] = PRESET_TOOLS.map((tool) => tool.name);
@@ -49,7 +53,7 @@ export const PRESET_TOOL_GROUPS: PresetToolGroup[] = [
   { id: "interaction", label: "交互", labelEn: "Interaction", tools: ["ask_user"], defaultEnabled: true },
   { id: "git", label: "Git", labelEn: "Git", tools: ["git_status", "git_diff", "git_commit", "git_worktree_create", "git_worktree_remove", "git_worktree_merge"], defaultEnabled: false },
   { id: "analysis", label: "代码分析", labelEn: "Analysis", tools: ["repo_map", "code_search", "test_runner"], defaultEnabled: false },
-  { id: "orchestration", label: "子代理与后台任务", labelEn: "Sub-agents & tasks", tools: ["subagent", "spawn_swarm", "task_output", "task_stop"], defaultEnabled: false },
+  { id: "orchestration", label: "子代理与后台任务", labelEn: "Sub-agents & tasks", tools: ["subagent", "send_agent_message", "subagent_list", "subagent_wait", "spawn_swarm", "task_output", "task_stop"], defaultEnabled: false },
   { id: "workflow", label: "工作流", labelEn: "Workflow", tools: ["todo_write", "remember", "load_skill", "cron_create", "cron_list", "cron_delete"], defaultEnabled: false },
   { id: "timeline", label: "时间线", labelEn: "Timeline", tools: ["timeline_tree", "timeline_tasks", "timeline_pull", "timeline_read", "timeline_reply"], defaultEnabled: false },
   { id: "external", label: "扩展与 MCP", labelEn: "Extensions & MCP", tools: [], defaultEnabled: false },

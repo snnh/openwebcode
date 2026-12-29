@@ -17,6 +17,7 @@ import {
   FILE_TOOLS,
   READ_ARTIFACT_TOOL,
   REPO_MAP_TOOL,
+  SEND_AGENT_MESSAGE_TOOL,
   SWARM_BOARD_POST_TOOL,
   SWARM_BOARD_READ_TOOL,
   SWARM_WAIT_TOOL,
@@ -37,6 +38,7 @@ import {
 import { resolveShell, type ResolvedShell } from "./shell-detect.js";
 import { normalizeBuiltinToolInput } from "./tool-alias.js";
 import { subagentTranscriptPaths } from "./subagent-transcript.js";
+import { formatAgentMessageForPrompt, type AgentMessage } from "./subagent-channel.js";
 
 /**
  * 子代理允许使用的只读工具全集（构造上只读；subagent 不在其中，子代理不可再派生）。
@@ -141,6 +143,11 @@ export interface SubAgentOptions {
    * 注入后子代理额外获得 swarm_board_post / swarm_board_read / swarm_wait 三个工具。
    */
   swarm?: { boardPath: string; member?: string; roster?: SwarmRosterMember[]; role?: string; model?: string };
+  /** 会话级代理消息通道：每轮 provider 调用前 drain 新消息注入上下文；send 仅 Swarm 成员提供。 */
+  channel?: {
+    drain: () => Promise<AgentMessage[]>;
+    send?: ((to: string, text: string) => Promise<void>) | undefined;
+  };
   /** 每次 LLM 用量事件回调（由调用方记账，子代理 token 计入会话成本）。 */
   onUsage?: (usage: Extract<ProviderEvent, { type: "usage" }>) => void | Promise<void>;
   /** taskId 生成后立即回调（用于发布 subagent.started；转录文件名即 <taskId>.json）。支持异步（回调完成后子代理才开始，保证 SubagentStart 先于 Stop）。 */
@@ -159,9 +166,11 @@ export interface SubAgentOptions {
   responsesEncryptedReplay?: boolean;
   /** 服务端联网搜索（请求级，仅 OpenAI Responses 接口生效）：model-api 模式下由调用方统一下发。 */
   serverWebSearch?: boolean;
+  /** 运行结束收尾回调（含失败/中止）：调用方用于注销消息通道、清理后台运行登记。 */
+  onEnd?: (taskId: string, outcome: { status: "done" | "failed"; error?: string }) => void | Promise<void>;
 }
 
-interface SubAgentResult {
+export interface SubAgentResult {
   taskId: string;
   conclusion: string;
   turns: number;
@@ -204,6 +213,13 @@ export async function runSubAgent(options: SubAgentOptions): Promise<SubAgentRes
     allowed.add(SWARM_WAIT_TOOL.name);
     tools.push(SWARM_BOARD_POST_TOOL, SWARM_BOARD_READ_TOOL, SWARM_WAIT_TOOL);
     system += `\n\n## Shared discussion board\n${swarmBoardGuidance(options.swarm)}`;
+  }
+  if (options.channel?.send) {
+    // 仅 Swarm 成员：会话级协作通道（主代理 ↔ Swarm 成员）；普通子代理保持隔离，只接收用户补充要求
+    allowed.add(SEND_AGENT_MESSAGE_TOOL.name);
+    tools.push(SEND_AGENT_MESSAGE_TOOL);
+    system += "\n\n## Swarm messaging\nYou are a Swarm member. You can exchange messages with the main agent (to=\"main\") and members of the same Swarm using send_agent_message. " +
+      "Incoming messages are delivered as user messages at the start of your next turn; use them to adjust your work or reply. Keep messages concise and factual.";
   }
 
   const startedAt = new Date().toISOString();
@@ -288,6 +304,15 @@ export async function runSubAgent(options: SubAgentOptions): Promise<SubAgentRes
     let lastText = "";
     for (let turn = 0; turn < maxTurns; turn++) {
       options.signal.throwIfAborted();
+      if (options.channel) {
+        const incoming = await options.channel.drain();
+        if (incoming.length > 0) {
+          for (const message of incoming) {
+            messages.push(subMessage("user", [{ type: "text", text: formatAgentMessageForPrompt(message) }]));
+          }
+          await persistDelta();
+        }
+      }
       // 事件到达即折叠进累加器，不再保留整轮 ProviderEvent[]；重试 attempt 丢弃上一轮增量。
       const accumulator = new ProviderTurnAccumulator({
         providerName: options.provider.name,
@@ -356,6 +381,11 @@ export async function runSubAgent(options: SubAgentOptions): Promise<SubAgentRes
     throw error;
   } finally {
     await finalizeTranscript(finalStatus, finalError);
+    try {
+      await options.onEnd?.(taskId, { status: finalStatus, ...(finalError ? { error: finalError } : {}) });
+    } catch (error) {
+      process.stderr.write(`[sub-agent] 结束回调失败：${error instanceof Error ? error.message : String(error)}\n`);
+    }
     activeTranscriptsOps.delete(transcriptDir, taskId);
     // 转录是运行期视图：终态后只保留最近若干份，防长会话反复委派撑爆 subagents/。
     await pruneSubagentTranscripts(transcriptDir).catch(() => undefined);
@@ -504,6 +534,18 @@ async function executeSubTool(
   if (!allowed.has(name)) {
     const list = [...allowed].join(", ") || "(none)";
     return { content: `Tool not available to this sub-agent: ${name}. Allowed tools: ${list}`, isError: true };
+  }
+  if (name === SEND_AGENT_MESSAGE_TOOL.name) {
+    const to = typeof input.to === "string" ? input.to.trim() : "";
+    const text = typeof input.message === "string" ? input.message.trim() : "";
+    if (!to || !text) return { content: "send_agent_message requires non-empty to and message", isError: true };
+    if (!options.channel?.send) return { content: "Agent messaging is only available to Swarm members", isError: true };
+    try {
+      await options.channel.send(to, text);
+      return { content: `Message sent to ${to}`, isError: false };
+    } catch (error) {
+      return { content: error instanceof Error ? error.message : String(error), isError: true };
+    }
   }
   // swarm 讨论板：本地板文件读写，不经权限链；读写失败静默降级为提示文本，不拖垮子代理
   if (name === "swarm_board_post" || name === "swarm_board_read" || name === "swarm_wait") {

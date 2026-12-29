@@ -19,14 +19,16 @@ async function makeControl(prefix: string) {
   const observed: Array<{ type: string; payload: unknown }> = [];
   events.on("event", (event) => observed.push({ type: event.type, payload: event.payload }));
   const running = new Map<string, AbortController>();
-  let runImpl: (sessionId: string, text: string, options: { queueItemId: string }) => Promise<void> = async () => undefined;
+  let lastRunOptions: { queueItemId: string; images?: Array<{ mediaType: string; data: string }>; attachmentPaths?: Array<{ path: string }> } | undefined;
+  let runImpl: (sessionId: string, text: string, options: { queueItemId: string; images?: Array<{ mediaType: string; data: string }>; attachmentPaths?: Array<{ path: string }> }) => Promise<void> = async () => undefined;
   const control = new RunControl({
     sessions,
     events,
     running,
     settling: new Set<string>(),
-    run: (sessionId, text, options) => runImpl(sessionId, text, options),
+    run: (sessionId, text, options) => { lastRunOptions = options; return runImpl(sessionId, text, options); },
     notify: async () => undefined,
+    resolveAttachments: async (_sessionId, attachments) => attachments.map((item) => ({ path: item.path, text: `[Attachment ${item.path}]\nresolved` })),
   });
   return {
     sessions,
@@ -35,6 +37,7 @@ async function makeControl(prefix: string) {
     running,
     control,
     setRun: (impl: typeof runImpl) => { runImpl = impl; },
+    lastRunOptions: () => lastRunOptions,
     queuedFollowUps: async () => (await control.listQueue(session.id)).filter((item) => item.kind === "follow_up"),
   };
 }
@@ -122,6 +125,28 @@ describe("RunControl ask_user 等待竞态", () => {
     aborted.abort();
     await expect(control.waitForInteractionAnswer(session.id, interaction.id, aborted.signal)).resolves.toEqual({ cancelled: true });
     expect((control as unknown as { interactionWaiters: Map<string, unknown> }).interactionWaiters.size).toBe(0);
+  });
+});
+
+describe("带图/附件消息排队与应用", () => {
+  it("steer 队列项携带图片与附件，applySteering 落盘完整消息块；follow-up 保留图片与附件路径传入 run", async () => {
+    const { sessions, session, running, control, lastRunOptions } = await makeControl("owc-queue-media-");
+    running.set(session.id, new AbortController());
+    const images = [{ mediaType: "image/png", data: "aGVsbG8=" }];
+    await control.enqueueSteering(session.id, "", undefined, { images, attachments: [{ path: "big.md" }] });
+    const queued = await control.listSteering(session.id);
+    expect(queued[0]).toMatchObject({ content: "", images, attachments: [{ path: "big.md" }] });
+    await control.applySteering(session.id);
+    const detail = await sessions.get(session.id);
+    const user = detail?.messages.find((message) => message.role === "user");
+    expect(user?.content[0]).toMatchObject({ type: "image", mediaType: "image/png", data: "aGVsbG8=" });
+    expect(user?.content[1]).toMatchObject({ type: "text", text: "[Attachment big.md]\nresolved" });
+    expect(user?.content.at(-1)).toMatchObject({ type: "text", text: "[Image] [File: big.md]" });
+
+    await control.enqueueFollowUp(session.id, "", undefined, { images, attachments: [{ path: "big.md" }] });
+    running.clear();
+    await control.startFollowUp(session.id);
+    expect(lastRunOptions()).toMatchObject({ images, attachmentPaths: [{ path: "big.md" }] });
   });
 });
 

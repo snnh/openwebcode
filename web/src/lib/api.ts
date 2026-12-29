@@ -1,4 +1,4 @@
-import type { AgentListResponse, AgentRun, BackgroundTaskInfo, CatalogSyncStatus, Checkpoint, CompletePathResponse, ContextView, CostReport, ExtensionInfo, FileEntry, ManagedWorkspaceCapability, MessageAttachment, MessagesPage, ModelProfile, PendingPermission, PermissionMode, PresetDetail, PresetSummary, PricingDocument, ProviderConcurrencyStats, ProviderConnectionTestResult, ProviderProfilesView, SandboxCapabilities, SandboxMode, SandboxNetwork, Session, SessionDetail, SessionSandboxStatus, SettingsView, SettingValue, SkillInfo, SnapshotCapabilityInfo, StartSubagentResponse, SubagentTranscript, LiveSubagentRun, SyncResult, TimelineAction, TimelineActionResponse, TimelineView, TodoItem, WebCapability } from "./contracts";
+import type { AgentListResponse, AgentRun, BackgroundTaskInfo, CatalogSyncStatus, Checkpoint, CompletePathResponse, ContextView, CostReport, ExtensionInfo, FileEntry, ManagedWorkspaceCapability, MessageAttachment, MessagesPage, ModelProfile, PendingPermission, PermissionMode, PresetDetail, PresetSummary, PricingDocument, ProviderConcurrencyStats, ProviderConnectionTestResult, ProviderProfilesView, SandboxCapabilities, SandboxMode, SandboxNetwork, Session, SessionDetail, SessionSandboxStatus, SettingsView, SettingValue, SkillInfo, SnapshotCapabilityInfo, StartSubagentResponse, SendSubagentMessageResponse, SubagentTranscript, LiveSubagentRun, SyncResult, TimelineAction, TimelineActionResponse, TimelineView, TodoItem, WebCapability } from "./contracts";
 
 export class ApiError extends Error {
   constructor(readonly status: number, message: string, readonly code?: string) {
@@ -33,6 +33,52 @@ async function request<T>(path: string, init?: RequestInit, opts?: { broadcastUn
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
+}
+
+export interface UploadOptions {
+  signal?: AbortSignal;
+  onProgress?: (fraction: number) => void;
+}
+
+/** XHR upload for progress reporting and cancellation; response/error shape mirrors request<T>(). */
+function uploadJsonWithProgress<T>(path: string, payload: unknown, options: UploadOptions): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (options.signal?.aborted) {
+      reject(new DOMException("Upload aborted", "AbortError"));
+      return;
+    }
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", path);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader("content-type", "application/json");
+    const onAbort = (): void => { xhr.abort(); };
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    const cleanup = (): void => { options.signal?.removeEventListener("abort", onAbort); };
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) options.onProgress?.(event.loaded / event.total);
+    };
+    xhr.onload = () => {
+      cleanup();
+      let body: unknown;
+      try {
+        body = xhr.responseText ? JSON.parse(xhr.responseText) : undefined;
+      } catch {
+        body = undefined;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(body as T);
+        return;
+      }
+      const errorBody = (body && typeof body === "object" ? body : {}) as { error?: string; code?: string };
+      if (xhr.status === 401) {
+        for (const listener of unauthorizedListeners) listener();
+      }
+      reject(new ApiError(xhr.status, errorBody.error ?? xhr.statusText, errorBody.code));
+    };
+    xhr.onerror = () => { cleanup(); reject(new Error("Network error")); };
+    xhr.onabort = () => { cleanup(); reject(new DOMException("Upload aborted", "AbortError")); };
+    xhr.send(JSON.stringify(payload));
+  });
 }
 
 /** Encode a browser File without exposing its data-URL prefix to the API. */
@@ -92,7 +138,7 @@ export const api = {
   session: (id: string, limit?: number) => request<SessionDetail>(`/api/sessions/${id}${limit ? `?limit=${limit}` : ""}`),
   messagesPage: (id: string, before: string, limit?: number) => request<MessagesPage>(`/api/sessions/${id}/messages?before=${encodeURIComponent(before)}${limit ? `&limit=${limit}` : ""}`),
   run: (id: string) => request<AgentRun | null>(`/api/sessions/${id}/run`),
-  createSession: (body: { cwd?: string; kind?: "local"; provider: string; model: string; title?: string; agentMode?: "plan" | "code" | "goal"; permissionMode?: PermissionMode; sandboxMode?: SandboxMode; sshCredentials?: boolean; gitCredentials?: boolean; network?: SandboxNetwork; setupScript?: string; workspaceMode?: "managed"; bindLinks?: { virtPath: string; backingPath: string; readOnly?: boolean }[]; toolsAllow?: string[]; toolsDeny?: string[]; fallbackModels?: { provider: string; model: string }[] }) =>
+  createSession: (body: { cwd?: string; kind?: "local"; provider?: string; model?: string; title?: string; agentMode?: "plan" | "code" | "goal"; permissionMode?: PermissionMode; sandboxMode?: SandboxMode; sshCredentials?: boolean; gitCredentials?: boolean; network?: SandboxNetwork; setupScript?: string; workspaceMode?: "managed"; bindLinks?: { virtPath: string; backingPath: string; readOnly?: boolean }[]; toolsAllow?: string[]; toolsDeny?: string[]; fallbackModels?: { provider: string; model: string }[] }) =>
     request<Session>("/api/sessions", { method: "POST", body: JSON.stringify(body) }),
   sandboxCapabilities: () => request<SandboxCapabilities>("/api/sandbox/capabilities"),
   sessionSandboxStatus: (sessionId: string) => request<SessionSandboxStatus>(`/api/sessions/${encodeURIComponent(sessionId)}/sandbox-status`),
@@ -115,6 +161,16 @@ export const api = {
   queue: (id: string) => request<import("./contracts").QueueItem[]>(`/api/sessions/${id}/queue`),
   removeQueue: (id: string, itemId: string) => request<void>(`/api/sessions/${id}/queue/${itemId}`, { method: "DELETE" }),
   respondInteraction: (id: string, requestId: string, answer: unknown) => request<import("./contracts").InteractionRequest>(`/api/sessions/${id}/interactions/${requestId}/respond`, { method: "POST", body: JSON.stringify({ answer }) }),
+  uploadAttachment: async (sessionId: string, file: File, options: UploadOptions = {}): Promise<{ path: string; name: string }> => {
+    const data = await readFileAsBase64(file);
+    if (options.signal?.aborted) throw new DOMException("Upload aborted", "AbortError");
+    const path = `/api/sessions/${encodeURIComponent(sessionId)}/attachments`;
+    const payload = { name: file.name || "attachment", data };
+    if (options.onProgress && typeof XMLHttpRequest !== "undefined") {
+      return uploadJsonWithProgress<{ path: string; name: string }>(path, payload, options);
+    }
+    return request<{ path: string; name: string }>(path, { method: "POST", body: JSON.stringify(payload), ...(options.signal ? { signal: options.signal } : {}) });
+  },
   uploadPdf: async (sessionId: string, file: File): Promise<{ path: string }> => {
     const data = await readFileAsBase64(file);
     return request<{ path: string }>(`/api/sessions/${encodeURIComponent(sessionId)}/pdf-upload`, {
@@ -279,6 +335,9 @@ export const api = {
   // 手动启动子代理：202 返回 { taskId, toolCallId }；400=非法 prompt/agent，429=超出并发
   startSubagent: (id: string, body: { prompt: string; agent?: string }) =>
     request<StartSubagentResponse>(`/api/sessions/${id}/subagents`, { method: "POST", body: JSON.stringify(body) }),
+  // 向运行中的子代理发送要求：202 入队，下一轮注入；409=已结束，429=收件箱满
+  sendSubagentMessage: (id: string, taskId: string, message: string) =>
+    request<SendSubagentMessageResponse>(`/api/sessions/${id}/subagents/${taskId}/messages`, { method: "POST", body: JSON.stringify({ message }) }),
   extensions: () => request<ExtensionInfo[]>("/api/extensions"),
   configureExtension: (id: string, body: { enabled?: boolean; config?: Record<string, unknown> }) =>
     request<ExtensionInfo>("/api/extensions", { method: "POST", body: JSON.stringify({ id, ...body }) }),

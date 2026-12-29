@@ -3,6 +3,8 @@ import type { FastifyInstance } from "fastify";
 import { defaultSandboxPolicy } from "../sessions/default-sandbox.js";
 import { ContextManager } from "../context/context-manager.js";
 import { SubAgentLaunchError } from "../agent/agent-runner.js";
+import { AgentMessageError } from "../agent/subagent-channel.js";
+import { clearStagedAttachments } from "../attachments.js";
 import { readSubagentTranscript } from "../agent/subagent-transcript.js";
 import { errorMessage } from "../error-utils.js";
 import { resolveActiveLeafId } from "../sessions/session-tree.js";
@@ -376,8 +378,10 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
       return reply.code(409).send({ error: "Managed workspace is in use or its checkpoint is in progress" });
     }
     try {
-      // 停止该会话的后台任务
+      // 停止该会话的后台任务与在途子代理
       await dependencies.backgroundTasks?.stopForSession(request.params.id).catch(() => undefined);
+      await agent.stopSubagentsForSession?.(request.params.id).catch(() => undefined);
+      clearStagedAttachments(request.params.id);
       // 回收该会话的持久 shell（提交⑩）；测试里注入的部分 agent 可能未实现该方法
       await agent.disposePersistentShells?.(request.params.id).catch(() => undefined);
       await core.cleanupSession(request.params.id).catch(() => undefined);
@@ -466,6 +470,26 @@ export function registerSessionFileRoutes(app: FastifyInstance, ctx: RouteContex
   app.get<{ Querystring: { cwd?: string } }>("/api/agents", async (request) => {
     const cwd = typeof request.query.cwd === "string" && request.query.cwd.trim() ? request.query.cwd.trim() : undefined;
     return { agents: await agent.listAgentCatalog(cwd) };
+  });
+
+  // 用户向运行中的子代理发送要求：消息进入子代理收件箱，下一轮注入上下文并落进转录。
+  app.post<{ Params: { id: string; taskId: string }; Body: { message?: string } }>("/api/sessions/:id/subagents/:taskId/messages", async (request, reply) => {
+    if (!(await sessions.getMeta(request.params.id))) return reply.code(404).send({ error: "Session not found" });
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(request.params.taskId)) {
+      return reply.code(400).send({ error: "taskId must be a uuid" });
+    }
+    const message = typeof request.body?.message === "string" ? request.body.message.trim() : "";
+    if (!message) return reply.code(400).send({ error: "message must be a non-empty string" });
+    if (message.length > 4_000) return reply.code(400).send({ error: "message must be at most 4000 characters" });
+    try {
+      const sent = await agent.sendUserMessageToSubagent(request.params.id, request.params.taskId, message);
+      return reply.code(202).send({ ok: true, id: sent.id, taskId: request.params.taskId });
+    } catch (error) {
+      if (error instanceof AgentMessageError) {
+        return reply.code(error.code === "not_running" ? 409 : error.code === "full" ? 429 : 400).send({ error: error.message });
+      }
+      throw error;
+    }
   });
 
   // 子代理转录：runSubAgent 落盘 <contextRoot>/subagents/<taskId>.json，taskId 限定 uuid 防路径穿越

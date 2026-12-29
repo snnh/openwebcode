@@ -13,6 +13,11 @@ export type QueueKind = "steer" | "follow_up";
  */
 type QueueStatus = "queued" | "consuming" | "applied" | "cancelled";
 
+export interface QueuedMessagePayload {
+  images?: Array<{ mediaType: string; data: string }>;
+  attachments?: Array<{ path: string }>;
+}
+
 export interface QueueItem {
   id: string;
   sessionId: string;
@@ -23,8 +28,11 @@ export interface QueueItem {
   updatedAt: string;
   requestId?: string;
   appliedMessageId?: string;
-  /** 注入来源标记（提交⑫ cron 定时任务）；旧 queue.json 无此字段，读取容忍 undefined。 */
-  source?: "cron";
+  /** 注入来源标记（cron 定时任务 / 子代理消息）；旧 queue.json 无此字段，读取容忍 undefined。 */
+  source?: "cron" | "subagent";
+  /** 排队消息携带的图片/附件路径（应用时再解析附件并落盘）。旧 queue.json 无此字段。 */
+  images?: Array<{ mediaType: string; data: string }>;
+  attachments?: Array<{ path: string }>;
 }
 
 interface QueueDocument {
@@ -51,7 +59,7 @@ export class MessageQueue {
 
   constructor(private readonly contextRoot: (sessionId: string) => string) {}
 
-  async enqueue(sessionId: string, kind: QueueKind, content: string, requestId?: string, source?: "cron", maxQueued?: number): Promise<{ item: QueueItem; position: number; reused: boolean }> {
+  async enqueue(sessionId: string, kind: QueueKind, content: string, requestId?: string, source?: "cron" | "subagent", maxQueued?: number, payload?: QueuedMessagePayload): Promise<{ item: QueueItem; position: number; reused: boolean }> {
     return this.mutate(sessionId, (items) => {
       // 幂等复用只匹配仍在队列里（queued/consuming）的项：已 cancelled/applied 的终结项
       // 不能再复用，否则接口返回 200 但没有任何条目入队，消息被静默丢弃。
@@ -66,7 +74,12 @@ export class MessageQueue {
         throw new QueueLimitError(kind, maxQueued);
       }
       const now = new Date().toISOString();
-      const item: QueueItem = { id: randomUUID(), sessionId, kind, content, status: "queued", createdAt: now, updatedAt: now, ...(requestId ? { requestId } : {}), ...(source ? { source } : {}) };
+      const item: QueueItem = {
+        id: randomUUID(), sessionId, kind, content, status: "queued", createdAt: now, updatedAt: now,
+        ...(requestId ? { requestId } : {}), ...(source ? { source } : {}),
+        ...(payload?.images?.length ? { images: payload.images } : {}),
+        ...(payload?.attachments?.length ? { attachments: payload.attachments } : {}),
+      };
       items.push(item);
       return { item: clone(item), position: items.filter((entry) => entry.kind === kind && entry.status === "queued").length, reused: false };
     });

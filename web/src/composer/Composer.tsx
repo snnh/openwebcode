@@ -14,7 +14,8 @@ import { useExtensionsQuery, useModelsQuery, useProvidersQuery, useSkillsQuery }
 import { ui } from "../app/ui-store";
 import { useSendKey } from "../app/prefs-store";
 import type { ComposerProps } from "../chat/types";
-import { useAttachments, useDraft, type PendingImage } from "./drafts";
+import { isPendingFile, useAttachments, useDraft, type PendingAttachment, type PendingImage } from "./drafts";
+import { addUploadedFile, cancelFileUpload, enqueueFileUpload, MAX_PENDING_FILES, retryFileUpload } from "./file-uploads";
 import { AttachmentStrip, MentionStrip } from "./chips";
 import { AgentModeMenu, EFFORT_LABEL, ModelMenu, PermissionModeMenu, THINKING_LABEL } from "./popovers";
 
@@ -23,7 +24,8 @@ const BYTES_PER_MB = 1024 * 1024;
 const MAX_IMAGE_BYTES = 5 * BYTES_PER_MB;
 // 与 server/src/app.ts 上传路由对齐：避免超大 PDF 在浏览器端 base64 后才被拒。
 const MAX_PDF_UPLOAD_BYTES = 20 * BYTES_PER_MB;
-const MAX_ATTACHMENTS = 4;
+const MAX_ATTACHMENTS = 8;
+const MAX_FILE_BYTES = 20 * BYTES_PER_MB;
 /** @ 提及候选的展示上限（服务端可能返回更多，超出部分不进下拉）。 */
 const MENTION_MAX_ITEMS = 20;
 /** 字节上限转 MB 文案数值。 */
@@ -49,8 +51,10 @@ function isPdf(file: File): boolean {
   return file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
 }
 
+const IMAGE_FILE_EXTENSION = /\.(png|jpe?g|webp|gif|bmp|svg|avif|tiff?)$/i;
+
 function isImage(file: File): boolean {
-  return file.type.startsWith("image/");
+  return file.type.startsWith("image/") || IMAGE_FILE_EXTENSION.test(file.name);
 }
 
 function positiveInteger(value: unknown, max = Number.MAX_SAFE_INTEGER): number | undefined {
@@ -69,12 +73,32 @@ function pdfRenderOptions(config: Record<string, unknown>, room: number): PdfRen
   };
 }
 
-function readImage(file: File): Promise<PendingImage> {
-  return readFileAsDataUrl(file).then((previewUrl) => ({
-    mediaType: file.type,
+async function convertImageToPngDataUrl(file: File): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    if (typeof image.decode === "function") await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth || image.width;
+    canvas.height = image.naturalHeight || image.height;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("canvas unavailable");
+    context.drawImage(image, 0, 0);
+    return canvas.toDataURL("image/png");
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function readImage(file: File): Promise<PendingImage> {
+  const supported = IMAGE_TYPES.has(file.type);
+  const previewUrl = supported ? await readFileAsDataUrl(file) : await convertImageToPngDataUrl(file);
+  return {
+    mediaType: supported ? file.type : "image/png",
     data: dataUrlBase64(previewUrl),
     previewUrl,
-  }));
+  };
 }
 
 /** 服务端内置斜杠命令（消息路由匹配），与技能一起参与 / 补全 */
@@ -229,6 +253,10 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
     if (isCurrentTask(task)) setPdfProgress(progress);
   };
   const processingPdf = pdfJobs > 0;
+  const uploadingFiles = attachments.filter((attachment) => isPendingFile(attachment) && attachment.status === "uploading").length;
+  const failedFiles = attachments.filter((attachment) => isPendingFile(attachment) && attachment.status === "error").length;
+  const processingAttachments = processingPdf || uploadingFiles > 0;
+  const hasUnreadyAttachments = processingPdf || attachments.some((attachment) => isPendingFile(attachment) && attachment.status !== "ready");
   const writeDraft = useCallback((value: string): void => {
     draftRef.current = value;
     setDraft(value);
@@ -362,10 +390,12 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
     textareaRef.current?.focus();
   };
 
+  const imageCount = (items: PendingAttachment[]): number => items.filter((item) => !isPendingFile(item)).length;
+
   const appendAttachments = (images: PendingImage[], task: AttachmentTask): number => {
     if (!isCurrentTask(task)) return 0;
-    const room = Math.max(0, MAX_ATTACHMENTS - attachmentsRef.current.length);
-    const accepted = images.slice(0, room);
+    const room = Math.max(0, MAX_ATTACHMENTS - imageCount(attachmentsRef.current));
+    const accepted = images.map((image, index) => ({ ...image, kind: "image" as const, id: `image-${Date.now().toString(36)}-${index}-${Math.random().toString(36).slice(2, 6)}` })).slice(0, room);
     if (accepted.length === 0) return 0;
     // 先保留槽位，避免 PDF 和普通图片的异步读取互相超出上限。
     // ref 只在 updater 外提交这一次：StrictMode 双调 updater 时内部写 ref 会导致重复追加。
@@ -373,32 +403,30 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
     setAttachments((prev) => {
       // updater 必须保持纯函数；会话已切换时不再追加（任务守卫挡掉陈旧提交）
       if (!isCurrentTask(task)) return prev;
-      const next = accepted.slice(0, Math.max(0, MAX_ATTACHMENTS - prev.length));
+      const next = accepted.slice(0, Math.max(0, MAX_ATTACHMENTS - imageCount(prev)));
       return next.length > 0 ? [...prev, ...next] : prev;
     });
     return accepted.length;
   };
 
   const remainingAttachmentSlots = (task: AttachmentTask): number => (
-    isCurrentTask(task) ? Math.max(0, MAX_ATTACHMENTS - attachmentsRef.current.length) : 0
+    isCurrentTask(task) ? Math.max(0, MAX_ATTACHMENTS - imageCount(attachmentsRef.current)) : 0
   );
 
-  const appendUploadedPdfReference = (path: string, task: AttachmentTask): boolean => {
+  const addPdfFallbackCard = (file: File, path: string, task: AttachmentTask): boolean => {
     if (!isCurrentTask(task)) return false;
-    const currentDraft = draftRef.current;
-    const separator = currentDraft && !/\s$/.test(currentDraft) ? " " : "";
-    const next = `${currentDraft}${separator}[PDF path: ${path}]`;
-    writeDraft(next);
-    updateMentionFromValue(next, next.length, mentionDismissed);
-    requestAnimationFrame(() => {
-      if (!isCurrentTask(task)) return;
-      const node = textareaRef.current;
-      if (node) {
-        node.selectionStart = next.length;
-        node.selectionEnd = next.length;
-        node.focus();
-      }
-    });
+    const added = addUploadedFile(task.sessionId, file, path);
+    if (!added) notifyTask(task, t(`最多附带 ${MAX_PENDING_FILES} 个文件`, `You can attach up to ${MAX_PENDING_FILES} files`), "error");
+    return added;
+  };
+
+  const addFileAttachment = (file: File, task: AttachmentTask): boolean => {
+    if (!isCurrentTask(task)) return false;
+    const result = enqueueFileUpload(task.sessionId, file);
+    if (!result.ok) {
+      notifyTask(task, t(`最多附带 ${MAX_PENDING_FILES} 个文件`, `You can attach up to ${MAX_PENDING_FILES} files`), "error");
+      return false;
+    }
     return true;
   };
 
@@ -420,12 +448,12 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
       }
     } catch (error) {
       if (!isCurrentTask(task)) return;
-      appendUploadedPdfReference(path, task);
+      addPdfFallbackCard(file, path, task);
       const detail = error instanceof Error && error.message ? `：${error.message}` : "";
       const englishDetail = error instanceof Error && error.message ? `: ${error.message}` : "";
       notifyTask(task, t(
-        `PDF「${file.name || "文档"}」转换失败${detail}；已插入工作区路径引用。`,
-        `Could not convert PDF “${file.name || "PDF"}”${englishDetail}; a workspace path reference was inserted.`,
+        `PDF「${file.name || "文档"}」转换失败${detail}；已作为文件附件添加。`,
+        `Could not convert PDF “${file.name || "PDF"}”${englishDetail}; added it as a file attachment instead.`,
       ), "error");
     }
   };
@@ -454,27 +482,27 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
     const path = await uploadPdf(file, task);
     if (!path || !isCurrentTask(task)) return;
     if (!pdfToImageEnabled) {
-      appendUploadedPdfReference(path, task);
+      addPdfFallbackCard(file, path, task);
       notifyTask(task, t(
-        `PDF 已保存到工作区「${path}」；PDF 转图片扩展未启用，已插入路径引用。`,
-        `PDF was saved to “${path}”. The PDF-to-image extension is disabled, so a path reference was inserted.`,
+        `PDF 已保存到工作区「${path}」；PDF 转图片扩展未启用，已作为文件附件添加。`,
+        `PDF was saved to “${path}”. The PDF-to-image extension is disabled, so it was added as a file attachment.`,
       ));
       return;
     }
     if (!supportsImages) {
-      appendUploadedPdfReference(path, task);
+      addPdfFallbackCard(file, path, task);
       notifyTask(task, t(
-        `PDF 已保存到工作区「${path}」，但当前模型不支持图片输入，已插入路径引用。`,
-        `PDF was saved to “${path}”, but the current model does not support image input, so a path reference was inserted.`,
+        `PDF 已保存到工作区「${path}」，但当前模型不支持图片输入，已作为文件附件添加。`,
+        `PDF was saved to “${path}”, but the current model does not support image input, so it was added as a file attachment.`,
       ));
       return;
     }
     const room = remainingAttachmentSlots(task);
     if (room <= 0) {
-      appendUploadedPdfReference(path, task);
+      addPdfFallbackCard(file, path, task);
       notifyTask(task, t(
-        `PDF 已保存到工作区「${path}」，但最多附带 ${MAX_ATTACHMENTS} 张图片，已插入路径引用。`,
-        `PDF was saved to “${path}”, but the ${MAX_ATTACHMENTS}-image attachment limit leaves no room to convert it, so a path reference was inserted.`,
+        `PDF 已保存到工作区「${path}」，但最多附带 ${MAX_ATTACHMENTS} 张图片，已作为文件附件添加。`,
+        `PDF was saved to “${path}”, but the ${MAX_ATTACHMENTS}-image attachment limit leaves no room to convert it, so it was added as a file attachment.`,
       ));
       return;
     }
@@ -485,7 +513,13 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
     let pdfAvailabilityNoticeShown = false;
     let pdfSizeNoticeShown = false;
     const attachmentFiles = files.filter((file) => {
-      if (!isImage(file) && !isPdf(file)) return false;
+      if (!isImage(file) && !isPdf(file)) {
+        if (file.size > MAX_FILE_BYTES) {
+          notify(t(`文件「${file.name || "附件"}」超过 ${toMB(MAX_FILE_BYTES)}MB 限制`, `File “${file.name || "attachment"}” exceeds the ${toMB(MAX_FILE_BYTES)} MB limit`), "error");
+          return false;
+        }
+        return true;
+      }
       if (!isPdf(file)) return true;
       if (file.size > MAX_PDF_UPLOAD_BYTES) {
         if (!pdfSizeNoticeShown) {
@@ -532,6 +566,10 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
             await processPdf(file, task);
             continue;
           }
+          if (!isImage(file)) {
+            addFileAttachment(file, task);
+            continue;
+          }
           if (!supportsImages) {
             notifyTask(task, t("当前模型不支持图片输入", "The current model does not support image input"), "error");
             continue;
@@ -541,8 +579,8 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
             notifyTask(task, t(`最多附带 ${MAX_ATTACHMENTS} 张图片`, `You can attach up to ${MAX_ATTACHMENTS} images`), "error");
             break;
           }
-          if (!IMAGE_TYPES.has(file.type)) {
-            notifyTask(task, t(`仅支持 png/jpeg/webp/gif 图片（${file.type || "未知类型"}）`, `Only PNG, JPEG, WebP, and GIF images are supported (${file.type || "unknown type"})`), "error");
+          if (!file.type.startsWith("image/")) {
+            notifyTask(task, t(`仅支持图片文件（${file.type || "未知类型"}）`, `Only image files are supported (${file.type || "unknown type"})`), "error");
             continue;
           }
           if (file.size > MAX_IMAGE_BYTES) {
@@ -593,7 +631,7 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
 
   const onPaste = (event: ReactClipboardEvent): void => {
     const files = clipboardFiles(event);
-    if (!files.some((file) => isImage(file) || isPdf(file))) return;
+    if (files.length === 0) return;
     event.preventDefault();
     addFiles(files);
     // 剪贴板常同时携带文本（路径/说明），插入光标处而非静默丢弃
@@ -602,10 +640,10 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
   };
 
   const onDrop = (event: ReactDragEvent): void => {
-    if ([...(event.dataTransfer?.files ?? [])].some((file) => isImage(file) || isPdf(file))) {
-      event.preventDefault();
-      addFiles([...event.dataTransfer.files]);
-    }
+    const files = [...(event.dataTransfer?.files ?? [])];
+    if (files.length === 0) return;
+    event.preventDefault();
+    addFiles(files);
   };
 
   // 发送（behavior 由 running 推导：运行中按用户选择的 steer/follow_up，否则 start）
@@ -790,9 +828,11 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
     <button
       type="button"
       className="composer-send"
-      disabled={!(draft.trim() || attachments.length > 0) || processingPdf}
+      disabled={!(draft.trim() || attachments.length > 0) || hasUnreadyAttachments}
       aria-label={sendLabel()}
-      title={processingPdf ? t("正在处理 PDF…", "Processing PDF…") : undefined}
+      title={failedFiles > 0
+        ? t("请先重试或移除上传失败的文件", "Retry or remove failed file uploads first")
+        : hasUnreadyAttachments ? t("正在处理附件…", "Processing attachments…") : undefined}
       onClick={submit}
     >
       <Icon name="arrow-up" size={15} />
@@ -805,7 +845,6 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.pdf"
         multiple
         hidden
         onChange={(event) => {
@@ -813,7 +852,18 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
           event.target.value = "";
         }}
       />
-      <AttachmentStrip attachments={attachments} onRemove={(index) => setAttachments((prev) => prev.filter((_, item) => item !== index))} />
+      <AttachmentStrip
+        attachments={attachments}
+        onRemove={(attachment) => {
+          if (isPendingFile(attachment)) {
+            cancelFileUpload(attachment.id);
+            void setAttachments((prev) => prev.filter((item) => !(isPendingFile(item) && item.id === attachment.id)));
+            return;
+          }
+          void setAttachments((prev) => prev.filter((item) => item !== attachment));
+        }}
+        onRetry={(attachment) => retryFileUpload(session.id, attachment.id)}
+      />
       {editingMessage && (
         <div className="composer-editing-banner" role="status">
           <Icon name="edit" size={12} />
@@ -1042,7 +1092,7 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
             if (shouldSend) {
               event.preventDefault();
               // PDF 处理中忽略提交（按钮同时禁用）
-              if (!processingPdf) submit();
+              if (!hasUnreadyAttachments) submit();
             }
           }}
           placeholder={placeholderText()}
@@ -1061,11 +1111,13 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
         {isMobile && folded && sendButton}
       </div>
       <MentionStrip paths={mentionedPaths} onRemove={removeMention} />
-      {processingPdf && (
+      {processingAttachments && (
         <div className="composer-conversion" role="status" aria-live="polite">
-          {pdfProgress?.stage === "converting"
-            ? t(`正在将 PDF 转为图片（${pdfProgress.completed}/${pdfProgress.total}）…`, `Converting PDF to images (${pdfProgress.completed}/${pdfProgress.total})…`)
-            : t(`正在保存 PDF${pdfProgress?.fileName ? `「${pdfProgress.fileName}」` : ""}到工作区…`, `Saving PDF${pdfProgress?.fileName ? ` “${pdfProgress.fileName}”` : ""} to the workspace…`)}
+          {processingPdf
+            ? (pdfProgress?.stage === "converting"
+              ? t(`正在将 PDF 转为图片（${pdfProgress.completed}/${pdfProgress.total}）…`, `Converting PDF to images (${pdfProgress.completed}/${pdfProgress.total})…`)
+              : t(`正在保存 PDF${pdfProgress?.fileName ? `「${pdfProgress.fileName}」` : ""}到工作区…`, `Saving PDF${pdfProgress?.fileName ? ` “${pdfProgress.fileName}”` : ""} to the workspace…`))
+            : t(`正在上传文件（${uploadingFiles} 个）…`, `Uploading files (${uploadingFiles})…`)}
         </div>
       )}
       {(!isMobile || !folded) && (<>
@@ -1079,7 +1131,7 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
         </div>
       ) : pdfToImageEnabled ? (
         supportsImages && <div className="composer-hint">
-          <span className="composer-hint-text">{t(`支持添加、粘贴或拖拽图片/PDF（≤${MAX_ATTACHMENTS} 张图片，每张 ≤${toMB(MAX_IMAGE_BYTES)}MB）；PDF 会转为图片；输入 @ 引用工作区文件`, `Add, paste, or drop images/PDFs (up to ${MAX_ATTACHMENTS} images, ${toMB(MAX_IMAGE_BYTES)} MB each); PDFs are converted to images; type @ to reference workspace files`)}</span>
+          <span className="composer-hint-text">{t(`支持添加、粘贴或拖拽图片/PDF/任意文件（≤${MAX_ATTACHMENTS} 张图片，每张 ≤${toMB(MAX_IMAGE_BYTES)}MB；其他文件 ≤${MAX_PENDING_FILES} 个、每个 ≤${toMB(MAX_FILE_BYTES)}MB）；PDF 转为图片，其他文件以文件卡片上传并随消息发送；输入 @ 引用工作区文件`, `Add, paste, or drop images/PDFs/any files (up to ${MAX_ATTACHMENTS} images, ${toMB(MAX_IMAGE_BYTES)} MB each; up to ${MAX_PENDING_FILES} other files, ${toMB(MAX_FILE_BYTES)} MB each); PDFs convert to images, other files upload as file cards and are sent with the message; type @ to reference workspace files`)}</span>
           <button type="button" className="composer-hint-dismiss" aria-label={t("关闭提示", "Dismiss hint")} onClick={dismissPdfHint}><Icon name="x" size={12} /></button>
         </div>
       ) : (
@@ -1095,9 +1147,8 @@ export function Composer({ session, running, onSend, onConfig, editingMessage, o
         <button
           type="button"
           className="icon-btn composer-attach"
-          disabled={processingPdf}
-          aria-label={t("添加图片或 PDF", "Add image or PDF")}
-          title={t("添加图片或 PDF", "Add image or PDF")}
+          aria-label={t("添加图片、PDF 或文件", "Add images, PDFs, or files")}
+          title={t("添加图片、PDF 或文件", "Add images, PDFs, or files")}
           onClick={() => fileInputRef.current?.click()}
         >
           <Icon name="paperclip" size={14} />

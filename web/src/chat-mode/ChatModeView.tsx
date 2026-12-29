@@ -1,6 +1,6 @@
 // 聊天模式主视图：ChatGPT 风格 [侧边栏会话列表 | 头部 + 消息流 + 输入区]。
 // 数据统一走 lib/api.ts 的 chat 封装（REST）+ SSE 事件流。
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import { useI18n } from "../i18n";
 import { Icon, type IconName } from "../components/Icon";
 import { Overlay } from "../components/Overlay";
@@ -89,21 +89,15 @@ export function ChatModeView(): ReactElement {
   // 无可用 provider（未配置任何模型）时禁用新建会话
   const canCreate = models.some((entry) => entry.models.length > 0);
 
-  useEffect(() => {
-    // 仅挂载时加载一次会话列表与可用模型
-    void loadSessions();
-    void loadModels();
-  }, []);
-
-  async function loadModels(): Promise<void> {
+  const loadModels = useCallback(async (): Promise<void> => {
     try {
       setModels(await api.chatModels());
     } catch {
       setDataError(t("模型列表加载失败，请检查网络或访问令牌后重试", "Failed to load models. Check your network or access token and retry."));
     }
-  }
+  }, [t]);
 
-  async function loadSessions(): Promise<void> {
+  const loadSessions = useCallback(async (): Promise<void> => {
     try {
       const data = await api.chatSessions();
       setSessions(data);
@@ -113,7 +107,13 @@ export function ChatModeView(): ReactElement {
       setDataError(t("对话列表加载失败，请检查网络或访问令牌后重试", "Failed to load chat list. Check your network or access token and retry."));
     }
     setLoading(false);
-  }
+  }, [t]);
+
+  useEffect(() => {
+    // 仅挂载时加载一次会话列表与可用模型
+    void loadSessions();
+    void loadModels();
+  }, [loadSessions, loadModels]);
 
   function retryLoad(): void {
     setDataError(undefined);

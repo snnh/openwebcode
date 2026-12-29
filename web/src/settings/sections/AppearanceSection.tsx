@@ -3,6 +3,8 @@ import { useTheme, type AccentPreference, type ThemePreference } from "../../the
 import { isValidHexColor } from "../../lib/accent-color";
 import { useI18n, type Language } from "../../i18n";
 import { TypographySection } from "./TypographySection";
+import { layout } from "../../workbench/layout";
+import { useConfirmDialog } from "../../components/ConfirmDialog";
 import { Segmented, SettingsCard, SettingsRow } from "../controls";
 
 const THEME_OPTIONS: Array<{ value: ThemePreference; zh: string; en: string }> = [
@@ -24,6 +26,7 @@ const ACCENT_OPTIONS: Array<{ value: AccentPreference; zh: string; en: string; s
 export function AppearanceSection(): ReactElement {
   const { preference, setPreference, accent, setAccent } = useTheme();
   const { language, setLanguage, t } = useI18n();
+  const { ask: askResetLayout, dialogElement: resetLayoutDialog } = useConfirmDialog();
   const customHex = accent.startsWith("custom:") ? accent.slice("custom:".length) : undefined;
   const colorInputRef = useRef<HTMLInputElement>(null);
   // hex 文本框草稿：合法（#rrggbb）即应用，非法保留草稿不打扰
@@ -120,6 +123,24 @@ export function AppearanceSection(): ReactElement {
         </SettingsRow>
       </SettingsCard>
       <TypographySection />
+      <SettingsCard title={t("布局", "Layout")}>
+        <SettingsRow label={t("复原界面布局", "Reset layout")} description={t("会话栏宽度与折叠、底部面板高度与开合保存在本机；重置后恢复默认尺寸与展开状态。", "The session rail width and collapsed state, plus bottom-panel height and visibility, are saved locally; resetting restores the default size and visibility.")}>
+          <button
+            type="button"
+            className="btn small"
+            onClick={() => askResetLayout({
+              title: t("复原界面布局？", "Reset layout?"),
+              body: t("会话栏、侧边栏与底部面板将回到默认尺寸和开合状态。", "The session rail, sidebar, and bottom panel will return to their default size and visibility."),
+              confirmLabel: t("复原", "Reset"),
+              danger: false,
+              onConfirm: () => layout.resetLayout(),
+            })}
+          >
+            {t("重置布局为默认", "Reset layout")}
+          </button>
+        </SettingsRow>
+      </SettingsCard>
+      {resetLayoutDialog}
     </>
   );
 }

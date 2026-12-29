@@ -85,6 +85,7 @@ function mergeHydratedRun(current: LiveSubagentRun, incoming: LiveSubagentRun): 
   const role = current.role ?? incoming.role;
   const model = current.model ?? incoming.model;
   const swarm = current.swarm ?? incoming.swarm;
+  const background = current.background ?? incoming.background;
   const error = current.error ?? incoming.error;
   const changed = status !== current.status
     || turns !== current.turns
@@ -94,6 +95,7 @@ function mergeHydratedRun(current: LiveSubagentRun, incoming: LiveSubagentRun): 
     || role !== current.role
     || model !== current.model
     || swarm !== current.swarm
+    || background !== current.background
     || error !== current.error;
   if (!changed) return current;
   return {
@@ -104,6 +106,7 @@ function mergeHydratedRun(current: LiveSubagentRun, incoming: LiveSubagentRun): 
     ...(role ? { role } : {}),
     ...(model ? { model } : {}),
     ...(swarm ? { swarm } : {}),
+    ...(background ? { background: true } : {}),
     status,
     turns,
     toolsUsed,
@@ -155,6 +158,7 @@ export const live = {
                 ...(payload.role ? { role: payload.role } : {}),
                 ...(payload.model ? { model: payload.model } : {}),
                 ...(payload.swarm ? { swarm: payload.swarm } : {}),
+                ...(payload.background ? { background: true } : {}),
                 status: "running",
                 turns: 0,
                 toolsUsed: [],

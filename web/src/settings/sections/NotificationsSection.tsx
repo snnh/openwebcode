@@ -3,7 +3,7 @@
  * 未读高亮、逐条清除、全部清除、点击跳转相关会话/视图；进入页签即全部标记已读（角标清零）。
  * 列表语义用 role="list"/"listitem"，条目全文可被屏幕阅读器朗读。
  */
-import { useEffect, type ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import { Icon } from "../../components/Icon";
 import { formatTime } from "../../lib/format";
 import { ui, uiStore } from "../../app/ui-store";
@@ -13,7 +13,9 @@ import { MOBILE_BREAKPOINT, useMediaQuery } from "../../hooks/use-media-query";
 import { useI18n } from "../../i18n";
 import type { AppNotification } from "../../lib/notifications";
 import { useConfirmDialog } from "../../components/ConfirmDialog";
-import { SettingsCard } from "../controls";
+import { desktopNotifyPermission, requestDesktopNotifyPermission, type DesktopNotifyPermission } from "../../lib/desktop-notify";
+import { useDesktopNotify, setDesktopNotify } from "../../app/prefs-store";
+import { SettingsCard, SettingsRow, Switch } from "../controls";
 
 function timeLabel(at: number, locale: "zh-CN" | "en-US"): string {
   try {
@@ -28,6 +30,28 @@ export function NotificationsSection(): ReactElement {
   const isMobile = useMediaQuery(MOBILE_BREAKPOINT);
   const notifications = useStore(uiStore, (state) => state.notifications);
   const { ask: askClear, dialogElement: clearDialog } = useConfirmDialog();
+  const desktopNotify = useDesktopNotify();
+  const [notifyPermission, setNotifyPermission] = useState<DesktopNotifyPermission>(() => desktopNotifyPermission());
+  const requestNotify = (): void => {
+    void requestDesktopNotifyPermission().then((permission) => {
+      setNotifyPermission(permission);
+      if (permission === "granted") setDesktopNotify(true);
+    });
+  };
+  const onToggleDesktopNotify = (checked: boolean): void => {
+    if (!checked) {
+      setDesktopNotify(false);
+      return;
+    }
+    requestNotify();
+  };
+  const permissionLabel = notifyPermission === "granted"
+    ? t("浏览器已允许", "Allowed in this browser")
+    : notifyPermission === "denied"
+      ? t("浏览器已拒绝", "Blocked by this browser")
+      : notifyPermission === "unsupported"
+        ? t("当前浏览器不支持", "Not supported in this browser")
+        : t("尚未授权", "Not granted yet");
 
   // 进入页签即全部标记已读（角标清零；挂载时触发一次）
   useEffect(() => {
@@ -52,6 +76,21 @@ export function NotificationsSection(): ReactElement {
 
   return (
     <>
+      <SettingsCard title={t("桌面通知", "Desktop notifications")}>
+        <SettingsRow
+          inline
+          label={t("页面在后台时弹出系统通知", "Show system notifications while the page is in the background")}
+          description={t("权限待批、等待回复、任务完成或失败时弹出系统通知。", "Show system notifications for permission requests, pending replies, and run completion or failure.")}
+          onLabelClick={notifyPermission === "unsupported" ? undefined : () => onToggleDesktopNotify(!desktopNotify)}
+        >
+          <Switch checked={desktopNotify} onChange={onToggleDesktopNotify} label={t("桌面通知", "Desktop notifications")} disabled={notifyPermission === "unsupported"} />
+        </SettingsRow>
+        <SettingsRow label={t("浏览器权限", "Browser permission")} description={permissionLabel}>
+          {(notifyPermission === "denied" || notifyPermission === "default") && (
+            <button type="button" className="btn small" onClick={requestNotify}>{t("重新请求", "Request again")}</button>
+          )}
+        </SettingsRow>
+      </SettingsCard>
       <SettingsCard
         title={t("通知记录", "Notification history")}
         description={t("后台任务完成、诊断与源代码管理更新会出现在这里；权限请求与结构化交互仍以卡片形式留在对话轨道。", "Background task completions, diagnostics, and source control updates appear here. Permission requests and structured interactions stay in the conversation track.")}

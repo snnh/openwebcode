@@ -119,6 +119,7 @@ function applySubagentTasks(
     const index = typeof task.index === "number" ? task.index : 0;
     const target = describeTarget(call, callAgent, items, index);
     const failed = task.status === "failed";
+    const running = task.status === "running";
     const role = typeof task.role === "string" && task.role ? task.role : call.name === "spawn_swarm" ? items[index]?.role : undefined;
     runs[task.taskId] = {
       taskId: task.taskId,
@@ -128,7 +129,7 @@ function applySubagentTasks(
       ...(role ? { role } : {}),
       ...(typeof task.model === "string" && task.model ? { model: task.model } : {}),
       ...(call.name === "spawn_swarm" ? { swarm: { index: index + 1, total } } : {}),
-      status: failed ? "failed" : "done",
+      status: running ? "running" : failed ? "failed" : "done",
       turns: 0,
       toolsUsed: [],
       ...(failed ? { error: snippet(task.error ?? block.content ?? "unknown error") } : {}),

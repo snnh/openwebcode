@@ -423,7 +423,7 @@ describe("messages route with images", () => {
       const rejected = await post(app, textOnly.id, { content: "看图", images: [{ mediaType: "image/png", data: PNG }] }); expect(rejected.statusCode).toBe(400); expect(rejected.json<{ error: string }>().error).toContain("不支持图片");
       const capable = await sessions.create({ cwd: root, provider: "text-stub", model: "qwen-vl-plus", title: "带图模型" }); expect((await post(app, capable.id, { content: "看图", images: [{ mediaType: "image/png", data: PNG }] })).statusCode).toBe(202);
       expect(await storedImage(capable.id)).toMatchObject({ type: "image", mediaType: "image/png", data: PNG }); expect((await post(app, capable.id, { content: "x", images: [{ mediaType: "image/tiff", data: PNG }] })).statusCode).toBe(400);
-      expect((await post(app, capable.id, { content: "x", images: Array.from({ length: 5 }, () => ({ mediaType: "image/png", data: PNG })) })).statusCode).toBe(400);
+      expect((await post(app, capable.id, { content: "x", images: Array.from({ length: 9 }, () => ({ mediaType: "image/png", data: PNG })) })).statusCode).toBe(400);
       // 主模型纯文本但视觉工具扩展已启用并配置视觉模型：放行（未启用时仍 400，见上）
       const bridged = await sessions.create({ cwd: root, provider: "text-stub", title: "纯文本模型 2" }); expect((await post(visionApp, bridged.id, { content: "看图", images: [{ mediaType: "image/png", data: PNG }] })).statusCode).toBe(202);
       expect(await storedImage(bridged.id)).toMatchObject({ type: "image", mediaType: "image/png", data: PNG });

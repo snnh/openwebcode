@@ -306,8 +306,14 @@ export class ContextManager {
     let pinnedTokens = 0;
     let segments: ContextSegmentBreakdown | undefined;
     let master: ChatMessage[] | undefined;
+    // 增量缓存必须同时满足：结构键/选择键一致、前缀未变，且缓存对应的裁剪起点仍等于
+    // 本次 uptoIndex（sourceIds.length - fragments.length = 上次的 uptoIndex）。否则
+    // 裁剪起点漂移后 cached.fragments.length 仍按旧窗口计数，messages[uptoIndex + i]
+    // 会越界成 undefined（如分支切换后 /clear 边界失配）。
+    const cachedUptoIndex = cached ? cached.sourceIds.length - cached.fragments.length : -1;
     if (!options?.forceFullRebuild && cached
         && cached.ledgerKey === ledgerKey && cached.selectionKey === selectionKey
+        && cachedUptoIndex === uptoIndex
         && cached.sourceIds.length <= messages.length
         && cached.sourceIds.every((id, index) => messages[index]!.id === id)) {
       // 追加消息含图片时，图像预算的占位替换会回溯到前缀，必须全量重建。
